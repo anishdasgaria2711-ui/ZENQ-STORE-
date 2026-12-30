@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.AnimationMode
 import com.example.domain.InstallerMethod
 import com.example.domain.PalettePreset
 import com.example.domain.ThemeMode
@@ -20,6 +21,7 @@ class ZenqPreferences(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val PALETTE_PRESET = stringPreferencesKey("palette_preset")
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+        val ANIMATION_MODE = stringPreferencesKey("animation_mode")
         val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
         val GRID_VIEW = booleanPreferencesKey("grid_view")
         val INSTALLER_METHOD = stringPreferencesKey("installer_method")
@@ -31,6 +33,7 @@ class ZenqPreferences(private val context: Context) {
         val VIRUSTOTAL_API_KEY = stringPreferencesKey("virustotal_api_key")
         val LANGUAGE_LABEL = stringPreferencesKey("language_label")
         val DEVELOPER_MODE = booleanPreferencesKey("developer_mode")
+        val RECENT_SEARCHES = stringPreferencesKey("recent_searches_joined")
         fun lockedVariant(appId: String) = stringPreferencesKey("locked_variant_$appId")
         fun preferredForge(appId: String) = stringPreferencesKey("preferred_forge_$appId")
     }
@@ -40,11 +43,16 @@ class ZenqPreferences(private val context: Context) {
             themeMode = runCatching {
                 ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: ThemeMode.DARK.name)
             }.getOrDefault(ThemeMode.DARK),
-            palettePreset = runCatching {
-                PalettePreset.valueOf(prefs[Keys.PALETTE_PRESET] ?: PalettePreset.INDIGO.name)
-            }.getOrDefault(PalettePreset.INDIGO),
+            palettePreset = when (val raw = prefs[Keys.PALETTE_PRESET] ?: PalettePreset.ORION.name) {
+                "INDIGO" -> PalettePreset.ORION
+                "NEBULA" -> PalettePreset.GRAPE
+                "CYAN" -> PalettePreset.OCEAN
+                "EMERALD" -> PalettePreset.FOREST
+                else -> runCatching { PalettePreset.valueOf(raw) }.getOrDefault(PalettePreset.ORION)
+            },
             dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: false,
-            reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
+            animationMode = resolveAnimationMode(prefs[Keys.ANIMATION_MODE], prefs[Keys.REDUCED_MOTION] ?: false),
+            reducedMotion = resolveAnimationMode(prefs[Keys.ANIMATION_MODE], prefs[Keys.REDUCED_MOTION] ?: false) != AnimationMode.FULL,
             isGridView = prefs[Keys.GRID_VIEW] ?: false,
             installerMethod = runCatching {
                 InstallerMethod.valueOf(prefs[Keys.INSTALLER_METHOD] ?: InstallerMethod.STANDARD.name)
@@ -72,8 +80,15 @@ class ZenqPreferences(private val context: Context) {
         context.zenqDataStore.edit { it[Keys.DYNAMIC_COLOR] = enabled }
     }
 
+    suspend fun updateAnimationMode(mode: AnimationMode) {
+        context.zenqDataStore.edit {
+            it[Keys.ANIMATION_MODE] = mode.name
+            it[Keys.REDUCED_MOTION] = mode != AnimationMode.FULL
+        }
+    }
+
     suspend fun updateReducedMotion(enabled: Boolean) {
-        context.zenqDataStore.edit { it[Keys.REDUCED_MOTION] = enabled }
+        updateAnimationMode(if (enabled) AnimationMode.REDUCED else AnimationMode.FULL)
     }
 
     suspend fun updateGridView(grid: Boolean) {
@@ -131,5 +146,54 @@ class ZenqPreferences(private val context: Context) {
 
     suspend fun setPreferredForge(appId: String, forgeName: String) {
         context.zenqDataStore.edit { it[Keys.preferredForge(appId)] = forgeName }
+    }
+
+    val recentSearches: Flow<List<String>> = context.zenqDataStore.data.map { prefs ->
+        decodeRecentSearches(prefs[Keys.RECENT_SEARCHES].orEmpty())
+    }
+
+    suspend fun addRecentSearch(query: String) {
+        val clean = query.trim().take(80)
+        if (clean.length < 2) return
+        context.zenqDataStore.edit { prefs ->
+            val current = decodeRecentSearches(prefs[Keys.RECENT_SEARCHES].orEmpty())
+            val updated = (listOf(clean) + current.filterNot { it.equals(clean, ignoreCase = true) })
+                .take(MAX_RECENT_SEARCHES)
+            prefs[Keys.RECENT_SEARCHES] = encodeRecentSearches(updated)
+        }
+    }
+
+    suspend fun removeRecentSearch(query: String) {
+        context.zenqDataStore.edit { prefs ->
+            val updated = decodeRecentSearches(prefs[Keys.RECENT_SEARCHES].orEmpty())
+                .filterNot { it.equals(query, ignoreCase = true) }
+            prefs[Keys.RECENT_SEARCHES] = encodeRecentSearches(updated)
+        }
+    }
+
+    suspend fun clearRecentSearches() {
+        context.zenqDataStore.edit { prefs ->
+            prefs.remove(Keys.RECENT_SEARCHES)
+        }
+    }
+
+    companion object {
+        const val MAX_RECENT_SEARCHES = 12
+        private const val DELIM = "\u001F"
+
+        fun encodeRecentSearches(items: List<String>): String =
+            items.map { it.replace(DELIM, " ").trim() }.filter { it.isNotBlank() }.joinToString(DELIM)
+
+        fun decodeRecentSearches(raw: String): List<String> =
+            if (raw.isBlank()) emptyList() else raw.split(DELIM).map { it.trim() }.filter { it.isNotBlank() }
+
+        fun resolveAnimationMode(rawMode: String?, legacyReduced: Boolean): AnimationMode {
+            val fallback = if (legacyReduced) AnimationMode.REDUCED else AnimationMode.FULL
+            return if (!rawMode.isNullOrBlank()) {
+                runCatching { AnimationMode.valueOf(rawMode) }.getOrDefault(fallback)
+            } else {
+                fallback
+            }
+        }
     }
 }

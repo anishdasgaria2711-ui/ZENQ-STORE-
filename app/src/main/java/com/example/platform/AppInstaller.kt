@@ -61,6 +61,37 @@ class InstallResultReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_FAILURE_ABORTED -> {
                 InstallStatusBus.emit(InstallState.Failed(pkg, "Installation cancelled by user."))
             }
+            PackageInstaller.STATUS_FAILURE_CONFLICT -> {
+                InstallStatusBus.emit(
+                    InstallState.Failed(
+                        pkg,
+                        "Signature conflict or downgrade rejected. Uninstall the conflicting copy signed by a different developer key before installing. ($message)",
+                    )
+                )
+            }
+            PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> {
+                InstallStatusBus.emit(
+                    InstallState.Failed(
+                        pkg,
+                        "Incompatible APK for this device's CPU architecture (${android.os.Build.SUPPORTED_ABIS.joinToString()}) or Android version. Pick another variant. ($message)",
+                    )
+                )
+            }
+            PackageInstaller.STATUS_FAILURE_STORAGE -> {
+                InstallStatusBus.emit(
+                    InstallState.Failed(pkg, "Insufficient free storage to install $appName. Free up space and retry.")
+                )
+            }
+            PackageInstaller.STATUS_FAILURE_INVALID -> {
+                InstallStatusBus.emit(
+                    InstallState.Failed(pkg, "Corrupt APK or missing split APKs inside the archive. Re-download and retry. ($message)")
+                )
+            }
+            PackageInstaller.STATUS_FAILURE_BLOCKED -> {
+                InstallStatusBus.emit(
+                    InstallState.Failed(pkg, "Installation was blocked by Android security policy or device admin. ($message)")
+                )
+            }
             else -> {
                 InstallStatusBus.emit(
                     InstallState.Failed(

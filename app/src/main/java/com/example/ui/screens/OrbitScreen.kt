@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,7 +35,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -57,10 +63,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.branding.BrandConfig
+import com.example.domain.AnimationMode
 import com.example.domain.OrbitSource
 import com.example.domain.VersionUtils
 import com.example.ui.components.EmptyOrErrorState
 import com.example.ui.components.ForgeBadge
+import com.example.ui.motion.ZenqFloatingOrbs
+import com.example.ui.theme.LocalAnimationMode
 import com.example.ui.theme.StatusDanger
 import com.example.ui.theme.StatusSafe
 
@@ -103,16 +112,28 @@ fun OrbitScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                val animMode = LocalAnimationMode.current
+                val spinAngle = if (isCheckingAll && animMode != AnimationMode.OFF) {
+                    val inf = rememberInfiniteTransition(label = "orbit_spin")
+                    val angle by inf.animateFloat(
+                        initialValue = 0f,
+                        targetValue = 360f,
+                        animationSpec = infiniteRepeatable(tween(950, easing = LinearEasing)),
+                        label = "orbit_angle",
+                    )
+                    angle
+                } else 0f
                 IconButton(
                     onClick = onCheckAll,
                     enabled = !isCheckingAll && sources.isNotEmpty(),
                     modifier = Modifier.testTag("orbit_check_all"),
                 ) {
-                    if (isCheckingAll) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Check all updates")
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = if (isCheckingAll) "Checking updates" else "Check all updates",
+                        tint = if (isCheckingAll) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.graphicsLayer { rotationZ = spinAngle },
+                    )
                 }
             }
         }
@@ -139,6 +160,11 @@ fun OrbitScreen(
                     Modifier
                         .fillMaxSize()
                         .background(Brush.verticalGradient(listOf(Color(0x440D0E14), Color(0xCC0D0E14))))
+                )
+                ZenqFloatingOrbs(
+                    primaryColor = MaterialTheme.colorScheme.primary,
+                    secondaryColor = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.fillMaxSize(),
                 )
                 Column(
                     modifier = Modifier
@@ -209,7 +235,8 @@ fun OrbitScreen(
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
+                        .padding(horizontal = 16.dp)
+                        .animateContentSize(),
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                     border = androidx.compose.foundation.BorderStroke(

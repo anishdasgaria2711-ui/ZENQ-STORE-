@@ -1,5 +1,7 @@
 package com.example.domain
 
+import androidx.compose.runtime.Immutable
+
 enum class ThemeMode(val label: String) {
     SYSTEM("System"),
     DARK("Charcoal"),
@@ -8,11 +10,38 @@ enum class ThemeMode(val label: String) {
     LIGHT("Light"),
 }
 
-enum class PalettePreset(val label: String) {
-    INDIGO("Zenq Indigo"),
-    NEBULA("Nebula Violet"),
-    CYAN("Cyan Pulse"),
-    EMERALD("Emerald FOSS"),
+enum class AnimationMode(val label: String, val subtitle: String) {
+    FULL("Full Animations", "Expressive springs, floating accents, transitions & Lottie feedback"),
+    REDUCED("Reduced Animations", "Quick subtle fades; pauses decorative loops"),
+    OFF("Disable Decorative", "Minimal instant motion; respects accessibility needs"),
+}
+
+@Immutable
+data class HomeDiscoverySections(
+    val spotlight: List<StoreApp> = emptyList(),
+    val categoryCounts: List<Pair<String, Int>> = emptyList(),
+    val mostDownloaded: List<StoreApp> = emptyList(),
+    val mostStarred: List<StoreApp> = emptyList(),
+    val resolvedBundles: List<Pair<CuratedBundle, List<StoreApp>>> = emptyList(),
+    val newArrivals: List<StoreApp> = emptyList(),
+    val hiddenGems: List<StoreApp> = emptyList(),
+)
+
+enum class PalettePreset(val label: String, val orionId: String) {
+    ORION("Orion", "orion"),
+    OCEAN("Ocean", "ocean"),
+    FOREST("Forest", "forest"),
+    SUNSET("Sunset", "sunset"),
+    ROSE("Rose", "rose"),
+    MONO("Mono", "mono"),
+    GRAPE("Grape", "grape"),
+    MINT("Mint", "mint"),
+    EMBER("Ember", "ember"),
+    AMBER("Amber", "amber"),
+    CYBER("Cyber", "cyber"),
+    MIDNIGHT("Midnight", "midnight"),
+    LIME("Lime", "lime"),
+    COCOA("Cocoa", "cocoa"),
 }
 
 enum class InstallerMethod(val label: String, val subtitle: String) {
@@ -23,12 +52,41 @@ enum class InstallerMethod(val label: String, val subtitle: String) {
 }
 
 enum class SortOption(val label: String) {
+    RELEVANCE("Best Match"),
+    MOST_STARRED("Most Starred"),
+    MOST_DOWNLOADED("Most Downloaded"),
+    NEWEST("Recently Added"),
     NAME_ASC("Name (A–Z)"),
     NAME_DESC("Name (Z–A)"),
     CATEGORY("Category"),
     SOURCE("Source Forge"),
     INSTALLED_FIRST("Installed First"),
 }
+
+enum class StoreCollectionFilter(val label: String) {
+    ALL("All"),
+    GOOGLE_APPS("Google Apps"),
+    YOUTUBE("YouTube"),
+    YOUTUBE_MUSIC("YouTube Music"),
+    MORPHE("Morphe"),
+    REVANCED("ReVanced"),
+    COMPANIONS("Companion Apps"),
+}
+
+data class CuratedBundle(
+    val id: String,
+    val title: String,
+    val description: String,
+    val badge: String,
+    val appIds: List<String>,
+)
+
+data class StoreConfigData(
+    val announcement: String = "",
+    val latestStoreVersion: String = "",
+    val curatedSpotlightIds: List<String> = emptyList(),
+    val recommendedBundles: List<CuratedBundle> = emptyList(),
+)
 
 enum class ForgeType(val label: String) {
     GITHUB("GitHub"),
@@ -62,6 +120,20 @@ sealed interface ZenqRoute {
     data object About : ZenqRoute
 }
 
+enum class StorePlatform(val label: String) {
+    ALL("All"),
+    ANDROID("Android"),
+    ANDROID_TV("Android TV"),
+    WINDOWS("Windows"),
+}
+
+data class UpdateEntry(
+    val app: StoreApp,
+    val installed: InstalledAppInfo,
+    val release: ReleaseInfo,
+    val recommendedAsset: ReleaseAsset?,
+)
+
 data class StoreApp(
     val id: String,
     val name: String,
@@ -84,13 +156,26 @@ data class StoreApp(
     val featured: Boolean = false,
     val isNew: Boolean = false,
     val sourceOrigin: String = "Orion-Data",
+    val requiresMicroG: Boolean = false,
+    val dependencyHints: List<String> = emptyList(),
+    val developer: String = "",
+    val license: String = "",
+    val officialSite: String = "",
+    val telegram: String = "",
+    val patches: List<String> = emptyList(),
+    val stars: Int? = null,
+    val downloadCount: Long? = null,
+    val sizeLabel: String = "",
+    val isNonFree: Boolean = false,
+    val tags: List<String> = emptyList(),
+    val aliases: List<String> = emptyList(),
 ) {
     val availableForges: List<ForgeType>
         get() = buildList {
             if (githubRepo.isNotBlank()) add(ForgeType.GITHUB)
             if (gitlabRepo.isNotBlank()) add(ForgeType.GITLAB)
             if (codebergRepo.isNotBlank()) add(ForgeType.CODEBERG)
-            if (isEmpty() && downloadUrl.isNotBlank()) add(ForgeType.DIRECT)
+            if (isEmpty() && downloadUrl.isNotBlank() && downloadUrl != "#") add(ForgeType.DIRECT)
             if (isEmpty() && repoUrl.isNotBlank()) {
                 when {
                     repoUrl.contains("github.com", ignoreCase = true) -> add(ForgeType.GITHUB)
@@ -125,6 +210,7 @@ data class ReleaseInfo(
     val htmlUrl: String,
     val assets: List<ReleaseAsset>,
     val isPrerelease: Boolean = false,
+    val alternateVersions: List<ReleaseInfo> = emptyList(),
 )
 
 data class RateLimitInfo(
@@ -293,9 +379,10 @@ data class ReleaseNoteEntry(
 
 data class ZenqSettings(
     val themeMode: ThemeMode = ThemeMode.DARK,
-    val palettePreset: PalettePreset = PalettePreset.INDIGO,
+    val palettePreset: PalettePreset = PalettePreset.ORION,
     val dynamicColor: Boolean = false,
-    val reducedMotion: Boolean = false,
+    val animationMode: AnimationMode = AnimationMode.FULL,
+    val reducedMotion: Boolean = animationMode != AnimationMode.FULL,
     val isGridView: Boolean = false,
     val installerMethod: InstallerMethod = InstallerMethod.STANDARD,
     val concurrentDownloads: Int = 2,

@@ -35,6 +35,19 @@ data class CachedAppEntity(
     val featured: Boolean,
     val isNew: Boolean,
     val sourceOrigin: String,
+    val requiresMicroG: Boolean = false,
+    val dependencyHintsJoined: String = "",
+    val developer: String = "",
+    val license: String = "",
+    val officialSite: String = "",
+    val telegram: String = "",
+    val patchesJoined: String = "",
+    val stars: Int? = null,
+    val downloadCount: Long? = null,
+    val sizeLabel: String = "",
+    val isNonFree: Boolean = false,
+    val tagsJoined: String = "",
+    val aliasesJoined: String = "",
     val cachedAt: Long,
 )
 
@@ -246,7 +259,7 @@ interface ProgressDao {
         LocalBundleEntity::class,
         UserProgressEntity::class,
     ],
-    version = 1,
+    version = 3,
     exportSchema = false,
 )
 abstract class ZenqDatabase : RoomDatabase() {

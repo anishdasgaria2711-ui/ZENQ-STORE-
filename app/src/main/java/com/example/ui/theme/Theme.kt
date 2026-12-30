@@ -1,21 +1,27 @@
 package com.example.ui.theme
 
+import android.app.Activity
 import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import com.example.domain.AnimationMode
 import com.example.domain.PalettePreset
 import com.example.domain.ThemeMode
 
@@ -27,165 +33,98 @@ val ZenqShapes = Shapes(
     extraLarge = RoundedCornerShape(30.dp),
 )
 
+val LocalAnimationMode = staticCompositionLocalOf { AnimationMode.FULL }
 val LocalReducedMotion = staticCompositionLocalOf { false }
 
-private data class AccentSet(
-    val primaryDark: Color,
-    val primaryLight: Color,
-    val containerDark: Color,
-    val containerLight: Color,
-    val secondary: Color,
-    val tertiary: Color,
-)
+private fun readSystemAnimatorScale(context: android.content.Context): Float = runCatching {
+    Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+}.getOrDefault(1f)
 
-private fun accentFor(preset: PalettePreset): AccentSet = when (preset) {
-    PalettePreset.INDIGO -> AccentSet(
-        primaryDark = IndigoPrimary,
-        primaryLight = IndigoPrimaryDark,
-        containerDark = IndigoContainer,
-        containerLight = Color(0xFFE0E7FF),
-        secondary = VioletSecondary,
-        tertiary = CyanTertiary,
-    )
-    PalettePreset.NEBULA -> AccentSet(
-        primaryDark = NebulaPrimary,
-        primaryLight = NebulaPrimaryDark,
-        containerDark = NebulaContainer,
-        containerLight = Color(0xFFF3E8FF),
-        secondary = NebulaSecondary,
-        tertiary = IndigoPrimary,
-    )
-    PalettePreset.CYAN -> AccentSet(
-        primaryDark = CyanPrimary,
-        primaryLight = CyanPrimaryDark,
-        containerDark = CyanContainer,
-        containerLight = Color(0xFFCFFAFE),
-        secondary = CyanSecondary,
-        tertiary = EmeraldPrimary,
-    )
-    PalettePreset.EMERALD -> AccentSet(
-        primaryDark = EmeraldPrimary,
-        primaryLight = EmeraldPrimaryDark,
-        containerDark = EmeraldContainer,
-        containerLight = Color(0xFFD1FAE5),
-        secondary = EmeraldSecondary,
-        tertiary = CyanTertiary,
-    )
-}
+fun orionPaletteFor(preset: PalettePreset): OrionPalette =
+    ORION_PALETTES.firstOrNull { it.id == preset.orionId } ?: ORION_PALETTES.first()
 
-private fun buildColorScheme(
-    isDark: Boolean,
-    bg: Color,
-    surface: Color,
-    surfaceVar: Color,
-    surfaceHigh: Color,
-    outline: Color,
-    preset: PalettePreset,
-): ColorScheme {
-    val accent = accentFor(preset)
-    return if (isDark) {
-        darkColorScheme(
-            primary = accent.primaryDark,
-            onPrimary = Color(0xFF0A0B14),
-            primaryContainer = accent.containerDark,
-            onPrimaryContainer = Color(0xFFE8EAFF),
-            secondary = accent.secondary,
-            onSecondary = Color(0xFF100E1E),
-            secondaryContainer = surfaceHigh,
-            onSecondaryContainer = OnDarkText,
-            tertiary = accent.tertiary,
-            onTertiary = Color(0xFF061B22),
-            background = bg,
-            onBackground = OnDarkText,
-            surface = surface,
-            onSurface = OnDarkText,
-            surfaceVariant = surfaceVar,
-            onSurfaceVariant = OnDarkMuted,
-            surfaceContainerLowest = bg,
-            surfaceContainerLow = surface,
-            surfaceContainer = surfaceVar,
-            surfaceContainerHigh = surfaceHigh,
-            surfaceContainerHighest = surfaceHigh,
-            outline = outline,
-            outlineVariant = outline.copy(alpha = 0.5f),
-            error = StatusDanger,
-            onError = Color.White,
-        )
-    } else {
-        lightColorScheme(
-            primary = accent.primaryLight,
-            onPrimary = Color.White,
-            primaryContainer = accent.containerLight,
-            onPrimaryContainer = OnLightText,
-            secondary = accent.secondary,
-            onSecondary = Color.White,
-            secondaryContainer = surfaceVar,
-            onSecondaryContainer = OnLightText,
-            tertiary = CyanPrimaryDark,
-            onTertiary = Color.White,
-            background = bg,
-            onBackground = OnLightText,
-            surface = surface,
-            onSurface = OnLightText,
-            surfaceVariant = surfaceVar,
-            onSurfaceVariant = OnLightMuted,
-            surfaceContainerLowest = LightSurface,
-            surfaceContainerLow = bg,
-            surfaceContainer = surfaceVar,
-            surfaceContainerHigh = Color(0xFFE2E5F1),
-            surfaceContainerHighest = Color(0xFFD9DDEC),
-            outline = outline,
-            outlineVariant = outline.copy(alpha = 0.45f),
-            error = StatusDanger,
-            onError = Color.White,
-        )
-    }
+private fun ColorScheme.approxIsLight(): Boolean =
+    (0.299f * background.red + 0.587f * background.green + 0.114f * background.blue) > 0.5f
+
+private fun ColorScheme.toDusk(): ColorScheme {
+    val bg = lerp(background, Color(0xFF1E1E2E), 0.72f)
+    return copy(
+        background = bg,
+        surface = bg,
+        surfaceDim = bg,
+        surfaceContainerLowest = lerp(bg, Color.Black, 0.25f),
+        surfaceContainerLow = lerp(bg, Color.White, 0.04f),
+        surfaceContainer = lerp(bg, Color.White, 0.07f),
+        surfaceContainerHigh = lerp(bg, Color.White, 0.10f),
+        surfaceContainerHighest = lerp(bg, Color.White, 0.14f),
+        surfaceVariant = lerp(bg, Color.White, 0.14f),
+    )
 }
 
 @Composable
 fun ZenqStoreTheme(
     themeMode: ThemeMode = ThemeMode.DARK,
-    palettePreset: PalettePreset = PalettePreset.INDIGO,
+    palettePreset: PalettePreset = PalettePreset.ORION,
     dynamicColor: Boolean = false,
+    animationMode: AnimationMode = AnimationMode.FULL,
     reducedMotion: Boolean = false,
     content: @Composable () -> Unit,
 ) {
+    val context = LocalContext.current
+    val systemScale = remember(context) { readSystemAnimatorScale(context) }
+    val effectiveAnimationMode = when {
+        systemScale <= 0f -> AnimationMode.OFF
+        animationMode == AnimationMode.OFF -> AnimationMode.OFF
+        animationMode == AnimationMode.REDUCED || reducedMotion -> AnimationMode.REDUCED
+        systemScale < 0.75f -> AnimationMode.REDUCED
+        else -> AnimationMode.FULL
+    }
     val systemDark = isSystemInDarkTheme()
-    val effectiveDark = when (themeMode) {
-        ThemeMode.SYSTEM -> systemDark
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK, ThemeMode.DUSK, ThemeMode.OLED -> true
+    val schemeKey = when (themeMode) {
+        ThemeMode.SYSTEM -> if (systemDark) "dark" else "light"
+        ThemeMode.LIGHT -> "light"
+        ThemeMode.DARK -> "dark"
+        ThemeMode.DUSK -> "dusk"
+        ThemeMode.OLED -> "oled"
+    }
+    val useDynamic = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+    val colorScheme = remember(schemeKey, palettePreset, useDynamic) {
+        if (useDynamic) {
+            val base = if (schemeKey == "light") dynamicLightColorScheme(context) else dynamicDarkColorScheme(context)
+            when (schemeKey) {
+                "oled" -> base.copy(
+                    background = Color.Black,
+                    surface = Color.Black,
+                    surfaceDim = Color.Black,
+                    surfaceContainerLowest = Color.Black,
+                    surfaceContainerLow = lerp(Color.Black, base.surfaceContainerLow, 0.5f),
+                )
+                "dusk" -> base.toDusk()
+                else -> base
+            }
+        } else {
+            orionPaletteFor(palettePreset).scheme(schemeKey)
+        }
     }
 
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (effectiveDark) {
-                val base = dynamicDarkColorScheme(context)
-                if (themeMode == ThemeMode.OLED) base.copy(background = OledBg, surface = OledSurface)
-                else base
-            } else {
-                dynamicLightColorScheme(context)
+    val view = LocalView.current
+    val isLight = colorScheme.approxIsLight()
+    if (!view.isInEditMode) {
+        SideEffect {
+            (view.context as? Activity)?.window?.let { window ->
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = isLight
+                    isAppearanceLightNavigationBars = isLight
+                }
             }
         }
-        themeMode == ThemeMode.OLED -> buildColorScheme(
-            true, OledBg, OledSurface, OledSurfaceVar, Color(0xFF1C1F2E), OledOutline, palettePreset
-        )
-        themeMode == ThemeMode.DUSK -> buildColorScheme(
-            true, DuskBg, DuskSurface, DuskSurfaceVar, Color(0xFF2D325B), DuskOutline, palettePreset
-        )
-        themeMode == ThemeMode.LIGHT -> buildColorScheme(
-            false, LightBg, LightSurface, LightSurfaceVar, Color(0xFFE0E3F0), LightOutline, palettePreset
-        )
-        themeMode == ThemeMode.SYSTEM && !systemDark -> buildColorScheme(
-            false, LightBg, LightSurface, LightSurfaceVar, Color(0xFFE0E3F0), LightOutline, palettePreset
-        )
-        else -> buildColorScheme(
-            true, CharcoalBg, CharcoalSurface, CharcoalSurfaceVar, CharcoalSurfaceHigh, CharcoalOutline, palettePreset
-        )
     }
 
-    CompositionLocalProvider(LocalReducedMotion provides reducedMotion) {
+    CompositionLocalProvider(
+        LocalAnimationMode provides effectiveAnimationMode,
+        LocalReducedMotion provides (effectiveAnimationMode != AnimationMode.FULL),
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = Typography,

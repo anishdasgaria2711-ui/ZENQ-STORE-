@@ -11,9 +11,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +36,7 @@ import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Search
@@ -58,6 +58,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -67,22 +68,35 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.Coil
+import coil.ImageLoader
 import coil.compose.AsyncImage
+import coil.decode.SvgDecoder
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import com.example.branding.BrandConfig
+import com.example.domain.AnimationMode
 import com.example.domain.AppTab
 import com.example.domain.DownloadStatus
 import com.example.domain.InstallState
 import com.example.domain.ZenqRoute
 import com.example.platform.configureAppCheck
 import com.example.ui.ZenqViewModel
+import com.example.ui.motion.ZenqLottieOrFallback
+import com.example.ui.motion.ZenqMotionTokens
+import com.example.ui.motion.zenqRouteTransition
 import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.AdvancedToolsScreen
 import com.example.ui.screens.AiAssistantScreen
@@ -99,12 +113,33 @@ import com.example.ui.screens.SentinelScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.ShizukuCatalogScreen
 import com.example.ui.screens.XtraScreen
+import com.example.ui.theme.LocalAnimationMode
+import com.example.ui.theme.StatusSafe
 import com.example.ui.theme.ZenqStoreTheme
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Tuned Coil ImageLoader: SVG support for Orion-Data icons + bounded RAM/disk caches
+        Coil.setImageLoader(
+            ImageLoader.Builder(applicationContext)
+                .components { add(SvgDecoder.Factory()) }
+                .memoryCache {
+                    MemoryCache.Builder(applicationContext)
+                        .maxSizePercent(0.20)
+                        .build()
+                }
+                .diskCache {
+                    DiskCache.Builder()
+                        .directory(applicationContext.cacheDir.resolve("coil_icon_cache"))
+                        .maxSizeBytes(64L * 1024L * 1024L)
+                        .build()
+                }
+                .respectCacheHeaders(false)
+                .build()
+        )
 
         // STEP 1: Initialize Firebase App Check with launch intent before any UI or ViewModels
         configureAppCheck(this, intent)
@@ -123,13 +158,20 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
     val currentTab by vm.currentTab.collectAsStateWithLifecycle()
     val currentRoute by vm.currentRoute.collectAsStateWithLifecycle()
     val storeState by vm.storeState.collectAsStateWithLifecycle()
+    val storeConfig by vm.storeConfig.collectAsStateWithLifecycle()
     val shizukuState by vm.shizukuState.collectAsStateWithLifecycle()
     val magiskState by vm.magiskState.collectAsStateWithLifecycle()
     val releaseNotes by vm.releaseNotes.collectAsStateWithLifecycle()
     val allApps by vm.allApps.collectAsStateWithLifecycle()
+    val homeSections by vm.homeSections.collectAsStateWithLifecycle()
+    val storageStats by vm.storageStats.collectAsStateWithLifecycle()
     val filteredApps by vm.filteredStoreApps.collectAsStateWithLifecycle()
+    val searchResults by vm.searchResults.collectAsStateWithLifecycle()
+    val recentSearches by vm.recentSearches.collectAsStateWithLifecycle()
     val categories by vm.categories.collectAsStateWithLifecycle()
+    val selectedPlatform by vm.selectedPlatform.collectAsStateWithLifecycle()
     val selectedCategory by vm.selectedCategory.collectAsStateWithLifecycle()
+    val selectedCollection by vm.selectedCollection.collectAsStateWithLifecycle()
     val selectedForge by vm.selectedForgeFilter.collectAsStateWithLifecycle()
     val sortOption by vm.sortOption.collectAsStateWithLifecycle()
     val searchQuery by vm.searchQuery.collectAsStateWithLifecycle()
@@ -137,6 +179,9 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
     val ignoredUpdates by vm.ignoredUpdates.collectAsStateWithLifecycle()
     val installedApps by vm.installedApps.collectAsStateWithLifecycle()
     val installedByPkg by vm.installedByPackage.collectAsStateWithLifecycle()
+    val availableUpdates by vm.availableUpdates.collectAsStateWithLifecycle()
+    val isCheckingUpdates by vm.isCheckingUpdates.collectAsStateWithLifecycle()
+    val resolvingCompanionId by vm.resolvingCompanionId.collectAsStateWithLifecycle()
     val downloads by vm.downloads.collectAsStateWithLifecycle()
     val installState by vm.installState.collectAsStateWithLifecycle()
     val activeRelease by vm.activeRelease.collectAsStateWithLifecycle()
@@ -157,7 +202,19 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
 
     val snackbarHostState = remember { SnackbarHostState() }
     var myAppsInitialTab by remember { mutableIntStateOf(0) }
-    var showSplash by remember { mutableStateOf(!settings.reducedMotion) }
+    var showSplash by remember { mutableStateOf(settings.animationMode != AnimationMode.OFF) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                vm.refreshInstalledApps()
+                vm.refreshEnvironmentStatus()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -198,7 +255,9 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
         palettePreset = settings.palettePreset,
         dynamicColor = settings.dynamicColor,
         reducedMotion = settings.reducedMotion,
+        animationMode = settings.animationMode,
     ) {
+        val activeAnimMode = LocalAnimationMode.current
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background,
@@ -211,19 +270,24 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
                         ZenqRoute.Main -> when (currentTab) {
                             AppTab.STORE -> HomeScreen(
                                 storeState = storeState,
+                                storeConfig = storeConfig,
+                                homeSections = homeSections,
                                 filteredApps = filteredApps,
                                 categories = categories,
+                                selectedPlatform = selectedPlatform,
                                 selectedCategory = selectedCategory,
                                 sortOption = sortOption,
                                 isGridView = settings.isGridView,
                                 showSourceBadges = settings.showSourceBadges,
                                 installedByPackage = installedByPkg,
                                 activeDownloadsCount = activeDownloadCount,
+                                onSelectPlatform = vm::setSelectedPlatform,
                                 onSelectCategory = vm::setSelectedCategory,
                                 onSelectSort = vm::setSortOption,
                                 onToggleGridView = { vm.setGridView(!settings.isGridView) },
                                 onRefresh = vm::refreshStoreCatalogue,
                                 onOpenSearch = { vm.switchTab(AppTab.SEARCH) },
+                                onOpenCollection = vm::openCollectionFromHome,
                                 onOpenAi = { vm.navigateTo(ZenqRoute.AiAssistant) },
                                 onOpenSentinel = { vm.navigateTo(ZenqRoute.Sentinel) },
                                 onOpenDownloads = {
@@ -239,13 +303,19 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
                                 query = searchQuery,
                                 categories = categories,
                                 selectedCategory = selectedCategory,
+                                selectedCollection = selectedCollection,
                                 selectedForge = selectedForge,
                                 sortOption = sortOption,
-                                results = filteredApps,
+                                searchResults = searchResults,
+                                recentSearches = recentSearches,
                                 showSourceBadges = settings.showSourceBadges,
                                 installedByPackage = installedByPkg,
                                 onQueryChange = vm::setSearchQuery,
+                                onSubmitQuery = vm::submitSearch,
+                                onRemoveRecentSearch = vm::removeRecentSearch,
+                                onClearRecentSearches = vm::clearRecentSearches,
                                 onSelectCategory = vm::setSelectedCategory,
+                                onSelectCollection = vm::setSelectedCollection,
                                 onSelectForge = vm::setSelectedForgeFilter,
                                 onSelectSort = vm::setSortOption,
                                 onOpenAi = { vm.navigateTo(ZenqRoute.AiAssistant) },
@@ -258,11 +328,31 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
                                 allStoreApps = allApps,
                                 installedApps = installedApps,
                                 downloads = downloads,
+                                availableUpdates = availableUpdates,
+                                isCheckingUpdates = isCheckingUpdates,
                                 favoriteIds = favoriteIds,
                                 ignoredUpdates = ignoredUpdates,
                                 showSourceBadges = settings.showSourceBadges,
                                 initialTab = myAppsInitialTab,
                                 onRefreshInstalled = vm::refreshInstalledApps,
+                                onCheckUpdates = vm::checkAllUpdates,
+                                onUpdateAll = {
+                                    requestNotifPermissionIfNeeded()
+                                    vm.updateAllAvailable()
+                                    myAppsInitialTab = 0
+                                },
+                                onDownloadUpdate = { entry ->
+                                    val asset = entry.recommendedAsset
+                                    if (asset != null) {
+                                        requestNotifPermissionIfNeeded()
+                                        vm.downloadAsset(entry.app, asset, entry.release.version)
+                                        myAppsInitialTab = 0
+                                    } else {
+                                        vm.loadLockedVariant(entry.app.id)
+                                        vm.navigateTo(ZenqRoute.AppDetail(entry.app.id))
+                                    }
+                                },
+                                onIgnoreUpdate = vm::ignoreUpdate,
                                 onOpenApp = { app ->
                                     vm.loadLockedVariant(app.id)
                                     vm.navigateTo(ZenqRoute.AppDetail(app.id))
@@ -313,12 +403,18 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
                         is ZenqRoute.AppDetail -> {
                             val app = allApps.firstOrNull { it.id == route.appId }
                             if (app != null) {
+                                val dependencies = remember(app, installedByPkg) {
+                                    vm.evaluateDependencies(app)
+                                }
                                 AppDetailScreen(
                                     app = app,
                                     installedInfo = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPkg[it] },
                                     isFavorite = app.id in favoriteIds,
                                     activeRelease = activeRelease,
                                     lockedVariant = lockedVariant,
+                                    downloads = downloads,
+                                    dependencies = dependencies,
+                                    resolvingCompanionId = resolvingCompanionId,
                                     onBack = { vm.popBack() },
                                     onLoadRelease = { forge -> vm.loadReleaseForApp(app, forge) },
                                     onToggleFavorite = { vm.toggleFavorite(app.id) },
@@ -327,12 +423,29 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
                                         requestNotifPermissionIfNeeded()
                                         vm.downloadAsset(app, asset, ver)
                                     },
+                                    onPauseDownload = vm::pauseDownload,
+                                    onResumeDownload = { id ->
+                                        requestNotifPermissionIfNeeded()
+                                        vm.resumeDownload(id)
+                                    },
+                                    onCancelDownload = vm::cancelDownload,
+                                    onInstallDownload = vm::installDownloadedTask,
+                                    onInstallCompanion = { rule ->
+                                        requestNotifPermissionIfNeeded()
+                                        vm.downloadAndPrepareCompanion(rule)
+                                    },
+                                    onRecheckDependencies = vm::refreshInstalledApps,
                                     onLockVariant = { kw -> vm.setLockedVariant(app.id, kw) },
                                     onIgnoreUpdate = vm::ignoreUpdate,
                                     onLaunchInstalled = vm::launchInstalledApp,
                                     onScanInstalled = { info ->
                                         vm.scanInstalledApp(info)
                                         vm.navigateTo(ZenqRoute.Sentinel)
+                                    },
+                                    onOpenCompanionByPackage = { pkg ->
+                                        allApps.firstOrNull { it.packageName.equals(pkg, ignoreCase = true) }?.let { companion ->
+                                            vm.navigateTo(ZenqRoute.AppDetail(companion.id))
+                                        }
                                     },
                                 )
                             } else {
@@ -426,12 +539,13 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
                             settings = settings,
                             envStatus = envStatus,
                             rateLimits = rateLimits,
-                            httpCacheBytes = vm.httpCacheSizeBytes(),
-                            downloadsBytes = vm.downloadsDiskSizeBytes(),
+                            httpCacheBytes = storageStats.first,
+                            downloadsBytes = storageStats.second,
                             onBack = { vm.popBack() },
                             onThemeMode = vm::setThemeMode,
                             onPalette = vm::setPalettePreset,
                             onDynamicColor = vm::setDynamicColor,
+                            onAnimationMode = vm::setAnimationMode,
                             onReducedMotion = vm::setReducedMotion,
                             onShowSourceBadges = vm::setShowSourceBadges,
                             onInstallerMethod = vm::setInstallerMethod,
@@ -509,7 +623,7 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
                         Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                             AnimatedContent(
                                 targetState = currentRoute,
-                                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                                transitionSpec = { zenqRouteTransition(activeAnimMode) },
                                 label = "zenq_route",
                             ) { route ->
                                 mainScreenContent(route)
@@ -533,16 +647,25 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        AsyncImage(
-                            model = BrandConfig.LogoDrawableRes,
-                            contentDescription = BrandConfig.APP_NAME,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(92.dp)
-                                .clip(RoundedCornerShape(24.dp)),
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            ZenqLottieOrFallback(
+                                rawRes = R.raw.lottie_splash_pulse,
+                                size = 168.dp,
+                                loop = true,
+                                allowInReduced = false,
+                                fallback = {},
+                            )
+                            AsyncImage(
+                                model = BrandConfig.LogoDrawableRes,
+                                contentDescription = BrandConfig.APP_NAME,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(92.dp)
+                                    .clip(RoundedCornerShape(24.dp)),
+                            )
+                        }
                         Text(
                             text = BrandConfig.APP_NAME,
                             style = MaterialTheme.typography.headlineMedium,
@@ -564,6 +687,22 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
                 is InstallState.Success -> {
                     AlertDialog(
                         onDismissRequest = vm::dismissInstallState,
+                        icon = {
+                            ZenqLottieOrFallback(
+                                rawRes = R.raw.lottie_success_check,
+                                size = 56.dp,
+                                loop = false,
+                                allowInReduced = true,
+                                fallback = {
+                                    Icon(
+                                        Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = StatusSafe,
+                                        modifier = Modifier.size(40.dp),
+                                    )
+                                },
+                            )
+                        },
                         title = { Text("Installed Successfully") },
                         text = { Text("${state.appName} has been installed via Android PackageInstaller.") },
                         confirmButton = {
@@ -607,6 +746,12 @@ private fun TabIconWithBadge(
     selected: Boolean,
     activeDownloads: Int,
 ) {
+    val mode = LocalAnimationMode.current
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected && mode == AnimationMode.FULL) 1.12f else 1f,
+        animationSpec = if (mode == AnimationMode.FULL) ZenqMotionTokens.popSpring() else ZenqMotionTokens.smoothTween(100),
+        label = "nav_icon_scale",
+    )
     val icon = when (tab) {
         AppTab.STORE -> if (selected) Icons.Rounded.Explore else Icons.Outlined.Explore
         AppTab.SEARCH -> if (selected) Icons.Rounded.Search else Icons.Outlined.Search
@@ -614,11 +759,15 @@ private fun TabIconWithBadge(
         AppTab.ORBIT -> if (selected) Icons.Rounded.Hub else Icons.Outlined.Hub
         AppTab.XTRA -> if (selected) Icons.Rounded.Widgets else Icons.Outlined.Widgets
     }
+    val iconModifier = Modifier.graphicsLayer {
+        scaleX = iconScale
+        scaleY = iconScale
+    }
     if (activeDownloads > 0) {
         BadgedBox(badge = { Badge { Text("$activeDownloads") } }) {
-            Icon(icon, contentDescription = tab.label)
+            Icon(icon, contentDescription = tab.label, modifier = iconModifier)
         }
     } else {
-        Icon(icon, contentDescription = tab.label)
+        Icon(icon, contentDescription = tab.label, modifier = iconModifier)
     }
 }

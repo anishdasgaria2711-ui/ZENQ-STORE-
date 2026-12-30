@@ -1,14 +1,19 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +31,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -37,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -52,10 +60,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
+import com.example.R
+import com.example.domain.AnimationMode
+import com.example.domain.DependencyRegistry
 import com.example.domain.ForgeType
 import com.example.domain.SecurityVerdict
 import com.example.domain.StoreApp
+import com.example.ui.motion.ZenqLottieOrFallback
+import com.example.ui.motion.zenqPressScale
+import com.example.ui.motion.zenqStaggerEntrance
+import com.example.ui.theme.LocalAnimationMode
 import com.example.ui.theme.StatusDanger
 import com.example.ui.theme.StatusInfo
 import com.example.ui.theme.StatusSafe
@@ -68,16 +84,23 @@ fun AppIconImage(
     size: Dp = 52.dp,
     cornerRadius: Dp = 14.dp,
 ) {
-    val initials = appName.split(' ')
-        .filter { it.isNotBlank() }
-        .take(2)
-        .joinToString("") { it.first().uppercase() }
-        .ifBlank { "Z" }
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val mode = LocalAnimationMode.current
+    val sizePx = remember(size, density) { with(density) { size.roundToPx().coerceAtLeast(32) } }
+    val initials = remember(appName) {
+        appName.split(' ')
+            .filter { it.isNotBlank() }
+            .take(2)
+            .joinToString("") { it.first().uppercase() }
+            .ifBlank { "Z" }
+    }
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
 
     Box(
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(cornerRadius))
+            .clip(shape)
             .background(
                 Brush.linearGradient(
                     listOf(
@@ -89,7 +112,7 @@ fun AppIconImage(
             .border(
                 width = 1.dp,
                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-                shape = RoundedCornerShape(cornerRadius),
+                shape = shape,
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -100,16 +123,22 @@ fun AppIconImage(
             fontWeight = FontWeight.Bold,
         )
         if (iconUrl.isNotBlank()) {
-            AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
+            val request = remember(iconUrl, sizePx, mode, context) {
+                ImageRequest.Builder(context)
                     .data(iconUrl)
-                    .crossfade(true)
-                    .build(),
+                    .size(sizePx, sizePx)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .crossfade(if (mode == AnimationMode.FULL) 120 else 0)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
                 contentDescription = "$appName icon",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(size)
-                    .clip(RoundedCornerShape(cornerRadius)),
+                    .clip(shape),
             )
         }
     }
@@ -180,12 +209,21 @@ fun AppListCard(
     showSourceBadge: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    installedVersion: String? = null,
+    entranceIndex: Int = 99,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Card(
         modifier = modifier
             .fillMaxWidth()
+            .zenqStaggerEntrance(entranceIndex)
+            .zenqPressScale(interactionSource)
             .testTag("app_card_${app.id}")
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick,
+            ),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -216,18 +254,42 @@ fun AppListCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (isInstalled) {
-                        Icon(
-                            imageVector = Icons.Rounded.Verified,
-                            contentDescription = "Installed",
-                            tint = StatusSafe,
-                            modifier = Modifier.size(16.dp),
-                        )
+                    AnimatedContent(
+                        targetState = isInstalled to installedVersion,
+                        transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(100)) },
+                        label = "installed_badge",
+                    ) { (inst, ver) ->
+                        if (inst) {
+                            Surface(
+                                color = StatusSafe.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Verified,
+                                        contentDescription = "Installed",
+                                        tint = StatusSafe,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                    Text(
+                                        text = if (!ver.isNullOrBlank()) "v$ver" else "Installed",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = StatusSafe,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "${app.author} • ${app.category}",
+                    text = "${app.author} • ${app.category}" +
+                        if (app.packageName.isNotBlank()) " • ${app.packageName.substringAfterLast('.')}" else "",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -241,19 +303,82 @@ fun AppListCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (showSourceBadge || app.isShizuku) {
+                val gmsRule = remember(app.id, app.packageName, app.requiresMicroG) {
+                    DependencyRegistry.findDependenciesFor(app).firstOrNull {
+                        it.id == DependencyRegistry.MORPHE_MICROG_RULE.id ||
+                            it.id == DependencyRegistry.REVANCED_GMSCORE_RULE.id
+                    }
+                }
+                val starCount = app.stars?.takeIf { it > 0 }
+                val dlCount = app.downloadCount?.takeIf { it > 0L }
+                if (showSourceBadge || app.isShizuku || gmsRule != null || starCount != null || dlCount != null) {
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         if (showSourceBadge) ForgeBadge(app.primaryForge)
+                        if (starCount != null) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Star,
+                                        contentDescription = null,
+                                        tint = StatusWarn,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                    Text(
+                                        text = com.example.data.orion.OrionCatalogProcessor.formatCompactCount(starCount.toLong()),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                        if (dlCount != null) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Text(
+                                    text = "${com.example.data.orion.OrionCatalogProcessor.formatCompactCount(dlCount)} dl",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                         if (app.isShizuku) {
                             Surface(
-                                color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f),
+                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f),
                                 shape = RoundedCornerShape(8.dp),
                             ) {
                                 Text(
                                     text = "Shizuku",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.tertiary,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                        if (gmsRule != null) {
+                            Surface(
+                                color = StatusWarn.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Text(
+                                    text = if (gmsRule.id == DependencyRegistry.MORPHE_MICROG_RULE.id) "MicroG-RE" else "GmsCore",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = StatusWarn,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                                 )
                             }
@@ -272,12 +397,21 @@ fun AppGridCard(
     showSourceBadge: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    installedVersion: String? = null,
+    entranceIndex: Int = 99,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Card(
         modifier = modifier
             .fillMaxWidth()
+            .zenqStaggerEntrance(entranceIndex)
+            .zenqPressScale(interactionSource)
             .testTag("app_grid_card_${app.id}")
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick,
+            ),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         border = androidx.compose.foundation.BorderStroke(
@@ -298,12 +432,17 @@ fun AppGridCard(
             ) {
                 AppIconImage(iconUrl = app.iconUrl, appName = app.name, size = 48.dp, cornerRadius = 14.dp)
                 if (isInstalled) {
-                    Icon(
-                        imageVector = Icons.Rounded.Verified,
-                        contentDescription = "Installed",
-                        tint = StatusSafe,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    Surface(
+                        color = StatusSafe.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(8.dp),
+                    ) {
+                        Text(
+                            text = if (!installedVersion.isNullOrBlank()) "v$installedVersion" else "Installed",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StatusSafe,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -314,10 +453,11 @@ fun AppGridCard(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = app.category,
+                text = "${app.author} • ${app.category}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(6.dp))
             Text(
@@ -327,9 +467,21 @@ fun AppGridCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (showSourceBadge) {
+            if (showSourceBadge || (app.stars ?: 0) > 0) {
                 Spacer(Modifier.height(8.dp))
-                ForgeBadge(app.primaryForge)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (showSourceBadge) ForgeBadge(app.primaryForge)
+                    app.stars?.takeIf { it > 0 }?.let { s ->
+                        Text(
+                            text = "★ ${com.example.data.orion.OrionCatalogProcessor.formatCompactCount(s.toLong())}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         }
     }
@@ -381,13 +533,17 @@ fun SubScreenTopBar(
 
 @Composable
 fun SkeletonAppCard(modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "skeleton")
-    val alpha by transition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.55f,
-        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse),
-        label = "skeleton_alpha",
-    )
+    val mode = LocalAnimationMode.current
+    val alpha = if (mode == AnimationMode.FULL) {
+        val transition = rememberInfiniteTransition(label = "skeleton")
+        val animated by transition.animateFloat(
+            initialValue = 0.25f,
+            targetValue = 0.58f,
+            animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse),
+            label = "skeleton_alpha",
+        )
+        animated
+    } else 0.35f
     val baseColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = alpha)
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -421,26 +577,34 @@ fun EmptyOrErrorState(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 28.dp, vertical = 48.dp),
+            .padding(horizontal = 28.dp, vertical = 40.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(
-            modifier = Modifier
-                .size(72.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(
-                    if (isError) StatusDanger.copy(alpha = 0.14f)
-                    else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = if (isError) Icons.Rounded.CloudOff else icon,
-                contentDescription = null,
-                tint = if (isError) StatusDanger else MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(34.dp),
-            )
-        }
+        ZenqLottieOrFallback(
+            rawRes = R.raw.lottie_empty_radar,
+            size = 104.dp,
+            loop = true,
+            allowInReduced = false,
+            fallback = {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(
+                            if (isError) StatusDanger.copy(alpha = 0.14f)
+                            else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (isError) Icons.Rounded.CloudOff else icon,
+                        contentDescription = null,
+                        tint = if (isError) StatusDanger else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(34.dp),
+                    )
+                }
+            },
+        )
         Spacer(Modifier.height(16.dp))
         Text(
             text = title,
@@ -497,10 +661,13 @@ fun SectionHeader(
             }
         }
         if (actionLabel != null && onAction != null) {
+            val actionInteraction = remember { MutableInteractionSource() }
             Surface(
                 onClick = onAction,
+                interactionSource = actionInteraction,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.zenqPressScale(actionInteraction, pressedScale = 0.94f),
             ) {
                 Text(
                     text = actionLabel,

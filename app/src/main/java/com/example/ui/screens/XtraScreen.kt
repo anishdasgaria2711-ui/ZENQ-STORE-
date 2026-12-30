@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -43,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import com.example.branding.BrandConfig
 import com.example.domain.UserProgress
 import com.example.domain.ZenqRoute
+import com.example.ui.motion.zenqPressScale
+import com.example.ui.motion.zenqStaggerEntrance
 import com.example.ui.theme.StatusInfo
 import com.example.ui.theme.StatusSafe
 import com.example.ui.theme.StatusWarn
@@ -75,10 +79,16 @@ fun XtraScreen(
 
         // Compact Pilot Profile Banner
         item {
+            val profileInteraction = remember { MutableInteractionSource() }
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onNavigate(ZenqRoute.Profile) }
+                    .zenqStaggerEntrance(0)
+                    .zenqPressScale(profileInteraction)
+                    .clickable(
+                        interactionSource = profileInteraction,
+                        indication = androidx.compose.material3.ripple(),
+                    ) { onNavigate(ZenqRoute.Profile) }
                     .testTag("xtra_profile_card"),
                 shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)),
@@ -232,11 +242,17 @@ private fun XtraTile(
     tag: String,
     onClick: () -> Unit,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .zenqPressScale(interactionSource)
             .testTag(tag)
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick,
+            ),
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         border = androidx.compose.foundation.BorderStroke(

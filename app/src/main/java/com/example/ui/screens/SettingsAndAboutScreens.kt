@@ -4,8 +4,10 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,7 +16,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -38,11 +42,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.LocalAnimationMode
+import com.example.ui.theme.orionPaletteFor
 import com.example.branding.BrandConfig
+import com.example.domain.AnimationMode
 import com.example.domain.ForgeType
 import com.example.domain.InstallerMethod
 import com.example.domain.PalettePreset
@@ -65,6 +73,7 @@ fun SettingsScreen(
     onThemeMode: (ThemeMode) -> Unit,
     onPalette: (PalettePreset) -> Unit,
     onDynamicColor: (Boolean) -> Unit,
+    onAnimationMode: (AnimationMode) -> Unit = {},
     onReducedMotion: (Boolean) -> Unit,
     onShowSourceBadges: (Boolean) -> Unit,
     onInstallerMethod: (InstallerMethod) -> Unit,
@@ -106,12 +115,21 @@ fun SettingsScreen(
                         }
                     }
                     Spacer(Modifier.height(6.dp))
-                    Text("Color Palette", style = MaterialTheme.typography.titleSmall)
+                    Text("Color Palette (${PalettePreset.entries.size} Orion themes)", style = MaterialTheme.typography.titleSmall)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(PalettePreset.entries) { preset ->
+                            val swatch = remember(preset) { orionPaletteFor(preset).dark.primary }
                             FilterChip(
                                 selected = settings.palettePreset == preset,
                                 onClick = { onPalette(preset) },
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .clip(CircleShape)
+                                            .background(swatch)
+                                    )
+                                },
                                 label = { Text(preset.label) },
                             )
                         }
@@ -124,12 +142,32 @@ fun SettingsScreen(
                             onCheckedChange = onDynamicColor,
                         )
                     }
-                    SettingsSwitchRow(
-                        title = "Reduced Motion",
-                        subtitle = "Minimize decorative UI transitions",
-                        checked = settings.reducedMotion,
-                        onCheckedChange = onReducedMotion,
-                    )
+                    val effectiveMode = LocalAnimationMode.current
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Animations & Motion", style = MaterialTheme.typography.titleSmall)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(AnimationMode.entries, key = { "amode_${it.name}" }) { mode ->
+                                FilterChip(
+                                    selected = settings.animationMode == mode,
+                                    onClick = {
+                                        onAnimationMode(mode)
+                                        onReducedMotion(mode != AnimationMode.FULL)
+                                    },
+                                    label = { Text(mode.label) },
+                                    modifier = Modifier.testTag("animation_mode_${mode.name.lowercase()}"),
+                                )
+                            }
+                        }
+                        Text(
+                            text = if (effectiveMode != settings.animationMode) {
+                                "${settings.animationMode.subtitle} • System accessibility reduced motion active (${effectiveMode.label})."
+                            } else {
+                                settings.animationMode.subtitle
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     SettingsSwitchRow(
                         title = "Show Source Badges",
                         subtitle = "Display GitHub / GitLab / Codeberg chips on cards",
@@ -315,7 +353,9 @@ private fun SettingsGroupCard(
     content: @Composable () -> Unit,
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
@@ -394,17 +434,23 @@ fun AboutScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Upstream Attribution & Licenses", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                        Text("License & Upstream Attribution", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                         Text(
-                            "${BrandConfig.APP_NAME} is independently branded and powered by open public community catalogues. All third-party trademarks and projects remain the property of their respective authors:",
+                            "${BrandConfig.APP_NAME} is derived from ${BrandConfig.UPSTREAM_PROJECT_NAME} and is distributed under the ${BrandConfig.LICENSE_NAME}. Original copyright notices, GPL-3.0 obligations, and third-party trademarks remain with their respective authors.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        AttributionLink("Orion Store Project", BrandConfig.UPSTREAM_REPO_URL) {
+                        AttributionLink("GNU GPL-3.0 License", BrandConfig.UPSTREAM_LICENSE_URL) {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BrandConfig.UPSTREAM_LICENSE_URL))) }
+                        }
+                        AttributionLink("Orion Store Project (Upstream)", BrandConfig.UPSTREAM_REPO_URL) {
                             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BrandConfig.UPSTREAM_REPO_URL))) }
                         }
                         AttributionLink("Orion-Data Public Catalogue", BrandConfig.UPSTREAM_DATA_REPO_URL) {
                             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BrandConfig.UPSTREAM_DATA_REPO_URL))) }
+                        }
+                        AttributionLink("microG / GmsCore Documentation", BrandConfig.MICROG_INFO_URL) {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BrandConfig.MICROG_INFO_URL))) }
                         }
                         AttributionLink("awesome-shizuku", BrandConfig.AWESOME_SHIZUKU_URL) {
                             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BrandConfig.AWESOME_SHIZUKU_URL))) }

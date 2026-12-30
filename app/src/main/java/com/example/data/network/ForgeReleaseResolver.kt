@@ -1,5 +1,8 @@
 package com.example.data.network
 
+import com.example.branding.BrandConfig
+import com.example.data.orion.OrionCatalogProcessor
+import com.example.data.orion.OrionDataPlane
 import com.example.domain.ForgeType
 import com.example.domain.OrbitSource
 import com.example.domain.ReleaseAsset
@@ -12,14 +15,69 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 class ForgeReleaseResolver(private val networkClient: NetworkClient) {
+
+    // In-memory cache of fetched Orion data-plane shard JSON payloads keyed by shard URL
+    private val bucketCache = ConcurrentHashMap<String, String>()
+
+    fun clearShardCache() {
+        bucketCache.clear()
+    }
+
+    private suspend fun fetchShardRelease(
+        app: StoreApp,
+        repoSlug: String,
+        preferredAbi: String,
+    ): ReleaseInfo? {
+        val clean = repoSlug.trim().trim('/').removeSuffix(".git")
+        if (!clean.contains('/')) return null
+        val primaryUrl = OrionDataPlane.shardUrl(BrandConfig.CATALOG_DATA_BASE, clean)
+        val cached = bucketCache[primaryUrl]
+        if (cached != null) {
+            return OrionCatalogProcessor.resolveReleaseFromBucket(app, clean, cached, preferredAbi)
+        }
+        for (url in BrandConfig.rawMirrors(primaryUrl)) {
+            try {
+                val json = networkClient.getString(url, maxRetries = 0)
+                if (json.isNotBlank() && json.trimStart().startsWith("{")) {
+                    bucketCache[primaryUrl] = json
+                    val resolved = OrionCatalogProcessor.resolveReleaseFromBucket(app, clean, json, preferredAbi)
+                    if (resolved != null) return resolved
+                    return null
+                }
+            } catch (_: Exception) {
+                // try next mirror or fall through to live forge API
+            }
+        }
+        return null
+    }
 
     suspend fun resolveLatestRelease(
         app: StoreApp,
         preferredForge: ForgeType? = null,
         preferredAbi: String = "auto",
     ): Result<ReleaseInfo> = withContext(Dispatchers.IO) {
+        // 1. Try Orion's tiered sharded data plane FIRST (instant, zero API rate limits,
+        //    and supports multi-app generic package buckets like Grininja/community-builds).
+        if (preferredForge == null) {
+            OrionCatalogProcessor.primaryRepoKey(app)?.let { repoKey ->
+                fetchShardRelease(app, repoKey, preferredAbi)?.let { return@withContext Result.success(it) }
+            }
+        } else {
+            val preferredRepo = when (preferredForge) {
+                ForgeType.GITHUB -> app.githubRepo
+                ForgeType.GITLAB -> app.gitlabRepo
+                ForgeType.CODEBERG -> app.codebergRepo
+                else -> ""
+            }
+            if (preferredRepo.isNotBlank()) {
+                fetchShardRelease(app, preferredRepo, preferredAbi)?.let { return@withContext Result.success(it) }
+            }
+        }
+
+        // 2. Fallback to live upstream forge APIs
         val forgeOrder = buildList {
             if (preferredForge != null && preferredForge in app.availableForges) add(preferredForge)
             app.availableForges.forEach { if (it !in this) add(it) }
@@ -36,7 +94,7 @@ class ForgeReleaseResolver(private val networkClient: NetworkClient) {
                 ForgeType.CODEBERG -> if (app.codebergRepo.isNotBlank()) {
                     fetchCodebergRelease(app.codebergRepo, app.releaseKeyword, preferredAbi)
                 } else null
-                ForgeType.DIRECT -> if (app.downloadUrl.isNotBlank()) {
+                ForgeType.DIRECT -> if (app.downloadUrl.isNotBlank() && app.downloadUrl != "#") {
                     val fileName = app.downloadUrl.substringAfterLast('/').substringBefore('?').ifBlank { "${app.id}.apk" }
                     Result.success(
                         ReleaseInfo(
@@ -252,7 +310,7 @@ class ForgeReleaseResolver(private val networkClient: NetworkClient) {
             val a = assetsArr.optJSONObject(i) ?: continue
             val name = a.optString("name")
             val dl = a.optString("browser_download_url")
-            if (dl.isBlank() || !VersionUtils.isInstallableAsset(name)) continue
+            if (dl.isBlank() || !OrionCatalogProcessor.isInstallerAsset(name, dl)) continue
             val arch = VersionUtils.detectArchitecture(name)
             assets.add(
                 ReleaseAsset(

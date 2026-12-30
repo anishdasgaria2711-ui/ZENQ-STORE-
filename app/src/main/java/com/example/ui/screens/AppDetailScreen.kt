@@ -3,6 +3,8 @@ package com.example.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,29 +24,44 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Cancel
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.InstallMobile
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,6 +78,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.R
+import com.example.branding.BrandConfig
+import com.example.data.orion.OrionCatalogProcessor
+import com.example.domain.DependencyRule
+import com.example.domain.DependencyStatusKind
+import com.example.domain.DownloadStatus
+import com.example.domain.DownloadTask
+import com.example.domain.EvaluatedDependency
 import com.example.domain.ForgeType
 import com.example.domain.InstalledAppInfo
 import com.example.domain.LoadState
@@ -71,7 +96,11 @@ import com.example.domain.VersionUtils
 import com.example.ui.components.AppIconImage
 import com.example.ui.components.ForgeBadge
 import com.example.ui.components.SubScreenTopBar
+import com.example.ui.motion.ZenqAnimatedFavoriteButton
+import com.example.ui.motion.ZenqAnimatedProgressBar
+import com.example.ui.motion.ZenqLottieOrFallback
 import com.example.ui.theme.StatusDanger
+import com.example.ui.theme.StatusInfo
 import com.example.ui.theme.StatusSafe
 import com.example.ui.theme.StatusWarn
 
@@ -82,23 +111,50 @@ fun AppDetailScreen(
     isFavorite: Boolean,
     activeRelease: LoadState<ReleaseInfo>?,
     lockedVariant: String?,
+    downloads: List<DownloadTask>,
+    dependencies: List<EvaluatedDependency>,
+    resolvingCompanionId: String?,
     onBack: () -> Unit,
     onLoadRelease: (ForgeType?) -> Unit,
     onToggleFavorite: () -> Unit,
     onAddToOrbit: () -> Unit,
     onDownloadAsset: (ReleaseAsset, String) -> Unit,
+    onPauseDownload: (String) -> Unit,
+    onResumeDownload: (String) -> Unit,
+    onCancelDownload: (String) -> Unit,
+    onInstallDownload: (DownloadTask) -> Unit,
+    onInstallCompanion: (DependencyRule) -> Unit,
+    onRecheckDependencies: () -> Unit,
     onLockVariant: (String?) -> Unit,
     onIgnoreUpdate: (String, String) -> Unit,
     onLaunchInstalled: (String) -> Unit,
     onScanInstalled: (InstalledAppInfo) -> Unit,
+    onOpenCompanionByPackage: ((String) -> Unit)? = null,
 ) {
     BackHandler { onBack() }
     val context = LocalContext.current
     var selectedForge by remember(app.id) { mutableStateOf(app.primaryForge) }
+    var selectedVersion by remember(app.id) { mutableStateOf<String?>(null) }
     var selectedAssetUrl by remember(app.id) { mutableStateOf<String?>(null) }
+    var pendingDownloadWarning by remember { mutableStateOf<Pair<ReleaseAsset, String>?>(null) }
+
+    val activeTaskForApp = remember(downloads, app.id, app.packageName) {
+        downloads.firstOrNull {
+            it.appId == app.id || (app.packageName.isNotBlank() && it.packageName == app.packageName)
+        }
+    }
+
+    val missingRequiredDeps = remember(dependencies) {
+        dependencies.filter {
+            it.status == DependencyStatusKind.MISSING ||
+                it.status == DependencyStatusKind.INSTALLED_LEGACY ||
+                it.status == DependencyStatusKind.OUTDATED
+        }
+    }
 
     LaunchedEffect(app.id) {
         onLoadRelease(null)
+        onRecheckDependencies()
     }
 
     Column(
@@ -109,19 +165,18 @@ fun AppDetailScreen(
     ) {
         SubScreenTopBar(
             title = app.name,
-            subtitle = app.author,
+            subtitle = "${app.author} • ${app.platform}",
             onBack = onBack,
             actions = {
-                IconButton(
+                ZenqAnimatedFavoriteButton(
+                    isFavorite = isFavorite,
+                    activeIcon = Icons.Rounded.Favorite,
+                    inactiveIcon = Icons.Rounded.FavoriteBorder,
+                    activeTint = StatusDanger,
+                    contentDescription = if (isFavorite) "Remove favorite" else "Add favorite",
                     onClick = onToggleFavorite,
                     modifier = Modifier.testTag("detail_favorite_button"),
-                ) {
-                    Icon(
-                        imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        contentDescription = if (isFavorite) "Remove favorite" else "Add favorite",
-                        tint = if (isFavorite) StatusDanger else MaterialTheme.colorScheme.onSurface,
-                    )
-                }
+                )
                 if (app.repoUrl.isNotBlank()) {
                     IconButton(onClick = {
                         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(app.repoUrl))) }
@@ -137,20 +192,28 @@ fun AppDetailScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // Hero Header Card
+            // 1. Orion 2.0 Hero App Header Card
             item {
                 Card(
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(26.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                    ),
                 ) {
                     Column(modifier = Modifier.padding(18.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            AppIconImage(iconUrl = app.iconUrl, appName = app.name, size = 72.dp, cornerRadius = 20.dp)
+                            AppIconImage(iconUrl = app.iconUrl, appName = app.name, size = 76.dp, cornerRadius = 22.dp)
                             Spacer(Modifier.width(16.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(app.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                                Text(app.author, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    app.author,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.height(8.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     ForgeBadge(app.primaryForge)
                                     Surface(
@@ -165,14 +228,51 @@ fun AppDetailScreen(
                                     }
                                     if (app.isShizuku) {
                                         Surface(
-                                            color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f),
+                                            color = StatusInfo.copy(alpha = 0.16f),
                                             shape = RoundedCornerShape(8.dp),
                                         ) {
                                             Text(
                                                 "Shizuku",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.tertiary,
+                                                color = StatusInfo,
                                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                val starText = OrionCatalogProcessor.formatCompactCount((app.stars ?: 0).toLong())
+                                val dlText = OrionCatalogProcessor.formatCompactCount(app.downloadCount ?: 0L)
+                                if (starText.isNotEmpty() || dlText.isNotEmpty() || app.license.isNotBlank()) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        if (starText.isNotEmpty()) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                            ) {
+                                                Icon(Icons.Rounded.Star, contentDescription = null, tint = StatusWarn, modifier = Modifier.size(14.dp))
+                                                Text(starText, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                        if (dlText.isNotEmpty()) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                            ) {
+                                                Icon(Icons.Rounded.Download, contentDescription = null, tint = StatusInfo, modifier = Modifier.size(14.dp))
+                                                Text("$dlText dl", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                        if (app.license.isNotBlank()) {
+                                            Text(
+                                                text = app.license,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                             )
                                         }
                                     }
@@ -181,29 +281,35 @@ fun AppDetailScreen(
                         }
 
                         if (installedInfo != null) {
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(14.dp))
                             Surface(
                                 color = StatusSafe.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    Text(
-                                        "Installed: v${installedInfo.versionName.ifBlank { "?" }}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = StatusSafe,
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Verified, contentDescription = null, tint = StatusSafe, modifier = Modifier.size(18.dp))
+                                        Text(
+                                            "Installed: v${installedInfo.versionName.ifBlank { "?" }}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = StatusSafe,
+                                        )
+                                    }
                                     Row {
                                         IconButton(onClick = { onScanInstalled(installedInfo) }) {
                                             Icon(Icons.Rounded.Shield, contentDescription = "Scan installed APK", tint = StatusSafe)
                                         }
                                         IconButton(onClick = { onLaunchInstalled(installedInfo.packageName) }) {
-                                            Icon(Icons.Rounded.OpenInNew, contentDescription = "Launch app", tint = StatusSafe)
+                                            Icon(Icons.Rounded.OpenInNew, contentDescription = "Open app", tint = StatusSafe)
                                         }
                                     }
                                 }
@@ -213,11 +319,51 @@ fun AppDetailScreen(
                 }
             }
 
-            // Source Switcher
+            // 2. MicroG / GmsCore / Shizuku Dependency Awareness Cards (shown ONLY when verified rule matches)
+            if (dependencies.isNotEmpty()) {
+                items(dependencies, key = { "dep_${it.rule.id}" }) { dep ->
+                    val depTask = downloads.firstOrNull {
+                        it.appId == "dep_${dep.rule.id}" || it.packageName == dep.rule.packageName
+                    }
+                    DependencyWarningCard(
+                        dep = dep,
+                        depTask = depTask,
+                        isResolving = resolvingCompanionId == dep.rule.id,
+                        onInstallCompanion = { onInstallCompanion(dep.rule) },
+                        onInstallTask = onInstallDownload,
+                        onPauseTask = onPauseDownload,
+                        onResumeTask = onResumeDownload,
+                        onCancelTask = onCancelDownload,
+                        onRecheck = onRecheckDependencies,
+                        onOpenSource = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(dep.rule.officialRepoUrl)))
+                            }
+                        },
+                        onLearnMore = if (
+                            dep.rule.id.contains("microg", ignoreCase = true) ||
+                            dep.rule.displayName.contains("microg", ignoreCase = true)
+                        ) {
+                            {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BrandConfig.MICROG_INFO_URL)))
+                                }
+                            }
+                        } else null,
+                        onViewInStore = onOpenCompanionByPackage?.let { handler -> { handler(dep.rule.packageName) } },
+                    )
+                }
+            }
+
+            // 3. Source Forge Switcher
             if (app.availableForges.size > 1) {
                 item {
                     Column {
-                        Text("Release Source", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            "Release Source",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         Spacer(Modifier.height(6.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             app.availableForges.forEach { forge ->
@@ -235,11 +381,16 @@ fun AppDetailScreen(
                 }
             }
 
-            // Live Release Resolution & Asset Picker
+            // 4. Release Resolution, Live Download Progress, Completed -> Install & Variant Selector
             item {
                 Card(
-                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier.animateContentSize(),
+                    shape = RoundedCornerShape(24.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                    ),
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Row(
@@ -247,10 +398,22 @@ fun AppDetailScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("Latest Release", style = MaterialTheme.typography.titleMedium)
+                            Text("Latest Release & Download", style = MaterialTheme.typography.titleMedium)
                             IconButton(onClick = { onLoadRelease(selectedForge) }) {
                                 Icon(Icons.Rounded.Refresh, contentDescription = "Refresh release")
                             }
+                        }
+
+                        // Inline live download card if an active/completed download exists for this app
+                        if (activeTaskForApp != null) {
+                            InlineDownloadStatusPanel(
+                                task = activeTaskForApp,
+                                onPause = { onPauseDownload(activeTaskForApp.id) },
+                                onResume = { onResumeDownload(activeTaskForApp.id) },
+                                onCancel = { onCancelDownload(activeTaskForApp.id) },
+                                onInstall = { onInstallDownload(activeTaskForApp) },
+                            )
+                            Spacer(Modifier.height(12.dp))
                         }
 
                         when (activeRelease) {
@@ -261,20 +424,31 @@ fun AppDetailScreen(
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
                                     CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                                    Text("Querying ${selectedForge.label} releases…", style = MaterialTheme.typography.bodyMedium)
+                                    Text("Resolving latest ${selectedForge.label} release…", style = MaterialTheme.typography.bodyMedium)
                                 }
                             }
                             is LoadState.Error -> {
-                                Text(
-                                    activeRelease.message,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = StatusDanger,
-                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        activeRelease.message,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = StatusDanger,
+                                    )
+                                    OutlinedButton(onClick = { onLoadRelease(selectedForge) }) {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Retry Release Lookup")
+                                    }
+                                }
                             }
                             is LoadState.Success -> {
-                                val rel = activeRelease.data
+                                val latestRel = activeRelease.data
+                                val allVersions = remember(latestRel) { listOf(latestRel) + latestRel.alternateVersions }
+                                val rel = allVersions.firstOrNull { it.version == selectedVersion } ?: latestRel
+                                val isLatestSelected = rel.version == latestRel.version
                                 val hasUpdate = installedInfo != null &&
                                     VersionUtils.isUpdateAvailable(installedInfo.versionName, rel.version)
+
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -284,6 +458,19 @@ fun AppDetailScreen(
                                         style = MaterialTheme.typography.headlineSmall,
                                         color = MaterialTheme.colorScheme.primary,
                                     )
+                                    if (isLatestSelected && allVersions.size > 1) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                            shape = RoundedCornerShape(8.dp),
+                                        ) {
+                                            Text(
+                                                "Latest",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                            )
+                                        }
+                                    }
                                     if (hasUpdate) {
                                         Surface(
                                             color = StatusWarn.copy(alpha = 0.2f),
@@ -306,6 +493,39 @@ fun AppDetailScreen(
                                     }
                                 }
 
+                                // Real Multi-Version Picker (e.g., YouTube Morphe v21.35.448, v21.30.216, v21.23.492, v20.26.46)
+                                if (allVersions.size > 1) {
+                                    Spacer(Modifier.height(10.dp))
+                                    Text(
+                                        "Available Versions (${allVersions.size})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.testTag("detail_version_picker"),
+                                    ) {
+                                        items(allVersions, key = { "ver_${it.version}" }) { verRel ->
+                                            val isPickedVer = verRel.version == rel.version
+                                            FilterChip(
+                                                selected = isPickedVer,
+                                                onClick = {
+                                                    selectedVersion = verRel.version
+                                                    selectedAssetUrl = null
+                                                },
+                                                label = {
+                                                    Text(
+                                                        text = if (verRel.version == latestRel.version) "v${verRel.version} (Latest)" else "v${verRel.version}",
+                                                        maxLines = 1,
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("version_chip_${verRel.version}"),
+                                            )
+                                        }
+                                    }
+                                }
+
                                 Spacer(Modifier.height(10.dp))
                                 if (rel.assets.isEmpty()) {
                                     Text(
@@ -319,7 +539,7 @@ fun AppDetailScreen(
                                         ?: rel.assets.first()
 
                                     Text(
-                                        "Select Package Variant (device ABIs: ${VersionUtils.deviceAbis().joinToString(", ")})",
+                                        "APK Variants • Device ABI: ${VersionUtils.deviceAbis().firstOrNull() ?: "unknown"}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -330,8 +550,12 @@ fun AppDetailScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clip(RoundedCornerShape(12.dp))
+                                                .background(
+                                                    if (isPicked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                                    else MaterialTheme.colorScheme.surface.copy(alpha = 0f)
+                                                )
                                                 .clickable { selectedAssetUrl = asset.downloadUrl }
-                                                .padding(vertical = 4.dp),
+                                                .padding(vertical = 4.dp, horizontal = 2.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             RadioButton(
@@ -347,9 +571,9 @@ fun AppDetailScreen(
                                                 )
                                                 Text(
                                                     "${asset.packageFormat} • ${asset.architecture} • ${VersionUtils.formatBytes(asset.sizeBytes)}" +
-                                                        if (!asset.isCompatible) " • Different ABI" else "",
+                                                        if (!asset.isCompatible) " • Different ABI" else " • Compatible",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = if (asset.isCompatible) MaterialTheme.colorScheme.onSurfaceVariant else StatusWarn,
+                                                    color = if (asset.isCompatible) StatusSafe else StatusWarn,
                                                 )
                                             }
                                             IconButton(
@@ -369,21 +593,29 @@ fun AppDetailScreen(
                                         }
                                     }
 
-                                    Spacer(Modifier.height(10.dp))
+                                    Spacer(Modifier.height(12.dp))
+                                    val sizeLabel = if (chosen.sizeBytes > 0L) " (${VersionUtils.formatBytes(chosen.sizeBytes)})" else ""
                                     Button(
-                                        onClick = { onDownloadAsset(chosen, rel.version) },
+                                        onClick = {
+                                            if (missingRequiredDeps.isNotEmpty()) {
+                                                pendingDownloadWarning = chosen to rel.version
+                                            } else {
+                                                onDownloadAsset(chosen, rel.version)
+                                            }
+                                        },
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(50.dp)
+                                            .height(52.dp)
                                             .testTag("detail_download_button"),
                                     ) {
                                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(20.dp))
                                         Spacer(Modifier.width(8.dp))
                                         Text(
                                             when {
-                                                hasUpdate -> "Update to v${rel.version}"
-                                                installedInfo != null -> "Download v${rel.version}"
-                                                else -> "Download ${chosen.packageFormat}"
+                                                hasUpdate -> "Update to v${rel.version}$sizeLabel"
+                                                activeTaskForApp?.status == DownloadStatus.COMPLETED -> "Re-download v${rel.version}$sizeLabel"
+                                                installedInfo != null -> "Download v${rel.version}$sizeLabel"
+                                                else -> "Download ${chosen.packageFormat}$sizeLabel"
                                             }
                                         )
                                     }
@@ -403,7 +635,7 @@ fun AppDetailScreen(
 
                                 if (rel.changelog.isNotBlank()) {
                                     Spacer(Modifier.height(14.dp))
-                                    Text("Release Notes", style = MaterialTheme.typography.titleSmall)
+                                    Text("Changelog", style = MaterialTheme.typography.titleSmall)
                                     Spacer(Modifier.height(4.dp))
                                     Text(
                                         text = rel.changelog,
@@ -417,16 +649,13 @@ fun AppDetailScreen(
                 }
             }
 
-            // Secondary Actions Row
+            // 5. Secondary Actions
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    OutlinedButton(
-                        onClick = onAddToOrbit,
-                        modifier = Modifier.weight(1f),
-                    ) {
+                    OutlinedButton(onClick = onAddToOrbit, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Rounded.Hub, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Track in Orbit")
@@ -444,9 +673,22 @@ fun AppDetailScreen(
                         }
                     }
                 }
+                if (app.officialSite.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(app.officialSite))) }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Official Website")
+                    }
+                }
             }
 
-            // Screenshots Carousel
+            // 6. Screenshots Carousel
             if (app.screenshots.isNotEmpty()) {
                 item {
                     Column {
@@ -470,31 +712,398 @@ fun AppDetailScreen(
                 }
             }
 
-            // Description & Metadata
+            // 7. Description & Technical Metadata (expandable description with animateContentSize)
             item {
+                var expandedDesc by remember(app.id) { mutableStateOf(false) }
+                val descText = app.description.ifBlank { "No description provided by upstream catalogue." }
+                val isLongDesc = descText.length > 160
                 Card(
-                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.animateContentSize(),
+                    shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("About", style = MaterialTheme.typography.titleMedium)
+                        Text("About & Metadata", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            app.description.ifBlank { "No description provided by upstream catalogue." },
+                            text = descText,
                             style = MaterialTheme.typography.bodyMedium,
+                            maxLines = if (expandedDesc || !isLongDesc) Int.MAX_VALUE else 4,
+                            overflow = TextOverflow.Ellipsis,
                         )
+                        if (isLongDesc) {
+                            TextButton(
+                                onClick = { expandedDesc = !expandedDesc },
+                                contentPadding = PaddingValues(0.dp),
+                                modifier = Modifier.testTag("detail_expand_desc_button"),
+                            ) {
+                                Text(if (expandedDesc) "Show less" else "Read more")
+                            }
+                        }
                         Spacer(Modifier.height(4.dp))
-                        MetadataRow("Package", app.packageName.ifBlank { "Resolved on install" })
+                        MetadataRow("Package ID", app.packageName.ifBlank { "Resolved from APK" })
+                        MetadataRow("Developer", app.author)
+                        MetadataRow("Category", app.category)
                         MetadataRow("Platform", app.platform)
                         MetadataRow("Catalogue", app.sourceOrigin)
+                        MetadataRow("Source Forge", app.primaryForge.label)
+                        if ((app.stars ?: 0) > 0) MetadataRow("GitHub Stars", OrionCatalogProcessor.formatCompactCount((app.stars ?: 0).toLong()))
+                        if ((app.downloadCount ?: 0L) > 0L) MetadataRow("Asset Downloads", OrionCatalogProcessor.formatCompactCount(app.downloadCount ?: 0L))
+                        if (app.license.isNotBlank()) MetadataRow("License", app.license)
+                        if (app.sizeLabel.isNotBlank()) MetadataRow("Listed Size", app.sizeLabel)
                         if (app.releaseKeyword.isNotBlank()) MetadataRow("Asset Filter", app.releaseKeyword)
                     }
                 }
             }
 
             item { Spacer(Modifier.height(48.dp)) }
+        }
+    }
+
+    // Dependency warning confirmation dialog when downloading without companion installed
+    pendingDownloadWarning?.let { (asset, version) ->
+        val leadDep = missingRequiredDeps.first()
+        AlertDialog(
+            onDismissRequest = { pendingDownloadWarning = null },
+            icon = { Icon(Icons.Rounded.Warning, contentDescription = null, tint = StatusWarn) },
+            title = { Text("Additional component required") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "${app.name} requires ${leadDep.rule.displayName} (${leadDep.rule.packageName}).",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(leadDep.rule.reason, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "Status: ${leadDep.status.label} — ${leadDep.verificationNote}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StatusWarn,
+                    )
+                    Text(
+                        "Verified source: ${leadDep.rule.officialRepoSlug}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    if (
+                        leadDep.rule.id.contains("microg", ignoreCase = true) ||
+                        leadDep.rule.displayName.contains("microg", ignoreCase = true)
+                    ) {
+                        TextButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BrandConfig.MICROG_INFO_URL)))
+                                }
+                            },
+                            contentPadding = PaddingValues(0.dp),
+                        ) {
+                            Text("Learn about MicroG")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDownloadWarning = null
+                        onInstallCompanion(leadDep.rule)
+                    },
+                    modifier = Modifier.testTag("dialog_install_companion"),
+                ) {
+                    Text("Install Companion")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            pendingDownloadWarning = null
+                            onDownloadAsset(asset, version)
+                        },
+                        modifier = Modifier.testTag("dialog_continue_anyway"),
+                    ) {
+                        Text("Continue Anyway")
+                    }
+                    TextButton(onClick = { pendingDownloadWarning = null }) {
+                        Text("Cancel")
+                    }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun DependencyWarningCard(
+    dep: EvaluatedDependency,
+    depTask: DownloadTask?,
+    isResolving: Boolean,
+    onInstallCompanion: () -> Unit,
+    onInstallTask: (DownloadTask) -> Unit,
+    onPauseTask: (String) -> Unit,
+    onResumeTask: (String) -> Unit,
+    onCancelTask: (String) -> Unit,
+    onRecheck: () -> Unit,
+    onOpenSource: () -> Unit,
+    onLearnMore: (() -> Unit)? = null,
+    onViewInStore: (() -> Unit)? = null,
+) {
+    val accent = when (dep.status) {
+        DependencyStatusKind.INSTALLED -> StatusSafe
+        DependencyStatusKind.OUTDATED, DependencyStatusKind.INSTALLED_LEGACY -> StatusWarn
+        DependencyStatusKind.MISSING -> StatusDanger
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize()
+            .testTag("dependency_card_${dep.rule.id}"),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = accent.copy(alpha = 0.11f)),
+        border = androidx.compose.foundation.BorderStroke(1.2.dp, accent.copy(alpha = 0.45f)),
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = if (dep.status == DependencyStatusKind.INSTALLED) Icons.Rounded.CheckCircle else Icons.Rounded.Extension,
+                    contentDescription = null,
+                    tint = accent,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (dep.status == DependencyStatusKind.INSTALLED) {
+                            "Companion ready: ${dep.rule.displayName}"
+                        } else {
+                            "Additional component required"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "${dep.rule.displayName} • ${dep.status.label}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = accent,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                IconButton(onClick = onRecheck) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Recheck installed companion", tint = accent)
+                }
+            }
+
+            Text(
+                text = dep.rule.reason,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+            )
+            Text(
+                text = "Package: ${dep.rule.packageName} • Source: ${dep.rule.officialRepoSlug}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (dep.verificationNote.isNotBlank()) {
+                Text(
+                    text = dep.verificationNote,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = accent,
+                )
+            }
+
+            if (depTask != null && dep.status != DependencyStatusKind.INSTALLED) {
+                InlineDownloadStatusPanel(
+                    task = depTask,
+                    onPause = { onPauseTask(depTask.id) },
+                    onResume = { onResumeTask(depTask.id) },
+                    onCancel = { onCancelTask(depTask.id) },
+                    onInstall = { onInstallTask(depTask) },
+                )
+            } else if (dep.status != DependencyStatusKind.INSTALLED) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = onInstallCompanion,
+                        enabled = !isResolving,
+                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = MaterialTheme.colorScheme.surface),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("install_companion_${dep.rule.id}"),
+                    ) {
+                        if (isResolving) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text("Install Companion")
+                    }
+                    OutlinedButton(onClick = onOpenSource) {
+                        Text("Source")
+                    }
+                }
+                if (onLearnMore != null || onViewInStore != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (onLearnMore != null) {
+                            TextButton(
+                                onClick = onLearnMore,
+                                modifier = Modifier.testTag("learn_about_microg_button"),
+                            ) {
+                                Text("Learn about MicroG")
+                            }
+                        }
+                        if (onViewInStore != null) {
+                            TextButton(onClick = onViewInStore) {
+                                Text("View in Store")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineDownloadStatusPanel(
+    task: DownloadTask,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onCancel: () -> Unit,
+    onInstall: () -> Unit,
+) {
+    val bg = when (task.status) {
+        DownloadStatus.COMPLETED -> StatusSafe.copy(alpha = 0.14f)
+        DownloadStatus.FAILED -> StatusDanger.copy(alpha = 0.14f)
+        else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+    }
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("inline_download_panel"),
+        shape = RoundedCornerShape(16.dp),
+        color = bg,
+    ) {
+        AnimatedContent(targetState = task.status, label = "dl_status") { status ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                when (status) {
+                    DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = if (status == DownloadStatus.QUEUED) "Queued…" else "Downloading ${task.fileName}",
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (task.speedBytesPerSec > 0L) {
+                                Text(
+                                    VersionUtils.formatSpeed(task.speedBytesPerSec),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                        if (task.totalBytes > 0L) {
+                            ZenqAnimatedProgressBar(progress = task.progress)
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = if (task.totalBytes > 0L) {
+                                    "${VersionUtils.formatBytes(task.downloadedBytes)} / ${VersionUtils.formatBytes(task.totalBytes)} (${(task.progress * 100).toInt()}%)"
+                                } else VersionUtils.formatBytes(task.downloadedBytes),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilledTonalButton(onClick = onPause, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                                    Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Pause")
+                                }
+                                IconButton(onClick = onCancel) {
+                                    Icon(Icons.Rounded.Cancel, contentDescription = "Cancel", tint = StatusDanger)
+                                }
+                            }
+                        }
+                    }
+                    DownloadStatus.PAUSED, DownloadStatus.FAILED -> {
+                        Text(
+                            text = if (status == DownloadStatus.FAILED) "Download failed: ${task.errorMessage ?: "Network error"}" else "Download paused",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (status == DownloadStatus.FAILED) StatusDanger else StatusWarn,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onResume, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (status == DownloadStatus.FAILED) "Retry" else "Resume")
+                            }
+                            OutlinedButton(onClick = onCancel) {
+                                Text("Cancel")
+                            }
+                        }
+                    }
+                    DownloadStatus.COMPLETED -> {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ZenqLottieOrFallback(
+                                rawRes = R.raw.lottie_success_check,
+                                size = 34.dp,
+                                loop = false,
+                                allowInReduced = true,
+                                fallback = {
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = StatusSafe)
+                                },
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Ready to install • ${task.fileName}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (task.sha256.isNotBlank()) {
+                                    Text("SHA-256 verified: ${task.sha256.take(20)}…", style = MaterialTheme.typography.labelSmall, color = StatusSafe)
+                                }
+                            }
+                        }
+                        Button(
+                            onClick = onInstall,
+                            colors = ButtonDefaults.buttonColors(containerColor = StatusSafe),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("inline_install_button"),
+                        ) {
+                            Icon(Icons.Rounded.InstallMobile, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Install ${task.appName}")
+                        }
+                    }
+                    DownloadStatus.CANCELLED -> {
+                        Text("Download cancelled.", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
         }
     }
 }

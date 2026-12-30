@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -35,7 +37,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -50,12 +51,12 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -66,9 +67,10 @@ import com.example.domain.StoreApp
 import com.example.domain.UserProgress
 import com.example.ui.components.EmptyOrErrorState
 import com.example.ui.components.SubScreenTopBar
+import com.example.ui.motion.ZenqAnimatedProgressBar
+import com.example.ui.motion.zenqStaggerEntrance
 import com.example.ui.theme.StatusSafe
 import com.example.ui.theme.StatusWarn
-import kotlinx.coroutines.delay
 import kotlin.random.Random
 
 @Composable
@@ -113,9 +115,9 @@ fun ProfileScreen(
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.primary,
                         )
-                        LinearProgressIndicator(
-                            progress = { progress.xpIntoLevel / 100f },
-                            modifier = Modifier.fillMaxWidth(),
+                        ZenqAnimatedProgressBar(
+                            progress = progress.xpIntoLevel / 100f,
+                            height = 8.dp,
                         )
                         Text(
                             "${progress.xpIntoLevel}/100 XP to Level ${progress.level + 1} • Stored locally on this device (no cloud account required).",
@@ -142,10 +144,21 @@ fun ProfileScreen(
                     style = MaterialTheme.typography.titleMedium,
                 )
             }
-            items(achievements, key = { it.id }) { ach ->
+            itemsIndexed(achievements, key = { _, it -> it.id }) { idx, ach ->
+                val iconTint by animateColorAsState(
+                    targetValue = if (ach.unlocked) StatusSafe else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    label = "ach_tint",
+                )
                 Card(
+                    modifier = Modifier.zenqStaggerEntrance(idx),
                     shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (ach.unlocked) {
+                            StatusSafe.copy(alpha = 0.08f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                    ),
                 ) {
                     Row(
                         modifier = Modifier
@@ -157,7 +170,7 @@ fun ProfileScreen(
                         Icon(
                             imageVector = if (ach.unlocked) Icons.Rounded.CheckCircle else Icons.Rounded.EmojiEvents,
                             contentDescription = null,
-                            tint = if (ach.unlocked) StatusSafe else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                            tint = iconTint,
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(ach.title, style = MaterialTheme.typography.titleSmall)
@@ -358,33 +371,53 @@ fun DinoRunScreen(
     var velocityY by remember { mutableFloatStateOf(0f) }
     var obstacleX by remember { mutableFloatStateOf(1.1f) }
     var obstacleHeight by remember { mutableFloatStateOf(0.14f) }
+    var groundOffset by remember { mutableFloatStateOf(0f) }
 
     val primary = MaterialTheme.colorScheme.primary
     val tertiary = MaterialTheme.colorScheme.tertiary
     val surfaceColor = MaterialTheme.colorScheme.surfaceContainerLow
 
+    // Frame-synced delta-time physics (smooth & consistent at 60/90/120Hz)
     LaunchedEffect(running) {
+        if (!running) return@LaunchedEffect
+        var lastNanos = 0L
+        var scoreAccum = 0f
         while (running) {
-            delay(16L)
-            score += 1
-            velocityY -= 0.0042f
-            dinoY = (dinoY + velocityY).coerceAtLeast(0f)
-            if (dinoY == 0f) velocityY = 0f
+            withFrameNanos { nanos ->
+                if (lastNanos == 0L) {
+                    lastNanos = nanos
+                    return@withFrameNanos
+                }
+                val dt = ((nanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                lastNanos = nanos
+                val step = dt * 60f
 
-            val speed = 0.015f + (score / 1500f).coerceAtMost(0.018f)
-            obstacleX -= speed
-            if (obstacleX < -0.1f) {
-                obstacleX = 1.1f + Random.nextFloat() * 0.25f
-                obstacleHeight = 0.11f + Random.nextFloat() * 0.09f
-            }
+                scoreAccum += step
+                if (scoreAccum >= 1f) {
+                    val delta = scoreAccum.toInt()
+                    score += delta
+                    scoreAccum -= delta
+                }
 
-            // Simple collision box check in normalized coordinates
-            val hitX = obstacleX in 0.11f..0.21f
-            val hitY = dinoY < obstacleHeight
-            if (hitX && hitY) {
-                running = false
-                gameOver = true
-                onScoreRecorded(score)
+                velocityY -= 0.0042f * step
+                dinoY = (dinoY + velocityY * step).coerceAtLeast(0f)
+                if (dinoY == 0f) velocityY = 0f
+
+                val speed = (0.015f + (score / 1500f).coerceAtMost(0.018f)) * step
+                obstacleX -= speed
+                groundOffset = (groundOffset + speed) % 0.12f
+                if (obstacleX < -0.1f) {
+                    obstacleX = 1.1f + Random.nextFloat() * 0.25f
+                    obstacleHeight = 0.11f + Random.nextFloat() * 0.09f
+                }
+
+                val hitX = obstacleX in 0.11f..0.21f
+                val hitY = dinoY < obstacleHeight
+                if (hitX && hitY) {
+                    running = false
+                    gameOver = true
+                    onScoreRecorded(score)
+                }
             }
         }
     }
@@ -395,6 +428,7 @@ fun DinoRunScreen(
             dinoY = 0f
             velocityY = 0f
             obstacleX = 1.1f
+            groundOffset = 0f
             gameOver = false
             running = true
         } else if (dinoY <= 0.01f) {
@@ -433,21 +467,35 @@ fun DinoRunScreen(
                 Box(Modifier.fillMaxSize()) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val groundY = size.height * 0.78f
-                        // Ground line
+                        // Ground line + scrolling parallax ticks
                         drawLine(
                             color = primary.copy(alpha = 0.45f),
                             start = Offset(0f, groundY),
                             end = Offset(size.width, groundY),
                             strokeWidth = 4f,
                         )
-                        // ZENQ runner cube
-                        val dinoSize = size.height * 0.14f
+                        val tickSpacing = size.width * 0.12f
+                        var tickX = -(groundOffset * size.width)
+                        while (tickX < size.width) {
+                            drawLine(
+                                color = primary.copy(alpha = 0.22f),
+                                start = Offset(tickX, groundY + 14f),
+                                end = Offset(tickX + 18f, groundY + 14f),
+                                strokeWidth = 3f,
+                            )
+                            tickX += tickSpacing
+                        }
+                        // ZENQ runner cube with subtle vertical stretch while airborne
+                        val stretch = (velocityY * 2.2f).coerceIn(-0.08f, 0.14f)
+                        val baseSize = size.height * 0.14f
+                        val dinoW = baseSize * (1f - stretch * 0.5f)
+                        val dinoH = baseSize * (1f + stretch)
                         val dinoX = size.width * 0.14f
-                        val dTop = groundY - dinoSize - (dinoY * size.height * 0.9f)
+                        val dTop = groundY - dinoH - (dinoY * size.height * 0.9f)
                         drawRoundRect(
                             color = primary,
                             topLeft = Offset(dinoX, dTop),
-                            size = Size(dinoSize, dinoSize),
+                            size = Size(dinoW, dinoH),
                             cornerRadius = CornerRadius(14f, 14f),
                         )
                         // Obstacle block

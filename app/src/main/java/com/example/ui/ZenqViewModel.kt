@@ -13,10 +13,16 @@ import com.example.data.local.LocalBundleEntity
 import com.example.data.local.OrbitSourceEntity
 import com.example.data.local.UserProgressEntity
 import com.example.data.network.ForgeReleaseResolver
+import com.example.data.orion.OrionCatalogProcessor
 import com.example.domain.Achievement
+import com.example.domain.AnimationMode
 import com.example.domain.AppTab
+import com.example.domain.DependencyRegistry
+import com.example.domain.DependencyRule
 import com.example.domain.DownloadTask
+import com.example.domain.EvaluatedDependency
 import com.example.domain.ForgeType
+import com.example.domain.HomeDiscoverySections
 import com.example.domain.InstallState
 import com.example.domain.InstalledAppInfo
 import com.example.domain.InstallerMethod
@@ -32,7 +38,11 @@ import com.example.domain.ReleaseNoteEntry
 import com.example.domain.SentinelScanReport
 import com.example.domain.SortOption
 import com.example.domain.StoreApp
+import com.example.domain.StoreCollectionFilter
+import com.example.domain.StoreConfigData
+import com.example.domain.StorePlatform
 import com.example.domain.ThemeMode
+import com.example.domain.UpdateEntry
 import com.example.domain.UserProgress
 import com.example.domain.VersionUtils
 import com.example.domain.ZenqRoute
@@ -43,14 +53,19 @@ import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.content
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 private const val TAG = "ZenqViewModel"
@@ -85,21 +100,43 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     private val _magiskState = MutableStateFlow<LoadState<List<MagiskModule>>>(LoadState.Loading)
     val magiskState: StateFlow<LoadState<List<MagiskModule>>> = _magiskState.asStateFlow()
 
+    private val _storeConfig = MutableStateFlow(StoreConfigData())
+    val storeConfig: StateFlow<StoreConfigData> = _storeConfig.asStateFlow()
+
     private val _releaseNotes = MutableStateFlow<List<ReleaseNoteEntry>>(emptyList())
     val releaseNotes: StateFlow<List<ReleaseNoteEntry>> = _releaseNotes.asStateFlow()
 
-    // Search & filter state
+    // Search & filter state (persisted recent searches via DataStore)
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    val recentSearches: StateFlow<List<String>> = container.preferences.recentSearches
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _selectedPlatform = MutableStateFlow(StorePlatform.ANDROID)
+    val selectedPlatform: StateFlow<StorePlatform> = _selectedPlatform.asStateFlow()
 
     private val _selectedCategory = MutableStateFlow("All")
     val selectedCategory: StateFlow<String> = _selectedCategory.asStateFlow()
 
+    private val _selectedCollection = MutableStateFlow(StoreCollectionFilter.ALL)
+    val selectedCollection: StateFlow<StoreCollectionFilter> = _selectedCollection.asStateFlow()
+
     private val _selectedForgeFilter = MutableStateFlow<ForgeType?>(null)
     val selectedForgeFilter: StateFlow<ForgeType?> = _selectedForgeFilter.asStateFlow()
 
-    private val _sortOption = MutableStateFlow(SortOption.NAME_ASC)
+    private val _sortOption = MutableStateFlow(SortOption.RELEVANCE)
     val sortOption: StateFlow<SortOption> = _sortOption.asStateFlow()
+
+    // Update Centre state
+    private val _availableUpdates = MutableStateFlow<List<UpdateEntry>>(emptyList())
+    val availableUpdates: StateFlow<List<UpdateEntry>> = _availableUpdates.asStateFlow()
+
+    private val _isCheckingUpdates = MutableStateFlow(false)
+    val isCheckingUpdates: StateFlow<Boolean> = _isCheckingUpdates.asStateFlow()
+
+    private val _resolvingCompanionId = MutableStateFlow<String?>(null)
+    val resolvingCompanionId: StateFlow<String?> = _resolvingCompanionId.asStateFlow()
 
     // All cached apps combined
     val allApps: StateFlow<List<StoreApp>> = container.catalogueRepository.cachedApps
@@ -168,9 +205,22 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     private val _latestScanReport = MutableStateFlow<SentinelScanReport?>(null)
     val latestScanReport: StateFlow<SentinelScanReport?> = _latestScanReport.asStateFlow()
 
-    // Privileged tools status
-    private val _envStatus = MutableStateFlow(container.privilegedToolsDetector.inspect())
+    // Privileged tools status (inspected off the main thread in init / on navigation)
+    private val _envStatus = MutableStateFlow(
+        PrivilegedEnvironmentStatus(
+            shizukuInstalled = false,
+            dhizukuInstalled = false,
+            magiskInstalled = false,
+            kernelSuInstalled = false,
+            rootBinaryPresent = false,
+            canInstallUnknownApps = false,
+        )
+    )
     val envStatus: StateFlow<PrivilegedEnvironmentStatus> = _envStatus.asStateFlow()
+
+    // Cached storage stats (HTTP cache bytes, downloaded APK bytes) computed on Dispatchers.IO
+    private val _storageStats = MutableStateFlow(0L to 0L)
+    val storageStats: StateFlow<Pair<Long, Long>> = _storageStats.asStateFlow()
 
     // Bundles
     val bundles: StateFlow<List<LocalBundle>> = container.database.bundleDao().observeAll()
@@ -224,56 +274,151 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     val isAiBusy: StateFlow<Boolean> = _isAiBusy.asStateFlow()
     private val aiHistory = mutableListOf<Content>()
 
-    // Derived filtered apps
-    val filteredStoreApps: StateFlow<List<StoreApp>> = combine(
+    // Debounced query for search (instant when cleared so stale results never linger)
+    @OptIn(FlowPreview::class)
+    private val effectiveSearchQuery: StateFlow<String> = _searchQuery
+        .debounce { q -> if (q.isBlank()) 0L else 140L }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+
+    // Full weighted multi-field search results (primary matches strictly separated from description mentions)
+    val searchResults: StateFlow<OrionCatalogProcessor.SearchResults> = combine(
         allApps,
-        _searchQuery,
+        effectiveSearchQuery,
         _selectedCategory,
         _selectedForgeFilter,
+        _selectedCollection,
         _sortOption,
         installedByPackage,
     ) { arr ->
         @Suppress("UNCHECKED_CAST")
         val apps = (arr[0] as List<StoreApp>).filter { it.sourceOrigin == "Orion-Data" }
-        val q = (arr[1] as String).trim().lowercase()
+        val q = arr[1] as String
         val cat = arr[2] as String
         val forge = arr[3] as ForgeType?
-        val sort = arr[4] as SortOption
+        val collection = arr[4] as StoreCollectionFilter
+        val sort = arr[5] as SortOption
         @Suppress("UNCHECKED_CAST")
-        val installed = arr[5] as Map<String, InstalledAppInfo>
+        val installed = arr[6] as Map<String, InstalledAppInfo>
 
-        val filtered = apps.filter { app ->
-            val matchCat = cat == "All" || app.category.equals(cat, ignoreCase = true)
-            val matchForge = forge == null || forge in app.availableForges
-            val matchQ = q.isEmpty() ||
-                app.name.lowercase().contains(q) ||
-                app.description.lowercase().contains(q) ||
-                app.author.lowercase().contains(q) ||
-                app.packageName.lowercase().contains(q) ||
-                app.category.lowercase().contains(q)
-            matchCat && matchForge && matchQ
-        }
-        when (sort) {
-            SortOption.NAME_ASC -> filtered.sortedBy { it.name.lowercase() }
-            SortOption.NAME_DESC -> filtered.sortedByDescending { it.name.lowercase() }
-            SortOption.CATEGORY -> filtered.sortedWith(compareBy({ it.category.lowercase() }, { it.name.lowercase() }))
-            SortOption.SOURCE -> filtered.sortedWith(compareBy({ it.primaryForge.label }, { it.name.lowercase() }))
-            SortOption.INSTALLED_FIRST -> filtered.sortedWith(
+        val raw = OrionCatalogProcessor.searchWithRelevance(
+            query = q,
+            apps = apps,
+            platform = StorePlatform.ALL,
+            category = cat,
+            forge = forge,
+            collection = collection,
+            sort = if (sort == SortOption.INSTALLED_FIRST) SortOption.RELEVANCE else sort,
+        )
+        if (sort == SortOption.INSTALLED_FIRST) {
+            raw.copy(
+                primary = raw.primary.sortedWith(
+                    compareByDescending<StoreApp> { it.packageName.isNotBlank() && installed.containsKey(it.packageName) }
+                        .thenBy { it.name.lowercase() }
+                )
+            )
+        } else raw
+    }.flowOn(Dispatchers.Default).stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        OrionCatalogProcessor.SearchResults("", emptyList(), emptyList()),
+    )
+
+    // Storefront filtered apps (respects platform tabs, canonical categories & sorting)
+    val filteredStoreApps: StateFlow<List<StoreApp>> = combine(
+        allApps,
+        _selectedCategory,
+        _sortOption,
+        installedByPackage,
+        _selectedPlatform,
+    ) { apps, cat, sort, installed, platformFilter ->
+        val storeOnly = apps.filter { it.sourceOrigin == "Orion-Data" }
+        val result = OrionCatalogProcessor.searchWithRelevance(
+            query = "",
+            apps = storeOnly,
+            platform = platformFilter,
+            category = cat,
+            forge = null,
+            collection = StoreCollectionFilter.ALL,
+            sort = if (sort == SortOption.INSTALLED_FIRST) SortOption.RELEVANCE else sort,
+        ).primary
+        if (sort == SortOption.INSTALLED_FIRST) {
+            result.sortedWith(
                 compareByDescending<StoreApp> { it.packageName.isNotBlank() && installed.containsKey(it.packageName) }
                     .thenBy { it.name.lowercase() }
             )
+        } else result
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    // Precomputed discovery sections for HomeScreen (zero sorting/grouping on UI thread)
+    val homeSections: StateFlow<HomeDiscoverySections> = combine(
+        allApps,
+        _storeConfig,
+        _selectedPlatform,
+    ) { apps, config, platform ->
+        val storeOnly = apps.filter { it.sourceOrigin == "Orion-Data" }
+        if (storeOnly.isEmpty()) return@combine HomeDiscoverySections()
+        val platformApps = storeOnly.filter { OrionCatalogProcessor.matchesPlatform(it, platform) }
+        val byId = platformApps.associateBy { it.id }
+
+        val spotlight = config.curatedSpotlightIds.mapNotNull { byId[it] }
+            .ifEmpty {
+                val flagged = platformApps.filter { it.featured }
+                if (flagged.size >= 4) flagged
+                else OrionCatalogProcessor.shuffle(platformApps, OrionCatalogProcessor.dailySeed()).take(10)
+            }
+            .take(10)
+
+        val counts = platformApps.groupingBy { OrionCatalogProcessor.canonicalCategory(it.category) }.eachCount()
+        val orderedCats = listOf(
+            "Media", "Music", "Utility", "Productivity", "Privacy",
+            "Customization", "Browsers", "Social", "Reading", "Development",
+            "Games", "Anime", "Education", "Health",
+        ).mapNotNull { cat ->
+            val count = counts[cat] ?: 0
+            if (count > 0) cat to count else null
         }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+        val mostDownloaded = platformApps
+            .filter { (it.downloadCount ?: 0L) > 0L }
+            .sortedByDescending { it.downloadCount }
+        val mostStarred = platformApps
+            .filter { (it.stars ?: 0) > 0 }
+            .sortedByDescending { it.stars }
+        val resolvedBundles = config.recommendedBundles.mapNotNull { b ->
+            val bundleApps = b.appIds.mapNotNull { byId[it] }
+            if (bundleApps.size >= 2) b to bundleApps else null
+        }
+        val newArrivals = platformApps.asReversed().take(10)
+        val topIds = mostStarred.take(12).map { it.id }.toSet()
+        val hiddenGems = mostStarred.asReversed().filter { it.id !in topIds }.take(10)
+
+        HomeDiscoverySections(
+            spotlight = spotlight,
+            categoryCounts = orderedCats,
+            mostDownloaded = if (mostDownloaded.size >= 6) mostDownloaded.take(10) else emptyList(),
+            mostStarred = if (mostStarred.size >= 6) mostStarred.take(10) else emptyList(),
+            resolvedBundles = resolvedBundles,
+            newArrivals = newArrivals,
+            hiddenGems = if (hiddenGems.size >= 6) hiddenGems else emptyList(),
+        )
+    }.distinctUntilChanged().flowOn(Dispatchers.Default).stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        HomeDiscoverySections(),
+    )
 
     val categories: StateFlow<List<String>> = allApps
         .map { list ->
             val cats = list.filter { it.sourceOrigin == "Orion-Data" }
-                .map { it.category }
+                .map { OrionCatalogProcessor.canonicalCategory(it.category) }
                 .filter { it.isNotBlank() }
                 .distinct()
                 .sorted()
             listOf("All") + cats
         }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, listOf("All"))
 
     init {
@@ -300,6 +445,7 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         }
         refreshStoreCatalogue()
         refreshInstalledApps()
+        refreshEnvironmentStatus()
         refreshReleaseNotes()
     }
 
@@ -316,6 +462,9 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (route == ZenqRoute.AdvancedTools || route == ZenqRoute.Settings) {
             refreshEnvironmentStatus()
+        }
+        if (route == ZenqRoute.Settings) {
+            refreshStorageStats()
         }
         if (route == ZenqRoute.ShizukuCatalog && _shizukuState.value is LoadState.Loading) {
             refreshShizukuCatalogue()
@@ -342,17 +491,140 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Search & filter setters
-    fun setSearchQuery(q: String) { _searchQuery.value = q }
+    fun setSearchQuery(q: String) {
+        _searchQuery.value = q
+    }
+
+    fun submitSearch(q: String) {
+        val clean = q.trim()
+        _searchQuery.value = clean
+        if (clean.length >= 2) {
+            viewModelScope.launch { container.preferences.addRecentSearch(clean) }
+        }
+    }
+
+    fun removeRecentSearch(q: String) {
+        viewModelScope.launch { container.preferences.removeRecentSearch(q) }
+    }
+
+    fun clearRecentSearches() {
+        viewModelScope.launch { container.preferences.clearRecentSearches() }
+    }
+
+    fun setSelectedPlatform(platform: StorePlatform) {
+        _selectedPlatform.value = platform
+        _selectedCategory.value = "All"
+    }
+
     fun setSelectedCategory(cat: String) { _selectedCategory.value = cat }
+    fun setSelectedCollection(col: StoreCollectionFilter) { _selectedCollection.value = col }
     fun setSelectedForgeFilter(forge: ForgeType?) { _selectedForgeFilter.value = forge }
     fun setSortOption(sort: SortOption) { _sortOption.value = sort }
 
-    // Catalogue loading
+    fun openCollectionFromHome(col: StoreCollectionFilter) {
+        _searchQuery.value = ""
+        _selectedCategory.value = "All"
+        _selectedForgeFilter.value = null
+        _selectedCollection.value = col
+        _sortOption.value = SortOption.RELEVANCE
+        switchTab(AppTab.SEARCH)
+    }
+
+    // Dependency evaluation & companion installation
+    fun evaluateDependencies(app: StoreApp): List<EvaluatedDependency> =
+        DependencyRegistry.evaluate(app, installedByPackage.value)
+
+    fun downloadAndPrepareCompanion(rule: DependencyRule) {
+        if (_resolvingCompanionId.value != null) return
+        _resolvingCompanionId.value = rule.id
+        viewModelScope.launch {
+            try {
+                val depApp = DependencyRegistry.toStoreApp(rule)
+                container.forgeResolver.resolveLatestRelease(
+                    app = depApp,
+                    preferredForge = ForgeType.GITHUB,
+                    preferredAbi = settings.value.preferredAbi,
+                ).onSuccess { rel ->
+                    val asset = rel.assets.firstOrNull()
+                    if (asset != null) {
+                        container.downloadEngine.enqueue(
+                            appId = depApp.id,
+                            appName = rule.displayName,
+                            packageName = rule.packageName,
+                            version = rel.version,
+                            url = asset.downloadUrl,
+                            fileName = asset.name,
+                            expectedSize = asset.sizeBytes,
+                            iconUrl = depApp.iconUrl,
+                        )
+                        showBanner("Downloading ${rule.displayName} v${rel.version} from GitHub…")
+                    } else {
+                        showBanner("No APK asset found on ${rule.officialRepoSlug} latest release.")
+                    }
+                }.onFailure { err ->
+                    showBanner("Companion lookup failed: ${err.localizedMessage ?: "check network"}")
+                }
+            } finally {
+                _resolvingCompanionId.value = null
+            }
+        }
+    }
+
+    // Update Centre batch checker
+    fun checkAllUpdates() {
+        if (_isCheckingUpdates.value) return
+        viewModelScope.launch {
+            _isCheckingUpdates.value = true
+            try {
+                val installed = installedByPackage.value
+                val ignored = ignoredUpdates.value
+                val candidates = allApps.value
+                    .filter { it.sourceOrigin == "Orion-Data" && it.packageName.isNotBlank() && installed.containsKey(it.packageName) }
+                val found = mutableListOf<UpdateEntry>()
+                for (app in candidates) {
+                    val inst = installed[app.packageName] ?: continue
+                    val res = container.forgeResolver.resolveLatestRelease(
+                        app = app,
+                        preferredForge = null,
+                        preferredAbi = settings.value.preferredAbi,
+                    )
+                    res.onSuccess { rel ->
+                        val isIgnored = ignored[app.packageName] == rel.version
+                        if (!isIgnored && VersionUtils.isUpdateAvailable(inst.versionName, rel.version)) {
+                            found.add(UpdateEntry(app, inst, rel, rel.assets.firstOrNull()))
+                        }
+                    }
+                }
+                _availableUpdates.value = found
+                showBanner(
+                    if (found.isEmpty()) "Checked ${candidates.size} installed store apps — all up to date!"
+                    else "Found ${found.size} update${if (found.size == 1) "" else "s"} available."
+                )
+            } finally {
+                _isCheckingUpdates.value = false
+            }
+        }
+    }
+
+    fun updateAllAvailable() {
+        var queued = 0
+        _availableUpdates.value.forEach { entry ->
+            val asset = entry.recommendedAsset
+            if (asset != null) {
+                downloadAsset(entry.app, asset, entry.release.version)
+                queued++
+            }
+        }
+        if (queued > 0) showBanner("Queued $queued update${if (queued == 1) "" else "s"} in Downloads")
+    }
+
+    // Catalogue loading (uses real Orion-Data data branch + stars.json + config.json)
     fun refreshStoreCatalogue() {
         viewModelScope.launch {
+            container.forgeResolver.clearShardCache()
             val existing = allApps.value.filter { it.sourceOrigin == "Orion-Data" }
             if (existing.isEmpty()) _storeState.value = LoadState.Loading
-            container.catalogueRepository.fetchMainCatalogue()
+            container.catalogueRepository.fetchMainCatalogue(existingCount = existing.size)
                 .onSuccess { apps ->
                     if (apps.isNotEmpty()) {
                         _storeState.value = LoadState.Success(apps, isFromCache = false)
@@ -370,6 +642,10 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                         _storeState.value = LoadState.Error(err.localizedMessage ?: "Unable to reach public catalogue.")
                     }
                 }
+        }
+        viewModelScope.launch {
+            container.catalogueRepository.fetchStoreConfig()
+                .onSuccess { _storeConfig.value = it }
         }
     }
 
@@ -501,10 +777,12 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     fun openInstallUnknownAppsSettings() = container.appInstaller.openInstallPermissionSettings()
     fun dismissInstallState() = InstallStatusBus.reset()
 
-    // Installed apps
+    // Installed apps (off main thread)
     fun refreshInstalledApps() {
         viewModelScope.launch {
-            _installedApps.value = container.installedAppsManager.loadInstalledApps(includeSystem = true)
+            _installedApps.value = withContext(Dispatchers.IO) {
+                container.installedAppsManager.loadInstalledApps(includeSystem = true)
+            }
         }
     }
 
@@ -525,9 +803,13 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     fun openAppInfo(pkg: String) = container.installedAppsManager.openAppDetailsSettings(pkg)
     fun uninstallApp(pkg: String) = container.installedAppsManager.requestUninstall(pkg)
 
-    // Environment tools
+    // Environment tools (off main thread)
     fun refreshEnvironmentStatus() {
-        _envStatus.value = container.privilegedToolsDetector.inspect()
+        viewModelScope.launch {
+            _envStatus.value = withContext(Dispatchers.IO) {
+                container.privilegedToolsDetector.inspect()
+            }
+        }
     }
 
     fun openDeveloperSettings() = container.privilegedToolsDetector.openDeveloperSettings()
@@ -834,6 +1116,7 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { container.preferences.updateThemeMode(mode) }
     fun setPalettePreset(preset: PalettePreset) = viewModelScope.launch { container.preferences.updatePalettePreset(preset) }
     fun setDynamicColor(enabled: Boolean) = viewModelScope.launch { container.preferences.updateDynamicColor(enabled) }
+    fun setAnimationMode(mode: AnimationMode) = viewModelScope.launch { container.preferences.updateAnimationMode(mode) }
     fun setReducedMotion(enabled: Boolean) = viewModelScope.launch { container.preferences.updateReducedMotion(enabled) }
     fun setGridView(grid: Boolean) = viewModelScope.launch { container.preferences.updateGridView(grid) }
     fun setInstallerMethod(method: InstallerMethod) = viewModelScope.launch { container.preferences.updateInstallerMethod(method) }
@@ -849,9 +1132,18 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     fun setLanguageLabel(label: String) = viewModelScope.launch { container.preferences.updateLanguageLabel(label) }
     fun setDeveloperMode(enabled: Boolean) = viewModelScope.launch { container.preferences.updateDeveloperMode(enabled) }
 
+    fun refreshStorageStats() {
+        viewModelScope.launch {
+            _storageStats.value = withContext(Dispatchers.IO) {
+                container.networkClient.cacheSizeBytes() to container.downloadEngine.totalDownloadedSizeBytes()
+            }
+        }
+    }
+
     fun clearHttpCache() {
         viewModelScope.launch(Dispatchers.IO) {
             container.networkClient.clearCache()
+            refreshStorageStats()
             showBanner("Cleared HTTP image & metadata cache")
         }
     }
@@ -859,12 +1151,13 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     fun clearAllDownloads() {
         viewModelScope.launch(Dispatchers.IO) {
             container.downloadEngine.clearDownloadedFiles()
+            refreshStorageStats()
             showBanner("Cleared downloaded APK files")
         }
     }
 
-    fun httpCacheSizeBytes(): Long = container.networkClient.cacheSizeBytes()
-    fun downloadsDiskSizeBytes(): Long = container.downloadEngine.totalDownloadedSizeBytes()
+    fun httpCacheSizeBytes(): Long = _storageStats.value.first
+    fun downloadsDiskSizeBytes(): Long = _storageStats.value.second
 
     private fun OrbitSource.toEntity() = OrbitSourceEntity(
         id = id,
