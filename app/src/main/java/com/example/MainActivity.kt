@@ -318,7 +318,9 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { /* Downloads continue safely even if notifications are denied */ }
+    ) { granted ->
+        if (granted) vm.notifyAvailableUpdates()
+    }
 
     fun requestNotifPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
