@@ -131,6 +131,7 @@ fun HomeScreen(
     onOpenSentinel: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenApp: (StoreApp) -> Unit,
+    onDownloadLatest: (StoreApp) -> Unit,
 ) {
     var showSortMenu by remember { mutableStateOf(false) }
     val collectionChips = remember {
@@ -485,6 +486,7 @@ fun HomeScreen(
                                 showSourceBadge = showSourceBadges,
                                 installedVersion = inst?.versionName,
                                 onClick = { onOpenApp(app) },
+                                onDownload = { onDownloadLatest(app) },
                             )
                         }
                     }
@@ -853,6 +855,7 @@ private fun FeaturedAppCard(
     installedVersion: String? = null,
     entranceIndex: Int = 99,
     onClick: () -> Unit,
+    onDownload: (() -> Unit)? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     Card(
@@ -982,7 +985,17 @@ private fun FeaturedAppCard(
                         )
                     }
                 }
-                if (showSourceBadge) ForgeBadge(app.primaryForge)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (showSourceBadge) ForgeBadge(app.primaryForge)
+                    if (onDownload != null) {
+                        IconButton(
+                            onClick = onDownload,
+                            modifier = Modifier.testTag("home_download_${app.id}"),
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = "Download latest ${app.name}", tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
             }
         }
     }
