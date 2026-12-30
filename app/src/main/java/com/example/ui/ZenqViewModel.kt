@@ -686,9 +686,6 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                 checkedCount = summary.checkedCount,
                 errorMessage = summary.errorMessage,
             )
-            if (settings.value.autoInstallUpdates && summary.updates.isNotEmpty()) {
-                autoFetchAndInstallUpdates(summary.updates)
-            }
             if (showResultBanner) {
                 val msg = when {
                     summary.errorMessage != null && summary.updates.isEmpty() -> summary.errorMessage
@@ -1026,7 +1023,7 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     fun resumeDownload(id: String) = container.downloadEngine.resume(id)
     fun cancelDownload(id: String) {
         autoInstallTaskIds.remove(id)
-        container.downloadEngine.cancel(id)
+        container.downloadEngine.remove(id)
     }
     fun removeDownload(id: String) {
         autoInstallTaskIds.remove(id)

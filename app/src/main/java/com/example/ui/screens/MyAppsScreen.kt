@@ -524,7 +524,7 @@ private fun DownloadTaskCard(
                             Icon(Icons.Rounded.Cancel, contentDescription = "Cancel download", tint = StatusDanger)
                         }
                     }
-                    DownloadStatus.PAUSED, DownloadStatus.FAILED -> {
+                    DownloadStatus.PAUSED, DownloadStatus.FAILED, DownloadStatus.CANCELLED -> {
                         Button(
                             onClick = onResume,
                             modifier = Modifier
@@ -534,7 +534,7 @@ private fun DownloadTaskCard(
                         ) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(if (task.status == DownloadStatus.FAILED) "Retry" else "Resume")
+                            Text(if (task.status == DownloadStatus.PAUSED) "Resume" else "Retry")
                         }
                         if (task.status == DownloadStatus.PAUSED) {
                             IconButton(

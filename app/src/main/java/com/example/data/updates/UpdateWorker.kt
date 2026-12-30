@@ -34,35 +34,6 @@ class UpdateWorker(
                 notifyUser = true,
                 bypassCache = true,
             )
-            if (settings.autoInstallUpdates && summary.updates.isNotEmpty()) {
-                container.downloadEngine.updateLimits(settings.concurrentDownloads, settings.wifiOnlyDownloads)
-                if (container.downloadEngine.canAutoDownloadNow()) {
-                    summary.updates
-                        .sortedByDescending { it.app.packageName == com.example.branding.BrandConfig.APPLICATION_ID }
-                        .forEach { entry ->
-                            val asset = entry.recommendedAsset ?: return@forEach
-                            val pkg = entry.app.packageName.ifBlank { entry.installed.packageName }
-                            container.updateRepository.recordPendingInstall(
-                                app = entry.app,
-                                packageName = pkg,
-                                appName = entry.app.name,
-                                version = entry.release.version,
-                                selectedArchitecture = asset.architecture,
-                            )
-                            container.downloadEngine.enqueue(
-                                appId = entry.app.id,
-                                appName = entry.app.name,
-                                packageName = pkg,
-                                version = entry.release.version,
-                                url = asset.downloadUrl,
-                                fileName = asset.name,
-                                expectedSize = asset.sizeBytes,
-                                iconUrl = entry.app.iconUrl,
-                                expectedSha256 = asset.expectedSha256,
-                            )
-                        }
-                }
-            }
             if (summary.checkedCount > 0 && summary.failedCount == summary.checkedCount) {
                 Result.retry()
             } else {

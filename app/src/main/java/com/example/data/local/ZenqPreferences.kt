@@ -64,7 +64,7 @@ class ZenqPreferences(private val context: Context) {
             concurrentDownloads = (prefs[Keys.CONCURRENT_DOWNLOADS] ?: 2).coerceIn(1, 4),
             wifiOnlyDownloads = prefs[Keys.WIFI_ONLY] ?: false,
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
-            autoInstallUpdates = prefs[Keys.AUTO_INSTALL_UPDATES] ?: true,
+            autoInstallUpdates = prefs[Keys.AUTO_INSTALL_UPDATES] ?: false,
             showSourceBadges = prefs[Keys.SHOW_SOURCE_BADGES] ?: true,
             preferredAbi = prefs[Keys.PREFERRED_ABI] ?: "auto",
             virusTotalApiKey = prefs[Keys.VIRUSTOTAL_API_KEY] ?: "",
