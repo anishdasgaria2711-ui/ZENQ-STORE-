@@ -361,6 +361,34 @@ class OrionSearchAndCatalogTest {
     }
 
     @Test
+    fun sortingAndFiltering_preciseAndConsistent() {
+        val apps = listOf(
+            app(id = "c_app", name = "Charlie", category = "Utility", stars = 50, downloadCount = 1000L, githubRepo = "gh/c"),
+            app(id = "a_app", name = "Alpha", category = "Media", stars = 500, downloadCount = 200L, gitlabRepo = "gl/a"),
+            app(id = "b_app", name = "Bravo", category = "Music", stars = 10, downloadCount = 5000L, githubRepo = "gh/b"),
+        )
+        val nameAsc = OrionCatalogProcessor.sortApps(apps, SortOption.NAME_ASC, isSearchActive = false)
+        assertEquals(listOf("Alpha", "Bravo", "Charlie"), nameAsc.map { it.name })
+
+        val nameDesc = OrionCatalogProcessor.sortApps(apps, SortOption.NAME_DESC, isSearchActive = false)
+        assertEquals(listOf("Charlie", "Bravo", "Alpha"), nameDesc.map { it.name })
+
+        val mostStarred = OrionCatalogProcessor.sortApps(apps, SortOption.MOST_STARRED, isSearchActive = false)
+        assertEquals("Alpha", mostStarred.first().name)
+
+        val mostDl = OrionCatalogProcessor.sortApps(apps, SortOption.MOST_DOWNLOADED, isSearchActive = false)
+        assertEquals("Bravo", mostDl.first().name)
+
+        val filteredGitLab = OrionCatalogProcessor.searchWithRelevance(
+            query = "",
+            apps = apps,
+            forge = ForgeType.GITLAB,
+        )
+        assertEquals(1, filteredGitLab.primary.size)
+        assertEquals("Alpha", filteredGitLab.primary.first().name)
+    }
+
+    @Test
     fun bucketResolver_groupsMultipleVersionsAndResolvesRealYtMusicKeyword() {
         val bucketJson = """
             {

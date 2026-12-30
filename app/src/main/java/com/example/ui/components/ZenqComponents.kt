@@ -37,16 +37,21 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import com.example.domain.SortOption
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -989,4 +994,80 @@ fun SectionHeader(
             }
         }
     }
+}
+
+@Composable
+fun ZenqSortAndFilterDialog(
+    currentSort: SortOption,
+    currentCategory: String,
+    categories: List<String>,
+    currentForge: ForgeType?,
+    onSelectSort: (SortOption) -> Unit,
+    onSelectCategory: (String) -> Unit,
+    onSelectForge: (ForgeType?) -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Sort & Filter", style = MaterialTheme.typography.titleLarge)
+                TextButton(onClick = onReset) {
+                    Text("Reset All")
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text("Sort By", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(SortOption.entries, key = { "dialog_sort_${it.name}" }) { opt ->
+                        androidx.compose.material3.FilterChip(
+                            selected = currentSort == opt,
+                            onClick = { onSelectSort(opt) },
+                            label = { Text(opt.label) },
+                        )
+                    }
+                }
+
+                Text("Category", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(categories, key = { "dialog_cat_$it" }) { cat ->
+                        androidx.compose.material3.FilterChip(
+                            selected = currentCategory == cat,
+                            onClick = { onSelectCategory(cat) },
+                            label = { Text(cat) },
+                        )
+                    }
+                }
+
+                Text("Source Forge", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                val forges = listOf<ForgeType?>(null, ForgeType.GITHUB, ForgeType.GITLAB, ForgeType.CODEBERG)
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(forges, key = { "dialog_forge_${it?.name ?: "ALL"}" }) { forge ->
+                        androidx.compose.material3.FilterChip(
+                            selected = currentForge == forge,
+                            onClick = { onSelectForge(forge) },
+                            label = { Text(forge?.label ?: "All Forges") },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) {
+                Text("Apply")
+            }
+        },
+    )
 }

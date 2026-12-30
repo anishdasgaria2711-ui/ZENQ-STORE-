@@ -353,21 +353,31 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         OrionCatalogProcessor.SearchResults("", emptyList(), emptyList()),
     )
 
-    // Storefront filtered apps (respects platform tabs, canonical categories & sorting)
+    // Storefront filtered apps (respects platform tabs, canonical categories, forge filters & sorting)
     val filteredStoreApps: StateFlow<List<StoreApp>> = combine(
         allApps,
         _selectedCategory,
         _sortOption,
         installedByPackage,
         _selectedPlatform,
-    ) { apps, cat, sort, installed, platformFilter ->
+        _selectedForgeFilter,
+    ) { arr ->
+        @Suppress("UNCHECKED_CAST")
+        val apps = arr[0] as List<StoreApp>
+        val cat = arr[1] as String
+        val sort = arr[2] as SortOption
+        @Suppress("UNCHECKED_CAST")
+        val installed = arr[3] as Map<String, InstalledAppInfo>
+        val platformFilter = arr[4] as StorePlatform
+        val forgeFilter = arr[5] as ForgeType?
+
         val storeOnly = apps.filter { it.sourceOrigin == "Orion-Data" }
         val result = OrionCatalogProcessor.searchWithRelevance(
             query = "",
             apps = storeOnly,
             platform = platformFilter,
             category = cat,
-            forge = null,
+            forge = forgeFilter,
             collection = StoreCollectionFilter.ALL,
             sort = if (sort == SortOption.INSTALLED_FIRST) SortOption.RELEVANCE else sort,
         ).primary

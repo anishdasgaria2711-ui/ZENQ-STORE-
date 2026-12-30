@@ -89,6 +89,7 @@ import com.example.domain.DownloadTask
 import com.example.domain.HomeDiscoverySections
 import com.example.domain.InstalledAppInfo
 import com.example.domain.LoadState
+import com.example.domain.ForgeType
 import com.example.domain.SortOption
 import com.example.domain.StoreApp
 import com.example.domain.StoreCollectionFilter
@@ -120,6 +121,7 @@ fun HomeScreen(
     selectedPlatform: StorePlatform,
     selectedCategory: String,
     sortOption: SortOption,
+    selectedForge: ForgeType? = null,
     isGridView: Boolean,
     showSourceBadges: Boolean,
     installedByPackage: Map<String, InstalledAppInfo>,
@@ -130,6 +132,7 @@ fun HomeScreen(
     onSelectPlatform: (StorePlatform) -> Unit,
     onSelectCategory: (String) -> Unit,
     onSelectSort: (SortOption) -> Unit,
+    onSelectForge: (ForgeType?) -> Unit = {},
     onToggleGridView: () -> Unit,
     onRefresh: () -> Unit,
     onOpenSearch: () -> Unit,
@@ -139,7 +142,7 @@ fun HomeScreen(
     onOpenApp: (StoreApp) -> Unit,
     onAppAction: (StoreApp) -> Unit = {},
 ) {
-    var showSortMenu by remember { mutableStateOf(false) }
+    var showSortFilterDialog by remember { mutableStateOf(false) }
     val collectionChips = remember {
         StoreCollectionFilter.entries.filter { it != StoreCollectionFilter.ALL }
     }
@@ -568,28 +571,16 @@ fun HomeScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Box {
-                    IconButton(
-                        onClick = { showSortMenu = true },
-                        modifier = Modifier.testTag("sort_button"),
-                    ) {
-                        Icon(Icons.Rounded.Sort, contentDescription = "Sort apps")
-                    }
-                    DropdownMenu(
-                        expanded = showSortMenu,
-                        onDismissRequest = { showSortMenu = false },
-                    ) {
-                        SortOption.entries.forEach { option ->
-                            DropdownMenuItem(
-                                text = { Text(option.label) },
-                                onClick = {
-                                    onSelectSort(option)
-                                    showSortMenu = false
-                                },
-                            )
-                        }
-                    }
+                androidx.compose.material3.FilledTonalButton(
+                    onClick = { showSortFilterDialog = true },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("sort_filter_button"),
+                ) {
+                    Icon(Icons.Rounded.Sort, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Sort & Filter", style = MaterialTheme.typography.labelMedium)
                 }
+                Spacer(Modifier.width(8.dp))
                 IconButton(
                     onClick = onToggleGridView,
                     modifier = Modifier.testTag("layout_toggle_button"),
@@ -689,6 +680,24 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    if (showSortFilterDialog) {
+        com.example.ui.components.ZenqSortAndFilterDialog(
+            currentSort = sortOption,
+            currentCategory = selectedCategory,
+            categories = categories,
+            currentForge = selectedForge,
+            onSelectSort = onSelectSort,
+            onSelectCategory = onSelectCategory,
+            onSelectForge = onSelectForge,
+            onReset = {
+                onSelectSort(SortOption.RELEVANCE)
+                onSelectCategory("All")
+                onSelectForge(null)
+            },
+            onDismiss = { showSortFilterDialog = false },
+        )
     }
 }
 
