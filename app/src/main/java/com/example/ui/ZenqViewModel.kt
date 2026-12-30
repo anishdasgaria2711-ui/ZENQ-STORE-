@@ -48,6 +48,7 @@ import com.example.domain.VersionUtils
 import com.example.domain.ZenqRoute
 import com.example.domain.ZenqSettings
 import com.example.platform.InstallStatusBus
+import com.example.platform.UpdateNotifier
 import com.example.platform.PrivilegedEnvironmentStatus
 import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.content
@@ -591,11 +592,15 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                     res.onSuccess { rel ->
                         val isIgnored = ignored[app.packageName] == rel.version
                         if (!isIgnored && VersionUtils.isUpdateAvailable(inst.versionName, rel.version)) {
-                            found.add(UpdateEntry(app, inst, rel, rel.assets.firstOrNull()))
+                            val asset = rel.assets.firstOrNull {
+                                it.isCompatible && it.packageFormat.equals("APK", ignoreCase = true)
+                            }
+                            found.add(UpdateEntry(app, inst, rel, asset))
                         }
                     }
                 }
                 _availableUpdates.value = found
+                if (found.isNotEmpty()) UpdateNotifier.show(getApplication(), found)
                 showBanner(
                     if (found.isEmpty()) "Checked ${candidates.size} installed store apps — all up to date!"
                     else "Found ${found.size} update${if (found.size == 1) "" else "s"} available."
@@ -633,6 +638,7 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         _storeState.value = LoadState.Error("Catalogue returned no app listings.")
                     }
+                    if (settings.value.autoCheckUpdates && installedByPackage.value.isNotEmpty()) checkAllUpdates()
                 }
                 .onFailure { err ->
                     if (existing.isNotEmpty()) {
@@ -735,6 +741,27 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Downloads & Installation
+    fun downloadLatestFromHome(app: StoreApp) {
+        viewModelScope.launch {
+            container.forgeResolver.resolveLatestRelease(
+                app = app,
+                preferredForge = null,
+                preferredAbi = settings.value.preferredAbi,
+            ).onSuccess { release ->
+                val asset = release.assets.firstOrNull {
+                    it.isCompatible && it.packageFormat.equals("APK", ignoreCase = true)
+                }
+                if (asset == null) {
+                    showBanner("No compatible APK found for ${app.name}. Open details to inspect available variants.")
+                } else {
+                    downloadAsset(app, asset, release.version)
+                }
+            }.onFailure { error ->
+                showBanner("Could not fetch the latest ${app.name} release: ${error.localizedMessage ?: "network error"}")
+            }
+        }
+    }
+
     fun downloadAsset(app: StoreApp, asset: ReleaseAsset, version: String) {
         container.downloadEngine.enqueue(
             appId = app.id,
@@ -778,11 +805,12 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     fun dismissInstallState() = InstallStatusBus.reset()
 
     // Installed apps (off main thread)
-    fun refreshInstalledApps() {
+    fun refreshInstalledApps(checkForUpdates: Boolean = false) {
         viewModelScope.launch {
             _installedApps.value = withContext(Dispatchers.IO) {
                 container.installedAppsManager.loadInstalledApps(includeSystem = true)
             }
+            if (checkForUpdates && settings.value.autoCheckUpdates) checkAllUpdates()
         }
     }
 
