@@ -39,7 +39,8 @@
 
 ### Download ZENQ STORE
 
-- **[Download ZENQ STORE (`Zenq-Store-latest.apk`)](https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases/latest/download/Zenq-Store-latest.apk)** — Always resolves to the newest APK built from the latest passing commit on `main`.
+- **[Download ZENQ STORE (`Zenq-Store-latest.apk` via Releases)](https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases/latest/download/Zenq-Store-latest.apk)** — Rolling latest release built by GitHub Actions CI.
+- **[Download Direct Raw APK (`main` branch fallback)](https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/raw/main/release-apks/Zenq-Store-latest.apk)** — Direct raw branch download link (ensures zero 404 errors before first release tag).
 - **[Complete Release History & Checksums](https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases)** — Browse all historical versioned releases and SHA-256 verification manifests.
 
 ---

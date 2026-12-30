@@ -306,135 +306,173 @@ class DownloadEngine(
         file.parentFile?.mkdirs()
         var existingBytes = if (file.exists()) file.length() else 0L
 
-        val reqBuilder = Request.Builder().url(initial.url).get()
-        if (existingBytes > 0L) {
-            reqBuilder.header("Range", "bytes=$existingBytes-")
-        }
-
         if (controlActions[initial.id] != null) return
         upsertTask(initial.copy(status = DownloadStatus.DOWNLOADING, downloadedBytes = existingBytes, errorMessage = null))
         refreshNotification()
 
-        val call = networkClient.downloadClient.newCall(reqBuilder.build())
-        activeCalls[initial.id] = call
-        if (controlActions[initial.id] != null || !coroutineContext.isActive) {
-            activeCalls.remove(initial.id, call)
-            return
-        }
+        val urlsToTry = generateFallbackUrls(initial.url)
+        var success = false
+        var lastException: Exception? = null
 
         try {
-            call.execute().use { response ->
-                coroutineContext.ensureActive()
-                if (controlActions[initial.id] != null) return
-
-                val code = response.code
-                val isResumeAccepted = code == 206 && existingBytes > 0L
-                if (!response.isSuccessful && code != 206) {
-                    throw IOException("Download failed with HTTP $code")
-                }
-                if (!isResumeAccepted && existingBytes > 0L) {
-                    // Server did not honor Range; restart cleanly from zero
+            for (u in urlsToTry) {
+                if (!coroutineContext.isActive || controlActions[initial.id] != null) break
+                val reqBuilder = Request.Builder().url(u).get()
+                val isPrimary = (u == initial.url)
+                val currentRangeBytes = if (isPrimary) existingBytes else {
                     existingBytes = 0L
+                    runCatching { file.delete() }
+                    0L
+                }
+                if (currentRangeBytes > 0L) {
+                    reqBuilder.header("Range", "bytes=$currentRangeBytes-")
                 }
 
-                val body = response.body ?: throw IOException("Empty response body")
-                val contentLen = body.contentLength()
-                val totalBytes = when {
-                    isResumeAccepted && contentLen > 0 -> existingBytes + contentLen
-                    contentLen > 0 -> contentLen
-                    else -> initial.totalBytes
+                val call = networkClient.downloadClient.newCall(reqBuilder.build())
+                activeCalls[initial.id] = call
+                if (controlActions[initial.id] != null || !coroutineContext.isActive) {
+                    activeCalls.remove(initial.id, call)
+                    break
                 }
 
-                var downloaded = existingBytes
-                var lastEmitTime = System.currentTimeMillis()
-                var lastEmitBytes = downloaded
+                try {
+                    call.execute().use { response ->
+                        coroutineContext.ensureActive()
+                        if (controlActions[initial.id] != null) return
 
-                body.byteStream().use { input ->
-                    FileOutputStream(file, isResumeAccepted).use { output ->
-                        val buffer = ByteArray(16 * 1024)
-                        while (coroutineContext.isActive && controlActions[initial.id] == null) {
-                            val read = input.read(buffer)
-                            if (read == -1) break
-                            if (!coroutineContext.isActive || controlActions[initial.id] != null) break
-                            output.write(buffer, 0, read)
-                            downloaded += read
+                        val code = response.code
+                        if (code == 404 || code == 403 || code == 500) {
+                            lastException = IOException("Download failed with HTTP $code on $u")
+                            activeCalls.remove(initial.id, call)
+                            continue // try next mirror URL
+                        }
 
-                            val now = System.currentTimeMillis()
-                            if (now - lastEmitTime >= 350L) {
-                                val elapsed = (now - lastEmitTime).coerceAtLeast(1L)
-                                val speed = ((downloaded - lastEmitBytes) * 1000L) / elapsed
-                                lastEmitTime = now
-                                lastEmitBytes = downloaded
-                                val current = _tasks.value.firstOrNull { it.id == initial.id } ?: break
-                                if (current.status != DownloadStatus.DOWNLOADING || controlActions[initial.id] != null) {
-                                    break
+                        val isResumeAccepted = code == 206 && currentRangeBytes > 0L
+                        if (!response.isSuccessful && code != 206) {
+                            throw IOException("Download failed with HTTP $code")
+                        }
+                        if (!isResumeAccepted && currentRangeBytes > 0L) {
+                            existingBytes = 0L
+                        }
+
+                        val body = response.body ?: throw IOException("Empty response body")
+                        val contentLen = body.contentLength()
+                        val totalBytes = when {
+                            isResumeAccepted && contentLen > 0 -> existingBytes + contentLen
+                            contentLen > 0 -> contentLen
+                            else -> initial.totalBytes
+                        }
+
+                        var downloaded = existingBytes
+                        var lastEmitTime = System.currentTimeMillis()
+                        var lastEmitBytes = downloaded
+
+                        body.byteStream().use { input ->
+                            FileOutputStream(file, isResumeAccepted).use { output ->
+                                val buffer = ByteArray(16 * 1024)
+                                while (coroutineContext.isActive && controlActions[initial.id] == null) {
+                                    val read = input.read(buffer)
+                                    if (read == -1) break
+                                    if (!coroutineContext.isActive || controlActions[initial.id] != null) break
+                                    output.write(buffer, 0, read)
+                                    downloaded += read
+
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastEmitTime >= 350L) {
+                                        val elapsed = (now - lastEmitTime).coerceAtLeast(1L)
+                                        val speed = ((downloaded - lastEmitBytes) * 1000L) / elapsed
+                                        lastEmitTime = now
+                                        lastEmitBytes = downloaded
+                                        val current = _tasks.value.firstOrNull { it.id == initial.id } ?: break
+                                        if (current.status != DownloadStatus.DOWNLOADING || controlActions[initial.id] != null) {
+                                            break
+                                        }
+                                        upsertTask(
+                                            current.copy(
+                                                status = DownloadStatus.DOWNLOADING,
+                                                downloadedBytes = downloaded,
+                                                totalBytes = totalBytes,
+                                                speedBytesPerSec = speed,
+                                            ),
+                                            persistToDb = false,
+                                        )
+                                        refreshNotification()
+                                    }
                                 }
-                                upsertTask(
-                                    current.copy(
-                                        status = DownloadStatus.DOWNLOADING,
-                                        downloadedBytes = downloaded,
-                                        totalBytes = totalBytes,
-                                        speedBytesPerSec = speed,
-                                    ),
-                                    persistToDb = false,
-                                )
-                                refreshNotification()
+                                output.flush()
                             }
                         }
-                        output.flush()
-                    }
-                }
 
-                val requestedAction = controlActions[initial.id]
-                val latestStatus = _tasks.value.firstOrNull { it.id == initial.id }?.status
-                if (requestedAction == DownloadStatus.CANCELLED || latestStatus == DownloadStatus.CANCELLED) {
-                    runCatching { file.delete() }
-                    return
-                }
-                if (requestedAction == DownloadStatus.PAUSED || latestStatus == DownloadStatus.PAUSED || !coroutineContext.isActive) {
-                    val current = _tasks.value.firstOrNull { it.id == initial.id } ?: initial
-                    val finalLen = file.takeIf { it.exists() }?.length() ?: downloaded
-                    upsertTask(
-                        current.copy(
-                            status = DownloadStatus.PAUSED,
-                            downloadedBytes = finalLen,
-                            totalBytes = totalBytes,
+                        val requestedAction = controlActions[initial.id]
+                        val latestStatus = _tasks.value.firstOrNull { it.id == initial.id }?.status
+                        if (requestedAction == DownloadStatus.CANCELLED || latestStatus == DownloadStatus.CANCELLED) {
+                            runCatching { file.delete() }
+                            return
+                        }
+                        if (requestedAction == DownloadStatus.PAUSED || latestStatus == DownloadStatus.PAUSED || !coroutineContext.isActive) {
+                            val current = _tasks.value.firstOrNull { it.id == initial.id } ?: initial
+                            val finalLen = file.takeIf { it.exists() }?.length() ?: downloaded
+                            upsertTask(
+                                current.copy(
+                                    status = DownloadStatus.PAUSED,
+                                    downloadedBytes = finalLen,
+                                    totalBytes = totalBytes,
+                                    speedBytesPerSec = 0L,
+                                    errorMessage = null,
+                                ),
+                                allowOverrideControl = true,
+                            )
+                            return
+                        }
+
+                        if (downloaded < 256L) {
+                            throw IOException("Downloaded file is unexpectedly tiny (${downloaded} B).")
+                        }
+                        if (!hasZipMagicBytes(file) && initial.fileName.lowercase().let {
+                                it.endsWith(".apk") || it.endsWith(".apks") || it.endsWith(".xapk") || it.endsWith(".apkm") || it.endsWith(".zip")
+                            }
+                        ) {
+                            throw IOException("File failed integrity check (invalid APK/archive header).")
+                        }
+
+                        val sha256 = computeSha256(file)
+                        if (initial.expectedSha256.isNotBlank() && !sha256.equals(initial.expectedSha256, ignoreCase = true)) {
+                            runCatching { file.delete() }
+                            throw IOException(
+                                "SHA-256 verification failed! Expected ${initial.expectedSha256.take(12)}…, got ${sha256.take(12)}…."
+                            )
+                        }
+                        if (controlActions[initial.id] != null) return
+                        val completed = (_tasks.value.firstOrNull { it.id == initial.id } ?: initial).copy(
+                            status = DownloadStatus.COMPLETED,
+                            downloadedBytes = file.length(),
+                            totalBytes = file.length(),
                             speedBytesPerSec = 0L,
+                            sha256 = sha256,
                             errorMessage = null,
-                        ),
-                        allowOverrideControl = true,
-                    )
-                    return
-                }
-
-                if (downloaded < 256L) {
-                    throw IOException("Downloaded file is unexpectedly tiny (${downloaded} B).")
-                }
-                if (!hasZipMagicBytes(file) && initial.fileName.lowercase().let {
-                        it.endsWith(".apk") || it.endsWith(".apks") || it.endsWith(".xapk") || it.endsWith(".apkm") || it.endsWith(".zip")
+                        )
+                        upsertTask(completed)
+                        onDownloadCompleted(completed)
+                        success = true
+                        break
                     }
-                ) {
-                    throw IOException("File failed integrity check (invalid APK/archive header).")
+                } catch (e: Exception) {
+                    lastException = e
+                    if (e is CancellationException) throw e
+                    if (e.message?.contains("SHA-256", ignoreCase = true) == true ||
+                        e.message?.contains("tiny", ignoreCase = true) == true ||
+                        e.message?.contains("integrity", ignoreCase = true) == true
+                    ) {
+                        throw e
+                    }
+                    activeCalls.remove(initial.id)
+                } finally {
+                    activeCalls.remove(initial.id)
                 }
+            }
 
-                val sha256 = computeSha256(file)
-                if (initial.expectedSha256.isNotBlank() && !sha256.equals(initial.expectedSha256, ignoreCase = true)) {
-                    runCatching { file.delete() }
-                    throw IOException(
-                        "SHA-256 verification failed! Expected ${initial.expectedSha256.take(12)}…, got ${sha256.take(12)}…."
-                    )
-                }
-                if (controlActions[initial.id] != null) return
-                val completed = (_tasks.value.firstOrNull { it.id == initial.id } ?: initial).copy(
-                    status = DownloadStatus.COMPLETED,
-                    downloadedBytes = file.length(),
-                    totalBytes = file.length(),
-                    speedBytesPerSec = 0L,
-                    sha256 = sha256,
-                    errorMessage = null,
-                )
-                upsertTask(completed)
-                onDownloadCompleted(completed)
+            if (!success) {
+                throw lastException ?: IOException("Download failed across all mirror URLs (HTTP 404)")
             }
         } catch (e: CancellationException) {
             handleInterruptedState(initial.id, file)
@@ -449,17 +487,43 @@ class DownloadEngine(
                     status = DownloadStatus.FAILED,
                     downloadedBytes = if (file.exists()) file.length() else current.downloadedBytes,
                     speedBytesPerSec = 0L,
-                    errorMessage = e.localizedMessage ?: "Download interrupted",
+                    errorMessage = e.localizedMessage ?: "Download failed",
                 )
             )
-        } finally {
-            activeCalls.remove(initial.id, call)
-            val requestedAction = controlActions[initial.id]
-            val latestStatus = _tasks.value.firstOrNull { it.id == initial.id }?.status
-            if (requestedAction == DownloadStatus.CANCELLED || latestStatus == DownloadStatus.CANCELLED) {
-                runCatching { file.delete() }
-            }
         }
+    }
+
+    private fun generateFallbackUrls(originalUrl: String): List<String> {
+        val list = mutableListOf(originalUrl)
+        val ghRegex = Regex("^https://github\\.com/([^/]+)/([^/]+)/releases/(?:download|tag)/([^/]+)/(.+)$")
+        ghRegex.find(originalUrl)?.let { m ->
+            val (owner, repo, tag, filename) = m.destructured
+            list.add("https://github.com/$owner/$repo/releases/latest/download/$filename")
+            list.add("https://github.com/$owner/$repo/raw/main/$filename")
+            list.add("https://github.com/$owner/$repo/raw/master/$filename")
+            list.add("https://cdn.jsdelivr.net/gh/$owner/$repo@$tag/$filename")
+            list.add("https://cdn.jsdelivr.net/gh/$owner/$repo@main/$filename")
+            list.add("https://raw.githubusercontent.com/$owner/$repo/$tag/$filename")
+            list.add("https://raw.githubusercontent.com/$owner/$repo/main/$filename")
+            list.add("https://raw.githubusercontent.com/$owner/$repo/master/$filename")
+        }
+        val latestRegex = Regex("^https://github\\.com/([^/]+)/([^/]+)/releases/latest/download/(.+)$")
+        latestRegex.find(originalUrl)?.let { m ->
+            val (owner, repo, filename) = m.destructured
+            list.add("https://github.com/$owner/$repo/releases/download/latest/$filename")
+            list.add("https://github.com/$owner/$repo/raw/main/$filename")
+            list.add("https://github.com/$owner/$repo/raw/master/$filename")
+            list.add("https://cdn.jsdelivr.net/gh/$owner/$repo@main/$filename")
+            list.add("https://cdn.jsdelivr.net/gh/$owner/$repo@master/$filename")
+            list.add("https://raw.githubusercontent.com/$owner/$repo/main/$filename")
+            list.add("https://raw.githubusercontent.com/$owner/$repo/master/$filename")
+        }
+        if ("github.com" in originalUrl && !originalUrl.contains("raw.githubusercontent.com") && !originalUrl.contains("cdn.jsdelivr.net")) {
+            val clean = originalUrl.substringBefore('?')
+            list.add(clean.replace("/releases/download/", "/raw/main/"))
+            list.add(clean.replace("/releases/latest/download/", "/raw/main/"))
+        }
+        return list.distinct()
     }
 
     private fun handleInterruptedState(taskId: String, file: File): Boolean {
