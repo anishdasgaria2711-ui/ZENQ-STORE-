@@ -72,7 +72,7 @@ import com.example.domain.InstalledAppInfo
 import com.example.domain.StoreApp
 import com.example.domain.UpdateEntry
 import com.example.domain.VersionUtils
-import com.example.ui.components.AppIconImage
+import com.example.ui.components.ZenqAppIcon
 import com.example.ui.components.AppListCard
 import com.example.ui.components.EmptyOrErrorState
 import com.example.ui.motion.ZenqAnimatedProgressBar
@@ -404,7 +404,12 @@ private fun DownloadTaskCard(
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                AppIconImage(iconUrl = task.iconUrl, appName = task.appName, size = 44.dp, cornerRadius = 12.dp)
+                ZenqAppIcon(
+                    iconUrl = task.iconUrl,
+                    appName = task.appName,
+                    size = 44.dp,
+                    cornerRadius = 12.dp,
+                )
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(task.appName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -553,7 +558,17 @@ private fun InstalledAppCard(
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                AppIconImage(iconUrl = storeMatch?.iconUrl.orEmpty(), appName = app.appName, size = 44.dp, cornerRadius = 12.dp)
+                ZenqAppIcon(
+                    iconUrl = storeMatch?.iconUrl.orEmpty(),
+                    appName = app.appName,
+                    category = storeMatch?.category.orEmpty(),
+                    repoUrl = storeMatch?.repoUrl.orEmpty(),
+                    githubRepo = storeMatch?.githubRepo.orEmpty(),
+                    gitlabRepo = storeMatch?.gitlabRepo.orEmpty(),
+                    codebergRepo = storeMatch?.codebergRepo.orEmpty(),
+                    size = 44.dp,
+                    cornerRadius = 12.dp,
+                )
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(app.appName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -744,9 +759,14 @@ private fun UpdateEntryCard(
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                AppIconImage(
+                ZenqAppIcon(
                     iconUrl = entry.app.iconUrl,
                     appName = entry.app.name,
+                    category = entry.app.category,
+                    repoUrl = entry.app.repoUrl,
+                    githubRepo = entry.app.githubRepo,
+                    gitlabRepo = entry.app.gitlabRepo,
+                    codebergRepo = entry.app.codebergRepo,
                     size = 46.dp,
                     cornerRadius = 12.dp,
                 )

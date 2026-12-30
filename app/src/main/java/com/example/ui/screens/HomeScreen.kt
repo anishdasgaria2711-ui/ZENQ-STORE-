@@ -93,7 +93,7 @@ import com.example.domain.StoreCollectionFilter
 import com.example.domain.StoreConfigData
 import com.example.domain.StorePlatform
 import com.example.ui.components.AppGridCard
-import com.example.ui.components.AppIconImage
+import com.example.ui.components.ZenqAppIcon
 import com.example.ui.components.AppListCard
 import com.example.ui.components.EmptyOrErrorState
 import com.example.ui.components.ForgeBadge
@@ -216,11 +216,14 @@ fun HomeScreen(
 
         // Orion 2.0 Streamlined Search Pill Bar
         item {
+            val searchPillInteraction = remember { MutableInteractionSource() }
             Surface(
                 onClick = onOpenSearch,
+                interactionSource = searchPillInteraction,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
+                    .zenqPressScale(searchPillInteraction, pressedScale = 0.98f)
                     .testTag("home_search_pill"),
                 shape = RoundedCornerShape(999.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -874,7 +877,17 @@ private fun FeaturedAppCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                AppIconImage(iconUrl = app.iconUrl, appName = app.name, size = 48.dp, cornerRadius = 14.dp)
+                ZenqAppIcon(
+                    iconUrl = app.iconUrl,
+                    appName = app.name,
+                    category = app.category,
+                    repoUrl = app.repoUrl,
+                    githubRepo = app.githubRepo,
+                    gitlabRepo = app.gitlabRepo,
+                    codebergRepo = app.codebergRepo,
+                    size = 48.dp,
+                    cornerRadius = 14.dp,
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1032,9 +1045,14 @@ private fun CuratedBundleCard(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 apps.take(4).forEach { app ->
                     Box(modifier = Modifier.clickable { onOpenApp(app) }) {
-                        AppIconImage(
+                        ZenqAppIcon(
                             iconUrl = app.iconUrl,
                             appName = app.name,
+                            category = app.category,
+                            repoUrl = app.repoUrl,
+                            githubRepo = app.githubRepo,
+                            gitlabRepo = app.gitlabRepo,
+                            codebergRepo = app.codebergRepo,
                             size = 44.dp,
                             cornerRadius = 12.dp,
                         )

@@ -291,15 +291,31 @@ fun BundlesScreen(
                                 Surface(
                                     onClick = { onOpenApp(app) },
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(12.dp),
                                 ) {
-                                    Text(
-                                        "${app.name} (${app.category})",
-                                        style = MaterialTheme.typography.bodySmall,
+                                    Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    )
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        com.example.ui.components.ZenqAppIcon(
+                                            iconUrl = app.iconUrl,
+                                            appName = app.name,
+                                            category = app.category,
+                                            repoUrl = app.repoUrl,
+                                            githubRepo = app.githubRepo,
+                                            gitlabRepo = app.gitlabRepo,
+                                            codebergRepo = app.codebergRepo,
+                                            size = 34.dp,
+                                            cornerRadius = 9.dp,
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(app.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                                            Text(app.category, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -339,7 +355,19 @@ fun BundlesScreen(
                                             if (it) picked.add(app.id) else picked.remove(app.id)
                                         },
                                     )
-                                    Text(app.name, style = MaterialTheme.typography.bodySmall)
+                                    com.example.ui.components.ZenqAppIcon(
+                                        iconUrl = app.iconUrl,
+                                        appName = app.name,
+                                        category = app.category,
+                                        repoUrl = app.repoUrl,
+                                        githubRepo = app.githubRepo,
+                                        gitlabRepo = app.gitlabRepo,
+                                        codebergRepo = app.codebergRepo,
+                                        size = 28.dp,
+                                        cornerRadius = 7.dp,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(app.name, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                                 }
                             }
                         }

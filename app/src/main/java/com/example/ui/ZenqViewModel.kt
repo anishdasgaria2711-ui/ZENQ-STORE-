@@ -1135,7 +1135,9 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshStorageStats() {
         viewModelScope.launch {
             _storageStats.value = withContext(Dispatchers.IO) {
-                container.networkClient.cacheSizeBytes() to container.downloadEngine.totalDownloadedSizeBytes()
+                val totalCache = container.networkClient.cacheSizeBytes() +
+                    com.example.ui.icons.ZenqImageLoaderFactory.diskCacheSizeBytes(getApplication())
+                totalCache to container.downloadEngine.totalDownloadedSizeBytes()
             }
         }
     }
@@ -1143,6 +1145,7 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     fun clearHttpCache() {
         viewModelScope.launch(Dispatchers.IO) {
             container.networkClient.clearCache()
+            com.example.ui.icons.ZenqImageLoaderFactory.clearCaches(getApplication())
             refreshStorageStats()
             showBanner("Cleared HTTP image & metadata cache")
         }

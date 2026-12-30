@@ -16,7 +16,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -313,13 +315,22 @@ fun ZenqLottieOrFallback(
 }
 
 /**
- * Compact route transition respecting the active AnimationMode.
+ * Connected route transition respecting the active AnimationMode.
+ * Uses subtle horizontal slide + fade + gentle scale for push/pop clarity.
  */
-fun zenqRouteTransition(mode: AnimationMode) = when (mode) {
+fun zenqRouteTransition(mode: AnimationMode, isNavigatingBack: Boolean = false) = when (mode) {
     AnimationMode.OFF -> fadeIn(tween(0)) togetherWith fadeOut(tween(0))
     AnimationMode.REDUCED -> fadeIn(tween(150)) togetherWith fadeOut(tween(110))
-    AnimationMode.FULL -> (
-        fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-            slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 28 }
-        ) togetherWith fadeOut(tween(150, easing = FastOutSlowInEasing))
+    AnimationMode.FULL -> {
+        val dir = if (isNavigatingBack) -1 else 1
+        (
+            fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { dir * (it / 8) } +
+                scaleIn(initialScale = 0.97f, animationSpec = tween(260, easing = FastOutSlowInEasing))
+            ) togetherWith (
+            fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { -dir * (it / 12) } +
+                scaleOut(targetScale = 0.985f, animationSpec = tween(200, easing = FastOutSlowInEasing))
+            )
+    }
 }

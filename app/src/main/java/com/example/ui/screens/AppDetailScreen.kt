@@ -93,9 +93,22 @@ import com.example.domain.ReleaseAsset
 import com.example.domain.ReleaseInfo
 import com.example.domain.StoreApp
 import com.example.domain.VersionUtils
-import com.example.ui.components.AppIconImage
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
+import com.example.ui.components.ZenqAppIcon
 import com.example.ui.components.ForgeBadge
 import com.example.ui.components.SubScreenTopBar
+import com.example.ui.icons.ZenqIconEngine
 import com.example.ui.motion.ZenqAnimatedFavoriteButton
 import com.example.ui.motion.ZenqAnimatedProgressBar
 import com.example.ui.motion.ZenqLottieOrFallback
@@ -137,6 +150,7 @@ fun AppDetailScreen(
     var selectedVersion by remember(app.id) { mutableStateOf<String?>(null) }
     var selectedAssetUrl by remember(app.id) { mutableStateOf<String?>(null) }
     var pendingDownloadWarning by remember { mutableStateOf<Pair<ReleaseAsset, String>?>(null) }
+    var previewScreenshotIndex by remember(app.id) { mutableStateOf<Int?>(null) }
 
     val activeTaskForApp = remember(downloads, app.id, app.packageName) {
         downloads.firstOrNull {
@@ -150,6 +164,9 @@ fun AppDetailScreen(
                 it.status == DependencyStatusKind.INSTALLED_LEGACY ||
                 it.status == DependencyStatusKind.OUTDATED
         }
+    }
+    val normalizedShots = remember(app.screenshots) {
+        app.screenshots.map { ZenqIconEngine.normalizeIconUrl(it) }.filter { it.isNotBlank() }
     }
 
     LaunchedEffect(app.id) {
@@ -204,7 +221,17 @@ fun AppDetailScreen(
                 ) {
                     Column(modifier = Modifier.padding(18.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            AppIconImage(iconUrl = app.iconUrl, appName = app.name, size = 76.dp, cornerRadius = 22.dp)
+                            ZenqAppIcon(
+                                iconUrl = app.iconUrl,
+                                appName = app.name,
+                                category = app.category,
+                                repoUrl = app.repoUrl,
+                                githubRepo = app.githubRepo,
+                                gitlabRepo = app.gitlabRepo,
+                                codebergRepo = app.codebergRepo,
+                                size = 76.dp,
+                                cornerRadius = 22.dp,
+                            )
                             Spacer(Modifier.width(16.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(app.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -688,23 +715,26 @@ fun AppDetailScreen(
                 }
             }
 
-            // 6. Screenshots Carousel
-            if (app.screenshots.isNotEmpty()) {
+            // 6. Screenshots Carousel (tappable full-screen gallery)
+            if (normalizedShots.isNotEmpty()) {
                 item {
                     Column {
-                        Text("Screenshots", style = MaterialTheme.typography.titleMedium)
+                        Text("Screenshots (${normalizedShots.size})", style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.height(8.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(app.screenshots) { shotUrl ->
+                            items(normalizedShots.size, key = { idx -> "shot_${idx}_${normalizedShots[idx]}" }) { idx ->
+                                val shotUrl = normalizedShots[idx]
                                 AsyncImage(
                                     model = shotUrl,
-                                    contentDescription = "${app.name} screenshot",
+                                    contentDescription = "${app.name} screenshot ${idx + 1}",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
                                         .width(220.dp)
                                         .height(380.dp)
                                         .clip(RoundedCornerShape(18.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                        .clickable { previewScreenshotIndex = idx }
+                                        .testTag("detail_screenshot_$idx"),
                                 )
                             }
                         }
@@ -759,6 +789,88 @@ fun AppDetailScreen(
             }
 
             item { Spacer(Modifier.height(48.dp)) }
+        }
+    }
+
+    // Full-screen screenshot viewer dialog
+    previewScreenshotIndex?.let { initialIdx ->
+        if (normalizedShots.isNotEmpty()) {
+            var currentIdx by remember(initialIdx) { mutableIntStateOf(initialIdx.coerceIn(0, normalizedShots.lastIndex)) }
+            Dialog(
+                onDismissRequest = { previewScreenshotIndex = null },
+                properties = DialogProperties(usePlatformDefaultWidth = false),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.94f))
+                        .padding(16.dp),
+                ) {
+                    AnimatedContent(
+                        targetState = currentIdx,
+                        transitionSpec = {
+                            (fadeIn(tween(180)) + scaleIn(initialScale = 0.96f)) togetherWith fadeOut(tween(120))
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                        label = "screenshot_preview",
+                    ) { idx ->
+                        AsyncImage(
+                            model = normalizedShots[idx],
+                            contentDescription = "${app.name} screenshot ${idx + 1}",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(vertical = 56.dp),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.TopCenter),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            color = Color.White.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(999.dp),
+                        ) {
+                            Text(
+                                text = "${currentIdx + 1} / ${normalizedShots.size}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
+                        IconButton(onClick = { previewScreenshotIndex = null }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close preview", tint = Color.White)
+                        }
+                    }
+                    if (normalizedShots.size > 1) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                        ) {
+                            FilledTonalButton(
+                                onClick = { currentIdx = (currentIdx - 1 + normalizedShots.size) % normalizedShots.size },
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Previous")
+                            }
+                            FilledTonalButton(
+                                onClick = { currentIdx = (currentIdx + 1) % normalizedShots.size },
+                            ) {
+                                Text("Next")
+                                Spacer(Modifier.width(6.dp))
+                                Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

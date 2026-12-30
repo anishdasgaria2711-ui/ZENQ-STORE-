@@ -161,7 +161,7 @@ class CatalogueRepository(
             val shots = mutableListOf<String>()
             obj.optJSONArray("screenshots")?.let { arr ->
                 for (j in 0 until arr.length()) {
-                    val s = OrionCatalogProcessor.sanitizeUrl(arr.optString(j))
+                    val s = com.example.ui.icons.ZenqIconEngine.normalizeIconUrl(arr.optString(j))
                     if (s.isNotEmpty()) shots.add(s)
                 }
             }
@@ -186,9 +186,11 @@ class CatalogueRepository(
             val canonicalCat = OrionCatalogProcessor.canonicalCategory(rawCategory)
             val packageName = obj.optString("packageName").trim()
             val releaseKeyword = obj.optString("releaseKeyword").trim()
-            val iconUrl = OrionCatalogProcessor.sanitizeUrl(
-                obj.optString("icon").ifBlank { obj.optString("iconUrl") }
-            )
+            val rawIcon = obj.optString("icon")
+                .ifBlank { obj.optString("iconUrl") }
+                .ifBlank { obj.optString("icon_url") }
+                .ifBlank { obj.optString("logo") }
+            val iconUrl = com.example.ui.icons.ZenqIconEngine.normalizeIconUrl(rawIcon)
             val rawDownloadUrl = obj.optString("downloadUrl").trim()
             val downloadUrl = if (rawDownloadUrl == "#") "" else rawDownloadUrl
             val developer = obj.optString("developer").trim()

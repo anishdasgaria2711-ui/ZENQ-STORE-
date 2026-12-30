@@ -42,13 +42,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -60,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.compose.AsyncImagePainter
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.example.R
@@ -68,6 +74,8 @@ import com.example.domain.DependencyRegistry
 import com.example.domain.ForgeType
 import com.example.domain.SecurityVerdict
 import com.example.domain.StoreApp
+import com.example.ui.icons.LocalNetworkRetryEpoch
+import com.example.ui.icons.ZenqIconEngine
 import com.example.ui.motion.ZenqLottieOrFallback
 import com.example.ui.motion.zenqPressScale
 import com.example.ui.motion.zenqStaggerEntrance
@@ -77,71 +85,195 @@ import com.example.ui.theme.StatusInfo
 import com.example.ui.theme.StatusSafe
 import com.example.ui.theme.StatusWarn
 
+/**
+ * Centralized, reusable application logo component used across every ZENQ STORE screen.
+ *
+ * Features:
+ *  - Supports SVG, PNG, JPEG, WebP, GIF, and inline `data:image/...;base64,...` URIs
+ *  - Uses ContentScale.Fit with adaptive padding so wide SVGs & transparent PNGs are never clipped
+ *  - Ordered upstream fallback chain (normalized URL → raw URL → GitHub raw mirrors → APKMirror src → org avatar)
+ *  - Category-styled monogram fallback if all upstream sources fail
+ *  - Automatic retry when network connectivity returns (never caches failures as successes)
+ *  - Remembered ImageRequest with explicit pixel size & shared cache key across screens
+ */
+@Composable
+fun ZenqAppIcon(
+    iconUrl: String,
+    appName: String,
+    modifier: Modifier = Modifier,
+    category: String = "",
+    repoUrl: String = "",
+    githubRepo: String = "",
+    gitlabRepo: String = "",
+    codebergRepo: String = "",
+    size: Dp = 52.dp,
+    cornerRadius: Dp = 14.dp,
+    contentScale: ContentScale = ContentScale.Fit,
+) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val mode = LocalAnimationMode.current
+    val retryEpoch = LocalNetworkRetryEpoch.current
+
+    val sizePx = remember(size, density) { with(density) { size.roundToPx().coerceAtLeast(32) } }
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val initials = remember(appName) { ZenqIconEngine.computeInitials(appName) }
+    val palette = remember(category) { ZenqIconEngine.categoryPalette(category) }
+
+    val candidates = remember(iconUrl, repoUrl, githubRepo, gitlabRepo, codebergRepo) {
+        ZenqIconEngine.buildCandidateChain(
+            primaryIconUrl = iconUrl,
+            repoUrl = repoUrl,
+            githubRepo = githubRepo,
+            gitlabRepo = gitlabRepo,
+            codebergRepo = codebergRepo,
+        )
+    }
+
+    var attemptIndex by remember(candidates) { mutableIntStateOf(0) }
+    var imageLoaded by remember(candidates) { mutableStateOf(false) }
+    var allFailed by remember(candidates) { mutableStateOf(candidates.isEmpty()) }
+
+    // Automatically retry icons in a failed state when internet connectivity is restored
+    LaunchedEffect(retryEpoch) {
+        if (retryEpoch > 0 && allFailed && candidates.isNotEmpty()) {
+            attemptIndex = 0
+            imageLoaded = false
+            allFailed = false
+        }
+    }
+
+    val currentUrl = candidates.getOrNull(attemptIndex)
+    val isSvg = remember(currentUrl) { currentUrl != null && ZenqIconEngine.isSvgLike(currentUrl) }
+    val innerPadding = remember(size, isSvg, imageLoaded) {
+        if (isSvg) (size * 0.11f).coerceIn(3.dp, 8.dp) else (size * 0.04f).coerceIn(1.dp, 3.dp)
+    }
+    val dataBytes = remember(currentUrl) {
+        if (currentUrl != null && ZenqIconEngine.isDataImageUri(currentUrl)) {
+            ZenqIconEngine.decodeDataUri(currentUrl)
+        } else null
+    }
+
+    val containerBrush = if (imageLoaded) {
+        Brush.verticalGradient(
+            listOf(
+                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+                MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.92f),
+            )
+        )
+    } else {
+        Brush.linearGradient(listOf(palette.top, palette.bottom))
+    }
+
+    val fontSize = remember(size) {
+        when {
+            size >= 70.dp -> 24f
+            size >= 50.dp -> 17f
+            size >= 40.dp -> 14f
+            else -> 12f
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .background(containerBrush)
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(
+                    alpha = if (imageLoaded) 0.32f else 0.45f
+                ),
+                shape = shape,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        // Always show crisp category-styled initials underneath until the real upstream logo finishes decoding
+        if (!imageLoaded) {
+            Text(
+                text = initials,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = androidx.compose.ui.unit.TextUnit(fontSize, androidx.compose.ui.unit.TextUnitType.Sp),
+                ),
+                color = palette.content,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+        }
+
+        if (currentUrl != null && !allFailed) {
+            val modelData: Any? = if (ZenqIconEngine.isDataImageUri(currentUrl)) dataBytes else currentUrl
+            if (modelData != null) {
+                val cacheKey = remember(currentUrl) { currentUrl.take(240) }
+                val request = remember(modelData, cacheKey, sizePx, mode, context) {
+                    ImageRequest.Builder(context)
+                        .data(modelData)
+                        .size(sizePx, sizePx)
+                        .memoryCacheKey("${cacheKey}_${sizePx}")
+                        .diskCacheKey(cacheKey)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .diskCachePolicy(
+                            if (modelData is ByteArray) CachePolicy.DISABLED else CachePolicy.ENABLED
+                        )
+                        .crossfade(if (mode == AnimationMode.FULL) 160 else 0)
+                        .build()
+                }
+                AsyncImage(
+                    model = request,
+                    contentDescription = "$appName icon",
+                    contentScale = contentScale,
+                    onState = { state ->
+                        when (state) {
+                            is AsyncImagePainter.State.Success -> {
+                                imageLoaded = true
+                                ZenqIconEngine.recordSuccess(currentUrl)
+                            }
+                            is AsyncImagePainter.State.Error -> {
+                                imageLoaded = false
+                                ZenqIconEngine.recordFailure(currentUrl)
+                                if (attemptIndex < candidates.lastIndex) {
+                                    attemptIndex++
+                                } else {
+                                    allFailed = true
+                                }
+                            }
+                            else -> Unit
+                        }
+                    },
+                    modifier = Modifier
+                        .size(size)
+                        .padding(innerPadding)
+                        .clip(RoundedCornerShape((cornerRadius - 2.dp).coerceAtLeast(4.dp))),
+                )
+            }
+        }
+    }
+}
+
+/** Backwards-compatible delegate forwarding all callers to the centralized [ZenqAppIcon]. */
 @Composable
 fun AppIconImage(
     iconUrl: String,
     appName: String,
     size: Dp = 52.dp,
     cornerRadius: Dp = 14.dp,
+    category: String = "",
+    repoUrl: String = "",
+    githubRepo: String = "",
+    gitlabRepo: String = "",
+    codebergRepo: String = "",
 ) {
-    val context = LocalContext.current
-    val density = LocalDensity.current
-    val mode = LocalAnimationMode.current
-    val sizePx = remember(size, density) { with(density) { size.roundToPx().coerceAtLeast(32) } }
-    val initials = remember(appName) {
-        appName.split(' ')
-            .filter { it.isNotBlank() }
-            .take(2)
-            .joinToString("") { it.first().uppercase() }
-            .ifBlank { "Z" }
-    }
-    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
-
-    Box(
-        modifier = Modifier
-            .size(size)
-            .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        MaterialTheme.colorScheme.primaryContainer,
-                        MaterialTheme.colorScheme.surfaceContainerHigh,
-                    )
-                )
-            )
-            .border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-                shape = shape,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = initials,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
-            fontWeight = FontWeight.Bold,
-        )
-        if (iconUrl.isNotBlank()) {
-            val request = remember(iconUrl, sizePx, mode, context) {
-                ImageRequest.Builder(context)
-                    .data(iconUrl)
-                    .size(sizePx, sizePx)
-                    .memoryCachePolicy(CachePolicy.ENABLED)
-                    .diskCachePolicy(CachePolicy.ENABLED)
-                    .crossfade(if (mode == AnimationMode.FULL) 120 else 0)
-                    .build()
-            }
-            AsyncImage(
-                model = request,
-                contentDescription = "$appName icon",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(size)
-                    .clip(shape),
-            )
-        }
-    }
+    ZenqAppIcon(
+        iconUrl = iconUrl,
+        appName = appName,
+        category = category,
+        repoUrl = repoUrl,
+        githubRepo = githubRepo,
+        gitlabRepo = gitlabRepo,
+        codebergRepo = codebergRepo,
+        size = size,
+        cornerRadius = cornerRadius,
+    )
 }
 
 @Composable
@@ -239,7 +371,17 @@ fun AppListCard(
                 .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AppIconImage(iconUrl = app.iconUrl, appName = app.name, size = 54.dp, cornerRadius = 15.dp)
+            ZenqAppIcon(
+                iconUrl = app.iconUrl,
+                appName = app.name,
+                category = app.category,
+                repoUrl = app.repoUrl,
+                githubRepo = app.githubRepo,
+                gitlabRepo = app.gitlabRepo,
+                codebergRepo = app.codebergRepo,
+                size = 54.dp,
+                cornerRadius = 15.dp,
+            )
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(
@@ -430,7 +572,17 @@ fun AppGridCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top,
             ) {
-                AppIconImage(iconUrl = app.iconUrl, appName = app.name, size = 48.dp, cornerRadius = 14.dp)
+                ZenqAppIcon(
+                    iconUrl = app.iconUrl,
+                    appName = app.name,
+                    category = app.category,
+                    repoUrl = app.repoUrl,
+                    githubRepo = app.githubRepo,
+                    gitlabRepo = app.gitlabRepo,
+                    codebergRepo = app.codebergRepo,
+                    size = 48.dp,
+                    cornerRadius = 14.dp,
+                )
                 if (isInstalled) {
                     Surface(
                         color = StatusSafe.copy(alpha = 0.16f),

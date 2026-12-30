@@ -80,12 +80,20 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.CompositionLocalProvider
 import coil.Coil
-import coil.ImageLoader
 import coil.compose.AsyncImage
-import coil.decode.SvgDecoder
-import coil.disk.DiskCache
-import coil.memory.MemoryCache
 import com.example.branding.BrandConfig
 import com.example.domain.AnimationMode
 import com.example.domain.AppTab
@@ -94,8 +102,12 @@ import com.example.domain.InstallState
 import com.example.domain.ZenqRoute
 import com.example.platform.configureAppCheck
 import com.example.ui.ZenqViewModel
+import com.example.ui.icons.LocalNetworkRetryEpoch
+import com.example.ui.icons.ZenqImageLoaderFactory
+import com.example.ui.icons.rememberNetworkRetryEpoch
 import com.example.ui.motion.ZenqLottieOrFallback
 import com.example.ui.motion.ZenqMotionTokens
+import com.example.ui.motion.zenqPressScale
 import com.example.ui.motion.zenqRouteTransition
 import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.AdvancedToolsScreen
@@ -122,24 +134,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Tuned Coil ImageLoader: SVG support for Orion-Data icons + bounded RAM/disk caches
-        Coil.setImageLoader(
-            ImageLoader.Builder(applicationContext)
-                .components { add(SvgDecoder.Factory()) }
-                .memoryCache {
-                    MemoryCache.Builder(applicationContext)
-                        .maxSizePercent(0.20)
-                        .build()
-                }
-                .diskCache {
-                    DiskCache.Builder()
-                        .directory(applicationContext.cacheDir.resolve("coil_icon_cache"))
-                        .maxSizeBytes(64L * 1024L * 1024L)
-                        .build()
-                }
-                .respectCacheHeaders(false)
-                .build()
-        )
+        // Centralized, retry-hardened Coil ImageLoader (descriptive User-Agent for Wikimedia SVGs,
+        // SvgDecoder, redirect following, no-store on errors/HTML, 96 MB disk cache + 20% heap RAM cache)
+        Coil.setImageLoader(ZenqImageLoaderFactory.build(applicationContext))
 
         // STEP 1: Initialize Firebase App Check with launch intent before any UI or ViewModels
         configureAppCheck(this, intent)
@@ -147,6 +144,109 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             ZenqStoreApp()
+        }
+    }
+}
+
+/**
+ * Premium floating pill navigation dock with smooth animated active capsule,
+ * layered translucent surface, crisp hairline border, and system nav-bar safe insets.
+ */
+@Composable
+private fun ZenqFloatingNavDock(
+    currentTab: AppTab,
+    activeDownloadCount: Int,
+    onSelectTab: (AppTab) -> Unit,
+) {
+    val mode = LocalAnimationMode.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("bottom_nav_bar"),
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+            tonalElevation = 6.dp,
+            shadowElevation = 10.dp,
+            border = BorderStroke(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+            ),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AppTab.entries.forEach { tab ->
+                    val selected = currentTab == tab
+                    val interaction = remember { MutableInteractionSource() }
+                    val capsuleColor by animateColorAsState(
+                        targetValue = if (selected) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
+                        } else {
+                            androidx.compose.ui.graphics.Color.Transparent
+                        },
+                        animationSpec = if (mode == AnimationMode.OFF) tween(0) else ZenqMotionTokens.smoothTween(200),
+                        label = "dock_capsule",
+                    )
+                    val contentColor by animateColorAsState(
+                        targetValue = if (selected) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        animationSpec = if (mode == AnimationMode.OFF) tween(0) else ZenqMotionTokens.smoothTween(180),
+                        label = "dock_content",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(capsuleColor)
+                            .zenqPressScale(interaction, pressedScale = 0.93f)
+                            .clickable(
+                                interactionSource = interaction,
+                                indication = androidx.compose.material3.ripple(bounded = true),
+                                onClick = { onSelectTab(tab) },
+                            )
+                            .padding(vertical = 8.dp)
+                            .testTag("nav_tab_${tab.name.lowercase()}"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            androidx.compose.runtime.CompositionLocalProvider(
+                                androidx.compose.material3.LocalContentColor provides contentColor,
+                            ) {
+                                TabIconWithBadge(
+                                    tab = tab,
+                                    selected = selected,
+                                    activeDownloads = if (tab == AppTab.MY_APPS) activeDownloadCount else 0,
+                                )
+                            }
+                            Text(
+                                text = tab.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = contentColor,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -250,6 +350,8 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
         it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED
     }
 
+    val networkRetryEpoch = rememberNetworkRetryEpoch()
+
     ZenqStoreTheme(
         themeMode = settings.themeMode,
         palettePreset = settings.palettePreset,
@@ -257,6 +359,7 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
         reducedMotion = settings.reducedMotion,
         animationMode = settings.animationMode,
     ) {
+        CompositionLocalProvider(LocalNetworkRetryEpoch provides networkRetryEpoch) {
         val activeAnimMode = LocalAnimationMode.current
         Surface(
             modifier = Modifier.fillMaxSize(),
@@ -571,24 +674,11 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     bottomBar = {
                         if (!useRail && currentRoute == ZenqRoute.Main) {
-                            NavigationBar(modifier = Modifier.testTag("bottom_nav_bar")) {
-                                AppTab.entries.forEach { tab ->
-                                    val selected = currentTab == tab
-                                    NavigationBarItem(
-                                        selected = selected,
-                                        onClick = { vm.switchTab(tab) },
-                                        icon = {
-                                            TabIconWithBadge(
-                                                tab = tab,
-                                                selected = selected,
-                                                activeDownloads = if (tab == AppTab.MY_APPS) activeDownloadCount else 0,
-                                            )
-                                        },
-                                        label = { Text(tab.label, maxLines = 1) },
-                                        modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}"),
-                                    )
-                                }
-                            }
+                            ZenqFloatingNavDock(
+                                currentTab = currentTab,
+                                activeDownloadCount = activeDownloadCount,
+                                onSelectTab = vm::switchTab,
+                            )
                         }
                     },
                 ) { innerPadding ->
@@ -623,7 +713,12 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
                         Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                             AnimatedContent(
                                 targetState = currentRoute,
-                                transitionSpec = { zenqRouteTransition(activeAnimMode) },
+                                transitionSpec = {
+                                    zenqRouteTransition(
+                                        mode = activeAnimMode,
+                                        isNavigatingBack = targetState == ZenqRoute.Main && initialState != ZenqRoute.Main,
+                                    )
+                                },
                                 label = "zenq_route",
                             ) { route ->
                                 mainScreenContent(route)
@@ -736,6 +831,7 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
                 }
                 else -> {}
             }
+        }
         }
     }
 }
