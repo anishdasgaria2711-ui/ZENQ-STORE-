@@ -15,6 +15,9 @@ jobs:
   build-and-test:
     name: Build, Test & Package APK
     runs-on: ubuntu-latest
+    outputs:
+      release_tag: ${{ steps.ver.outputs.tag }}
+      release_version: ${{ steps.ver.outputs.version }}
 
     steps:
       - name: Checkout Repository
@@ -34,6 +37,19 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+
+      - name: Compute Version & Release Tag
+        id: ver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            VER="${TAG#v}"
+          else
+            VER="1.0.0.${GITHUB_RUN_NUMBER}"
+            TAG="v${VER}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
 
       - name: Validate Gradle Wrapper & Compile Debug Kotlin
         run: |
@@ -60,7 +76,11 @@ jobs:
           fi
 
       - name: Assemble Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon
+        run: >
+          ./gradlew :app:assembleDebug
+          -PzenqVersionCode=${{ github.run_number }}
+          -PzenqVersionName=${{ steps.ver.outputs.version }}
+          --no-daemon
 
       - name: Check Release Signing Secrets
         id: signing_check
@@ -73,7 +93,7 @@ jobs:
             echo "has_signing=true" >> "$GITHUB_OUTPUT"
           else
             echo "has_signing=false" >> "$GITHUB_OUTPUT"
-            echo "Release signing secrets not configured; skipping signed release build."
+            echo "Release signing secrets not configured; publishing debug-signed APK."
           fi
 
       - name: Decode Release Keystore & Assemble Signed Release APK
@@ -85,8 +105,35 @@ jobs:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
         run: |
           echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
-          ./gradlew :app:assembleRelease --no-daemon
+          ./gradlew :app:assembleRelease \
+            -PzenqVersionCode=${{ github.run_number }} \
+            -PzenqVersionName=${{ steps.ver.outputs.version }} \
+            --no-daemon
           rm -f "$KEYSTORE_PATH"
+
+      - name: Package Versioned & Always-Latest APKs with SHA-256
+        run: |
+          mkdir -p release-apks
+          TAG="${{ steps.ver.outputs.tag }}"
+          RELEASE_APK=$(find app/build/outputs/apk/release -name "*.apk" 2>/dev/null | head -n 1 || true)
+          DEBUG_APK=$(find app/build/outputs/apk/debug -name "*.apk" 2>/dev/null | head -n 1 || true)
+
+          if [ -n "$RELEASE_APK" ]; then
+            cp "$RELEASE_APK" "release-apks/ZENQ-STORE-latest.apk"
+            cp "$RELEASE_APK" "release-apks/ZENQ-STORE-${TAG}.apk"
+            if [ -n "$DEBUG_APK" ]; then
+              cp "$DEBUG_APK" "release-apks/ZENQ-STORE-${TAG}-debug.apk"
+            fi
+          elif [ -n "$DEBUG_APK" ]; then
+            cp "$DEBUG_APK" "release-apks/ZENQ-STORE-latest.apk"
+            cp "$DEBUG_APK" "release-apks/ZENQ-STORE-${TAG}.apk"
+          else
+            echo "No built APK found!" >&2
+            exit 1
+          fi
+
+          (cd release-apks && sha256sum *.apk > SHA256SUMS.txt)
+          cat release-apks/SHA256SUMS.txt
 
       - name: Upload Test Reports
         if: always()
@@ -101,16 +148,14 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: zenq-store-apks
-          path: |
-            app/build/outputs/apk/debug/*.apk
-            app/build/outputs/apk/release/*.apk
+          path: release-apks/*
           if-no-files-found: error
           retention-days: 30
 
   release:
-    name: Create GitHub Release
+    name: Publish Latest GitHub Release
     needs: build-and-test
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
 
     steps:
@@ -118,14 +163,33 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: zenq-store-apks
-          path: artifacts/
+          path: release-apks/
 
-      - name: Publish GitHub Release
+      - name: Prepare Release Notes & Checksums
+        id: notes
+        run: |
+          {
+            echo "## ZENQ STORE ${{ needs.build-and-test.outputs.release_tag }}"
+            echo ""
+            echo "Always download the newest current build from the repository home screen:"
+            echo "- Direct APK: \`ZENQ-STORE-latest.apk\`"
+            echo "- Versioned APK: \`ZENQ-STORE-${{ needs.build-and-test.outputs.release_tag }}.apk\`"
+            echo ""
+            echo "### SHA-256 Checksums"
+            echo '```text'
+            cat release-apks/SHA256SUMS.txt
+            echo '```'
+          } > release-body.md
+
+      - name: Publish GitHub Release (Latest)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('ci-{0}', github.run_number) }}
-          name: "ZENQ STORE ${{ github.ref_name }}"
+          tag_name: ${{ needs.build-and-test.outputs.release_tag }}
+          name: "ZENQ STORE ${{ needs.build-and-test.outputs.release_tag }}"
+          body_path: release-body.md
           generate_release_notes: true
-          prerelease: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+          prerelease: false
+          make_latest: true
           files: |
-            artifacts/**/*.apk
+            release-apks/*.apk
+            release-apks/SHA256SUMS.txt

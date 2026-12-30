@@ -80,6 +80,7 @@ fun SettingsScreen(
     onConcurrentDownloads: (Int) -> Unit,
     onWifiOnly: (Boolean) -> Unit,
     onAutoCheckUpdates: (Boolean) -> Unit,
+    onAutoInstallUpdates: (Boolean) -> Unit = {},
     onPreferredAbi: (String) -> Unit,
     onVirusTotalKey: (String) -> Unit,
     onDeveloperMode: (Boolean) -> Unit,
@@ -197,6 +198,12 @@ fun SettingsScreen(
                         subtitle = "Compare installed apps with latest releases",
                         checked = settings.autoCheckUpdates,
                         onCheckedChange = onAutoCheckUpdates,
+                    )
+                    SettingsSwitchRow(
+                        title = "Auto-Fetch & Install Updates",
+                        subtitle = "Automatically download and prompt install for new GitHub releases",
+                        checked = settings.autoInstallUpdates,
+                        onCheckedChange = onAutoInstallUpdates,
                     )
                     Text("Preferred ABI Filter", style = MaterialTheme.typography.titleSmall)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -440,6 +447,12 @@ fun AboutScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        AttributionLink("ZENQ STORE on GitHub", BrandConfig.ZENQ_REPO_URL) {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BrandConfig.ZENQ_REPO_URL))) }
+                        }
+                        AttributionLink("Download Latest ZENQ APK", BrandConfig.ZENQ_LATEST_APK_URL) {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BrandConfig.ZENQ_LATEST_APK_URL))) }
+                        }
                         AttributionLink("GNU GPL-3.0 License", BrandConfig.UPSTREAM_LICENSE_URL) {
                             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BrandConfig.UPSTREAM_LICENSE_URL))) }
                         }

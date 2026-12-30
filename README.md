@@ -2,6 +2,11 @@
 
 **ZENQ STORE** (`com.zenq.store`) is a native Kotlin & Jetpack Compose Android storefront for open-source Android applications, derived from **Orion Store** architecture and catalogue processing with independent **ZENQ** branding, live forge release resolution, persistent update tracking, and CI automation.
 
+### Download Latest APK
+
+- **[Download Current APK (`ZENQ-STORE-latest.apk`)](https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases/latest/download/ZENQ-STORE-latest.apk)** — always points to the newest APK automatically built from the latest push to `main`.
+- **[View Latest Release & Checksums](https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases/latest)**
+
 ---
 
 ## Key Features
@@ -88,7 +93,7 @@
    - `RELEASE_KEYSTORE_BASE64`: Base64-encoded upload `.jks` keystore (`upload` alias)
    - `STORE_PASSWORD`: Keystore password
    - `KEY_PASSWORD`: Key alias password
-5. Uploads APK & test report artifacts, and attaches APKs to GitHub Releases on `v*` tags or manual dispatch.
+5. Uploads `ZENQ-STORE-latest.apk`, versioned APKs, and `SHA256SUMS.txt` both as workflow artifacts and directly into the repository's **Latest** GitHub Release on every push to `main`/`master`, `v*` tags, and manual dispatch.
 
 ---
 

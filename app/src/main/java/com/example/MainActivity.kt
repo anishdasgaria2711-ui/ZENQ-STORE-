@@ -426,7 +426,6 @@ private fun ZenqStoreApp(
                                 downloads = downloads,
                                 resolvingAppIds = resolvingAppIds,
                                 quickDownloadErrors = quickDownloadErrors,
-                                activeDownloadsCount = activeDownloadCount,
                                 onSelectPlatform = vm::setSelectedPlatform,
                                 onSelectCategory = vm::setSelectedCategory,
                                 onSelectSort = vm::setSortOption,
@@ -435,11 +434,6 @@ private fun ZenqStoreApp(
                                 onOpenSearch = { vm.switchTab(AppTab.SEARCH) },
                                 onOpenCollection = vm::openCollectionFromHome,
                                 onOpenAi = { vm.navigateTo(ZenqRoute.AiAssistant) },
-                                onOpenSentinel = { vm.navigateTo(ZenqRoute.Sentinel) },
-                                onOpenDownloads = {
-                                    myAppsInitialTab = 0
-                                    vm.switchTab(AppTab.MY_APPS)
-                                },
                                 onOpenUpdates = { vm.navigateTo(ZenqRoute.Updates) },
                                 onOpenApp = { app ->
                                     vm.loadLockedVariant(app.id)
@@ -497,7 +491,7 @@ private fun ZenqStoreApp(
                                     val asset = entry.recommendedAsset
                                     if (asset != null) {
                                         requestNotifPermissionIfNeeded()
-                                        vm.downloadAsset(entry.app, asset, entry.release.version)
+                                        vm.downloadAsset(entry.app, asset, entry.release.version, autoInstall = true)
                                         myAppsInitialTab = 0
                                     } else {
                                         vm.loadLockedVariant(entry.app.id)
@@ -739,6 +733,7 @@ private fun ZenqStoreApp(
                             onConcurrentDownloads = vm::setConcurrentDownloads,
                             onWifiOnly = vm::setWifiOnly,
                             onAutoCheckUpdates = vm::setAutoCheckUpdates,
+                            onAutoInstallUpdates = vm::setAutoInstallUpdates,
                             onPreferredAbi = vm::setPreferredAbi,
                             onVirusTotalKey = vm::setVirusTotalApiKey,
                             onDeveloperMode = vm::setDeveloperMode,

@@ -30,6 +30,7 @@ class ZenqPreferences(private val context: Context) {
         val CONCURRENT_DOWNLOADS = intPreferencesKey("concurrent_downloads")
         val WIFI_ONLY = booleanPreferencesKey("wifi_only_downloads")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val AUTO_INSTALL_UPDATES = booleanPreferencesKey("auto_install_updates")
         val SHOW_SOURCE_BADGES = booleanPreferencesKey("show_source_badges")
         val PREFERRED_ABI = stringPreferencesKey("preferred_abi")
         val VIRUSTOTAL_API_KEY = stringPreferencesKey("virustotal_api_key")
@@ -63,6 +64,7 @@ class ZenqPreferences(private val context: Context) {
             concurrentDownloads = (prefs[Keys.CONCURRENT_DOWNLOADS] ?: 2).coerceIn(1, 4),
             wifiOnlyDownloads = prefs[Keys.WIFI_ONLY] ?: false,
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
+            autoInstallUpdates = prefs[Keys.AUTO_INSTALL_UPDATES] ?: true,
             showSourceBadges = prefs[Keys.SHOW_SOURCE_BADGES] ?: true,
             preferredAbi = prefs[Keys.PREFERRED_ABI] ?: "auto",
             virusTotalApiKey = prefs[Keys.VIRUSTOTAL_API_KEY] ?: "",
@@ -112,6 +114,10 @@ class ZenqPreferences(private val context: Context) {
 
     suspend fun updateAutoCheckUpdates(enabled: Boolean) {
         context.zenqDataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
+    }
+
+    suspend fun updateAutoInstallUpdates(enabled: Boolean) {
+        context.zenqDataStore.edit { it[Keys.AUTO_INSTALL_UPDATES] = enabled }
     }
 
     suspend fun updateShowSourceBadges(enabled: Boolean) {

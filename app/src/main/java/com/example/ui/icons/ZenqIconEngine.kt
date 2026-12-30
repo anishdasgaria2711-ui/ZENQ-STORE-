@@ -48,8 +48,8 @@ val LocalNetworkRetryEpoch = staticCompositionLocalOf { 0 }
  */
 object ZenqIconEngine {
 
-    const val IMAGE_USER_AGENT =
-        "ZENQ-STORE/${BrandConfig.VERSION_NAME} (Android; ${BrandConfig.UPSTREAM_REPO_URL})"
+    val IMAGE_USER_AGENT: String
+        get() = "ZENQ-STORE/${BrandConfig.VERSION_NAME} (Android; ${BrandConfig.UPSTREAM_REPO_URL})"
 
     private const val IMAGE_ACCEPT =
         "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"

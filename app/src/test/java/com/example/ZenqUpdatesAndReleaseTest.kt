@@ -612,6 +612,103 @@ class ZenqUpdatesAndReleaseTest {
         composeRule.onNodeWithText("Download Latest").assertIsDisplayed()
     }
 
+    @Test
+    fun updateRepository_and_forgeResolver_detectSelfUpdateFromGitHubWithSha256() = runBlocking {
+        val repo = UpdateRepository(
+            trackedInstallDao = db.trackedInstallDao(),
+            cachedUpdateDao = db.cachedUpdateDao(),
+            ignoredUpdateDao = db.ignoredUpdateDao(),
+            cachedAppDao = db.cachedAppDao(),
+            preferences = prefs,
+        )
+        val selfInstalled = installedApp("com.zenq.store", "ZENQ STORE", "1.0.0", 1L)
+        val candidates = repo.collectCheckCandidates(
+            installedApps = listOf(selfInstalled),
+            catalogApps = emptyList(),
+        )
+        assertEquals(1, candidates.size)
+        val (selfApp, _, isTracked) = candidates.first()
+        assertTrue(isTracked)
+        assertEquals(com.example.branding.BrandConfig.ZENQ_GITHUB_REPO, selfApp.githubRepo)
+
+        val expectedSha = "b".repeat(64)
+        val selfReleaseJson = """
+            [
+              {
+                "tag_name": "latest",
+                "name": "ZENQ STORE v1.0.0.12",
+                "prerelease": false,
+                "draft": false,
+                "published_at": "2026-12-30T12:00:00Z",
+                "html_url": "https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases/latest",
+                "body": "$expectedSha  ZENQ-STORE-latest.apk",
+                "assets": [
+                  {
+                    "name": "ZENQ-STORE-latest.apk",
+                    "browser_download_url": "https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases/latest/download/ZENQ-STORE-latest.apk",
+                    "size": 18000000
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+        val client = NetworkClient(context, Interceptor { chain ->
+            if ("api.github.com/repos/anishdasgaria2711-ui/ZENQ-STORE-/releases" in chain.request().url.toString()) {
+                jsonResp(chain.request(), 200, selfReleaseJson)
+            } else {
+                jsonResp(chain.request(), 404, "{}")
+            }
+        })
+        val checker = UpdateChecker(InstalledAppsManager(context), repo, ForgeReleaseResolver(client), UpdateNotifier(context, repo), prefs)
+        val summary = checker.checkForUpdates(
+            installedAppsOverride = listOf(selfInstalled),
+            catalogAppsOverride = emptyList(),
+            notifyUser = false,
+            bypassCache = true,
+        )
+        assertEquals(1, summary.updates.size)
+        val upd = summary.updates.first()
+        assertEquals("1.0.0.12", upd.release.version)
+        assertEquals("ZENQ-STORE-latest.apk", upd.recommendedAsset?.name)
+        assertEquals(expectedSha, upd.recommendedAsset?.expectedSha256)
+    }
+
+    @Test
+    fun homeScreen_doesNotShowRemovedHeroBannerOrQuickActionPills() {
+        val sample = sampleApp(id = "app1", githubRepo = "org/app1", pkg = "org.app1").copy(name = "Demo App")
+        composeRule.setContent {
+            ZenqStoreTheme {
+                com.example.ui.screens.HomeScreen(
+                    storeState = com.example.domain.LoadState.Success(listOf(sample)),
+                    storeConfig = com.example.domain.StoreConfigData(),
+                    homeSections = com.example.domain.HomeDiscoverySections(spotlight = listOf(sample)),
+                    filteredApps = listOf(sample),
+                    categories = listOf("All", "Utility"),
+                    selectedPlatform = com.example.domain.StorePlatform.ANDROID,
+                    selectedCategory = "All",
+                    sortOption = com.example.domain.SortOption.RELEVANCE,
+                    isGridView = false,
+                    showSourceBadges = true,
+                    installedByPackage = emptyMap(),
+                    onSelectPlatform = {},
+                    onSelectCategory = {},
+                    onSelectSort = {},
+                    onToggleGridView = {},
+                    onRefresh = {},
+                    onOpenSearch = {},
+                    onOpenCollection = {},
+                    onOpenAi = {},
+                    onOpenUpdates = {},
+                    onOpenApp = {},
+                    onAppAction = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("home_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("LIVE FORGE CATALOGUE • NO TRACKERS").assertDoesNotExist()
+        composeRule.onNodeWithText("Sentinel Scan").assertDoesNotExist()
+    }
+
     private fun jsonResp(req: okhttp3.Request, code: Int, json: String): Response =
         Response.Builder()
             .request(req)

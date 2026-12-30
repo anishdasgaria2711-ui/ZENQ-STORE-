@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -44,7 +43,6 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Star
@@ -74,7 +72,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -107,7 +104,6 @@ import com.example.ui.components.EmptyOrErrorState
 import com.example.ui.components.ForgeBadge
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SkeletonAppCard
-import com.example.ui.motion.ZenqFloatingOrbs
 import com.example.ui.motion.zenqPressScale
 import com.example.ui.motion.zenqStaggerEntrance
 import com.example.ui.theme.StatusInfo
@@ -131,7 +127,6 @@ fun HomeScreen(
     downloads: List<DownloadTask> = emptyList(),
     resolvingAppIds: Set<String> = emptySet(),
     quickDownloadErrors: Map<String, String> = emptyMap(),
-    activeDownloadsCount: Int,
     onSelectPlatform: (StorePlatform) -> Unit,
     onSelectCategory: (String) -> Unit,
     onSelectSort: (SortOption) -> Unit,
@@ -140,8 +135,6 @@ fun HomeScreen(
     onOpenSearch: () -> Unit,
     onOpenCollection: (StoreCollectionFilter) -> Unit,
     onOpenAi: () -> Unit,
-    onOpenSentinel: () -> Unit,
-    onOpenDownloads: () -> Unit,
     onOpenUpdates: () -> Unit = {},
     onOpenApp: (StoreApp) -> Unit,
     onAppAction: (StoreApp) -> Unit = {},
@@ -295,126 +288,6 @@ fun HomeScreen(
                         onClick = { onSelectPlatform(platform) },
                         text = { Text(platform.label, maxLines = 1) },
                         modifier = Modifier.testTag("platform_tab_${platform.name.lowercase()}"),
-                    )
-                }
-            }
-        }
-
-        // Compact Branded Hero Banner with subtle GPU-drifting orbs
-        item(key = "home_hero_banner") {
-            val heroInteraction = remember { MutableInteractionSource() }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .height(108.dp)
-                    .zenqStaggerEntrance(0)
-                    .zenqPressScale(heroInteraction, pressedScale = 0.985f)
-                    .clip(RoundedCornerShape(22.dp))
-                    .clickable(
-                        interactionSource = heroInteraction,
-                        indication = androidx.compose.material3.ripple(),
-                        onClick = onOpenAi,
-                    ),
-            ) {
-                val previewHero = if (LocalInspectionMode.current) {
-                    painterResource(BrandConfig.HeroBannerDrawableRes)
-                } else null
-                AsyncImage(
-                    model = BrandConfig.HeroBannerDrawableRes,
-                    contentDescription = "${BrandConfig.APP_NAME} hero banner",
-                    placeholder = previewHero,
-                    error = previewHero,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(
-                                    Color(0xE80D0E14),
-                                    Color(0xA60D0E14),
-                                    Color(0x330D0E14),
-                                )
-                            )
-                        )
-                )
-                ZenqFloatingOrbs(
-                    primaryColor = MaterialTheme.colorScheme.primary,
-                    secondaryColor = MaterialTheme.colorScheme.tertiary,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
-                        shape = RoundedCornerShape(999.dp),
-                    ) {
-                        Text(
-                            text = "LIVE FORGE CATALOGUE • NO TRACKERS",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFE2E0FF),
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                        )
-                    }
-                    Column {
-                        Text(
-                            text = BrandConfig.TAGLINE,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "GitHub • GitLab • Codeberg • Direct APK verification",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFC7CBE5),
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-        }
-
-        // Quick Action Pills
-        item {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                item {
-                    QuickActionPill(
-                        label = if (availableUpdates.isNotEmpty()) "Updates (${availableUpdates.size})" else "Updates",
-                        icon = Icons.Rounded.SystemUpdate,
-                        onClick = onOpenUpdates,
-                    )
-                }
-                item {
-                    QuickActionPill(
-                        label = if (activeDownloadsCount > 0) "Downloads ($activeDownloadsCount)" else "Downloads",
-                        icon = Icons.Rounded.Download,
-                        onClick = onOpenDownloads,
-                    )
-                }
-                item {
-                    QuickActionPill(
-                        label = "Sentinel Scan",
-                        icon = Icons.Rounded.Shield,
-                        onClick = onOpenSentinel,
-                    )
-                }
-                item {
-                    QuickActionPill(
-                        label = "AI Discovery",
-                        icon = Icons.Rounded.AutoAwesome,
-                        onClick = onOpenAi,
                     )
                 }
             }
@@ -815,44 +688,6 @@ fun HomeScreen(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun QuickActionPill(
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    onClick: () -> Unit,
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    Surface(
-        onClick = onClick,
-        interactionSource = interactionSource,
-        modifier = Modifier.zenqPressScale(interactionSource, pressedScale = 0.95f),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-        ),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.example.data.updates
 
+import com.example.branding.BrandConfig
 import com.example.data.local.CachedAppDao
 import com.example.data.local.CachedAppEntity
 import com.example.data.local.CachedUpdateDao
@@ -73,25 +74,29 @@ class UpdateRepository(
                 if (ignored[row.packageName] == row.latestVersion) return@mapNotNull null
                 if (!VersionUtils.isUpdateAvailable(inst.versionName, row.latestVersion)) return@mapNotNull null
                 val storeApp = (appById[row.appId] ?: appByPkg[row.packageName])?.toDomain()
-                    ?: StoreApp(
-                        id = row.appId.ifBlank { row.packageName },
-                        name = inst.appName,
-                        description = "",
-                        iconUrl = "",
-                        repoUrl = row.htmlUrl,
-                        githubRepo = "",
-                        gitlabRepo = "",
-                        gitlabDomain = "",
-                        codebergRepo = "",
-                        releaseKeyword = "",
-                        packageName = row.packageName,
-                        category = "Utility",
-                        author = "",
-                        downloadUrl = row.assetUrl,
-                        screenshots = emptyList(),
-                        platform = "Android",
-                        latestVersion = row.latestVersion,
-                    )
+                    ?: if (row.packageName.equals(BrandConfig.APPLICATION_ID, ignoreCase = true)) {
+                        selfStoreApp().copy(latestVersion = row.latestVersion)
+                    } else {
+                        StoreApp(
+                            id = row.appId.ifBlank { row.packageName },
+                            name = inst.appName,
+                            description = "",
+                            iconUrl = "",
+                            repoUrl = row.htmlUrl,
+                            githubRepo = "",
+                            gitlabRepo = "",
+                            gitlabDomain = "",
+                            codebergRepo = "",
+                            releaseKeyword = "",
+                            packageName = row.packageName,
+                            category = "Utility",
+                            author = "",
+                            downloadUrl = row.assetUrl,
+                            screenshots = emptyList(),
+                            platform = "Android",
+                            latestVersion = row.latestVersion,
+                        )
+                    }
                 val forge = runCatching { ForgeType.valueOf(row.forge) }.getOrDefault(storeApp.primaryForge)
                 val asset = if (row.assetUrl.isNotBlank()) {
                     ReleaseAsset(
@@ -266,6 +271,14 @@ class UpdateRepository(
                 result.add(Triple(storeApp, inst, false))
             }
         }
+
+        // Always track ZENQ STORE itself from its official GitHub repository when installed
+        val selfPkg = BrandConfig.APPLICATION_ID
+        val selfInstalled = instByPkg[selfPkg]
+        if (selfInstalled != null && selfPkg !in seenPkg) {
+            seenPkg.add(selfPkg)
+            result.add(Triple(selfStoreApp(), selfInstalled, true))
+        }
         return result
     }
 
@@ -428,6 +441,31 @@ class UpdateRepository(
         tags = tagsJoined.split(',').filter { it.isNotBlank() },
         aliases = aliasesJoined.split(',').filter { it.isNotBlank() },
     )
+
+    companion object {
+        const val SELF_APP_ID = "zenq-store-self"
+
+        fun selfStoreApp(): StoreApp = StoreApp(
+            id = SELF_APP_ID,
+            name = BrandConfig.APP_NAME,
+            description = BrandConfig.TAGLINE,
+            iconUrl = "",
+            repoUrl = BrandConfig.ZENQ_REPO_URL,
+            githubRepo = BrandConfig.ZENQ_GITHUB_REPO,
+            gitlabRepo = "",
+            gitlabDomain = "",
+            codebergRepo = "",
+            releaseKeyword = "",
+            packageName = BrandConfig.APPLICATION_ID,
+            category = "Utility",
+            author = "ZENQ",
+            downloadUrl = BrandConfig.ZENQ_LATEST_APK_URL,
+            screenshots = emptyList(),
+            platform = "Android",
+            latestVersion = BrandConfig.VERSION_NAME,
+            sourceOrigin = "GitHub",
+        )
+    }
 }
 
 typealias InstalledAppTracker = UpdateRepository

@@ -366,6 +366,8 @@ class DownloadEngine(
         return md.digest().joinToString("") { "%02x".format(it) }
     }
 
+    fun canAutoDownloadNow(): Boolean = !wifiOnly || isOnUnmeteredNetwork()
+
     private fun isOnUnmeteredNetwork(): Boolean {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return true
         val net = cm.activeNetwork ?: return false

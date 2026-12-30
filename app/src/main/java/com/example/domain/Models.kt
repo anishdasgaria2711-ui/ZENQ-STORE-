@@ -410,6 +410,7 @@ data class ZenqSettings(
     val concurrentDownloads: Int = 2,
     val wifiOnlyDownloads: Boolean = false,
     val autoCheckUpdates: Boolean = true,
+    val autoInstallUpdates: Boolean = true,
     val showSourceBadges: Boolean = true,
     val preferredAbi: String = "auto",
     val virusTotalApiKey: String = "",

@@ -13,9 +13,13 @@ object BrandConfig {
     const val SHORT_NAME = "ZENQ"
     const val TAGLINE = "Open-source apps, direct from the source."
     const val APPLICATION_ID = "com.zenq.store"
-    const val VERSION_NAME = "1.0.0"
-    const val VERSION_CODE = 1
-    const val USER_AGENT = "ZENQ-STORE/$VERSION_NAME (Android)"
+    val VERSION_NAME: String get() = com.example.BuildConfig.VERSION_NAME
+    val VERSION_CODE: Int get() = com.example.BuildConfig.VERSION_CODE
+    val USER_AGENT: String get() = "ZENQ-STORE/$VERSION_NAME (Android)"
+    const val ZENQ_GITHUB_REPO = "anishdasgaria2711-ui/ZENQ-STORE-"
+    const val ZENQ_REPO_URL = "https://github.com/anishdasgaria2711-ui/ZENQ-STORE-"
+    const val ZENQ_LATEST_RELEASE_URL = "https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases/latest"
+    const val ZENQ_LATEST_APK_URL = "https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases/latest/download/ZENQ-STORE-latest.apk"
 
     // Brand visual tokens
     val BrandIndigo = Color(0xFF6366F1)

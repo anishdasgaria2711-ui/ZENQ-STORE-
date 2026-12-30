@@ -174,6 +174,7 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     val pendingQuickDepWarning: StateFlow<StoreApp?> = _pendingQuickDepWarning.asStateFlow()
 
     private val autoInstallTaskIds = ConcurrentHashMap.newKeySet<String>()
+    private val autoPromptedVersions = ConcurrentHashMap.newKeySet<String>()
 
     // All cached apps combined
     val allApps: StateFlow<List<StoreApp>> = container.catalogueRepository.cachedApps
@@ -675,6 +676,9 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                 checkedCount = summary.checkedCount,
                 errorMessage = summary.errorMessage,
             )
+            if (settings.value.autoInstallUpdates && summary.updates.isNotEmpty()) {
+                autoFetchAndInstallUpdates(summary.updates)
+            }
             if (showResultBanner) {
                 val msg = when {
                     summary.errorMessage != null && summary.updates.isEmpty() -> summary.errorMessage
@@ -695,16 +699,50 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun autoFetchAndInstallUpdates(updates: List<UpdateEntry>) {
+        if (!container.downloadEngine.canAutoDownloadNow()) return
+        val prioritized = updates.sortedByDescending {
+            it.app.packageName == com.example.branding.BrandConfig.APPLICATION_ID
+        }
+        prioritized.forEach { entry ->
+            val asset = entry.recommendedAsset ?: return@forEach
+            val pkg = entry.app.packageName.ifBlank { entry.installed.packageName }
+            val promptKey = "$pkg:${entry.release.version}"
+
+            // If already downloaded & valid from a background worker run, trigger install once per version
+            val completedTask = downloads.value.firstOrNull { task ->
+                (task.appId == entry.app.id || (pkg.isNotBlank() && task.packageName == pkg)) &&
+                    task.status == DownloadStatus.COMPLETED &&
+                    VersionUtils.compareVersions(task.version, entry.release.version) >= 0 &&
+                    File(task.filePath).exists()
+            }
+            if (completedTask != null) {
+                if (autoPromptedVersions.add(promptKey)) {
+                    installDownloadedTask(completedTask)
+                }
+                return@forEach
+            }
+
+            val alreadyActive = downloads.value.any { task ->
+                (task.appId == entry.app.id || (pkg.isNotBlank() && task.packageName == pkg)) &&
+                    (task.status == DownloadStatus.QUEUED || task.status == DownloadStatus.DOWNLOADING)
+            }
+            if (!alreadyActive && autoPromptedVersions.add(promptKey)) {
+                downloadAsset(entry.app, asset, entry.release.version, autoInstall = true)
+            }
+        }
+    }
+
     fun updateAllAvailable() {
         var queued = 0
         availableUpdates.value.forEach { entry ->
             val asset = entry.recommendedAsset
             if (asset != null) {
-                downloadAsset(entry.app, asset, entry.release.version, autoInstall = false)
+                downloadAsset(entry.app, asset, entry.release.version, autoInstall = true)
                 queued++
             }
         }
-        if (queued > 0) showBanner("Queued $queued update${if (queued == 1) "" else "s"} in Downloads")
+        if (queued > 0) showBanner("Downloading & installing $queued update${if (queued == 1) "" else "s"}…")
     }
 
     // Catalogue loading (uses real Orion-Data data branch + stars.json + config.json)
@@ -1361,6 +1399,9 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             UpdateWorker.cancelPeriodicUpdates(getApplication())
         }
+    }
+    fun setAutoInstallUpdates(enabled: Boolean) = viewModelScope.launch {
+        container.preferences.updateAutoInstallUpdates(enabled)
     }
     fun setShowSourceBadges(enabled: Boolean) = viewModelScope.launch { container.preferences.updateShowSourceBadges(enabled) }
     fun setPreferredAbi(abi: String) = viewModelScope.launch { container.preferences.updatePreferredAbi(abi) }

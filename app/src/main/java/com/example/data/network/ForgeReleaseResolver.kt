@@ -463,13 +463,22 @@ class ForgeReleaseResolver(private val networkClient: NetworkClient) {
         }
         val filteredAssets = filterAndSortKeywordAssets(rawAssets, releaseKeyword, preferredAbi)
         val rawTitle = obj.optString("name").ifBlank { tag }
-        val normalizedVer = VersionUtils.normalize(tag).ifBlank { VersionUtils.normalize(rawTitle) }.ifBlank { tag }
+        val tagNorm = VersionUtils.normalize(tag)
+        val titleNorm = VersionUtils.normalize(rawTitle)
+        val assetNorm = filteredAssets.firstOrNull()?.name?.let { VersionUtils.normalize(it) }.orEmpty()
+        val normalizedVer = when {
+            tagNorm.any(Char::isDigit) -> tagNorm
+            titleNorm.any(Char::isDigit) -> titleNorm
+            assetNorm.any(Char::isDigit) -> assetNorm
+            else -> tagNorm.ifBlank { titleNorm }.ifBlank { tag }
+        }
+        val rawTimestamp = obj.optString("published_at").ifBlank { obj.optString("created_at") }
         return ReleaseInfo(
             tagName = tag,
             version = normalizedVer,
             title = rawTitle,
             changelog = body,
-            publishedAt = obj.optString("published_at").ifBlank { obj.optString("created_at") }.take(10),
+            publishedAt = rawTimestamp.take(10),
             forge = forge,
             htmlUrl = obj.optString("html_url"),
             assets = filteredAssets,
