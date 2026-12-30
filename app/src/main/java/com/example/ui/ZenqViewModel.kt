@@ -611,6 +611,11 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun notifyAvailableUpdates() {
+        val updates = _availableUpdates.value
+        if (updates.isNotEmpty()) UpdateNotifier.show(getApplication(), updates)
+    }
+
     fun updateAllAvailable() {
         var queued = 0
         _availableUpdates.value.forEach { entry ->
