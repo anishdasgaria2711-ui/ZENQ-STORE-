@@ -94,10 +94,16 @@ class DownloadEngine(
         fileName: String,
         expectedSize: Long = 0L,
         iconUrl: String = "",
+        expectedSha256: String = "",
     ): DownloadTask {
-        // Prevent duplicate active downloads for the same URL
-        val existing = _tasks.value.firstOrNull {
-            it.url == url && (it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.DOWNLOADING)
+        // Prevent duplicate active downloads for the same URL or same active app/package
+        val existing = _tasks.value.firstOrNull { task ->
+            val isActive = task.status == DownloadStatus.QUEUED || task.status == DownloadStatus.DOWNLOADING
+            isActive && (
+                task.url == url ||
+                    (appId.isNotBlank() && task.appId == appId) ||
+                    (packageName.isNotBlank() && task.packageName == packageName)
+                )
         }
         if (existing != null) return existing
 
@@ -115,6 +121,7 @@ class DownloadEngine(
             status = DownloadStatus.QUEUED,
             downloadedBytes = 0L,
             totalBytes = expectedSize,
+            expectedSha256 = expectedSha256.trim().lowercase(),
             iconUrl = iconUrl,
         )
         upsertTask(task)
@@ -284,6 +291,12 @@ class DownloadEngine(
                 }
 
                 val sha256 = computeSha256(file)
+                if (initial.expectedSha256.isNotBlank() && !sha256.equals(initial.expectedSha256, ignoreCase = true)) {
+                    runCatching { file.delete() }
+                    throw IOException(
+                        "SHA-256 verification failed! Expected ${initial.expectedSha256.take(12)}…, got ${sha256.take(12)}…."
+                    )
+                }
                 val completed = (_tasks.value.firstOrNull { it.id == initial.id } ?: initial).copy(
                     status = DownloadStatus.COMPLETED,
                     downloadedBytes = file.length(),
@@ -383,6 +396,7 @@ class DownloadEngine(
         downloadedBytes = downloadedBytes,
         totalBytes = totalBytes,
         sha256 = sha256,
+        expectedSha256 = expectedSha256,
         errorMessage = errorMessage,
         iconUrl = iconUrl,
         timestamp = timestamp,
@@ -401,6 +415,7 @@ class DownloadEngine(
         downloadedBytes = downloadedBytes,
         totalBytes = totalBytes,
         sha256 = sha256,
+        expectedSha256 = expectedSha256,
         errorMessage = errorMessage,
         iconUrl = iconUrl,
         timestamp = timestamp,

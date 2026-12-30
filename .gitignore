@@ -1,19 +1,33 @@
+# Gradle & Kotlin
 *.iml
-.gradle
-.kotlin
-/local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
+.gradle/
+.kotlin/
+build/
+**/build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# IDE & OS
+.idea/caches
+.idea/libraries
+.idea/modules.xml
+.idea/workspace.xml
+.idea/navEditor.xml
+.idea/assetWizardSettings.xml
 .DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
+
+# Secrets, local configuration & signing keystores (NEVER commit)
 local.properties
+/local.properties
 .env
+*.env.local
+*.jks
+*.keystore
 debug.keystore
+debug.keystore.base64
+my-upload-key.jks
+
+# Platform / Preview generated outputs
+.build-outputs/
 .android-preview/

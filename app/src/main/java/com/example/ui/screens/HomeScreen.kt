@@ -48,9 +48,12 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.Work
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -83,7 +86,9 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.branding.BrandConfig
 import com.example.data.orion.OrionCatalogProcessor
+import com.example.domain.CardActionStatus
 import com.example.domain.CuratedBundle
+import com.example.domain.DownloadTask
 import com.example.domain.HomeDiscoverySections
 import com.example.domain.InstalledAppInfo
 import com.example.domain.LoadState
@@ -92,9 +97,12 @@ import com.example.domain.StoreApp
 import com.example.domain.StoreCollectionFilter
 import com.example.domain.StoreConfigData
 import com.example.domain.StorePlatform
+import com.example.domain.UpdateEntry
+import com.example.ui.ZenqViewModel
 import com.example.ui.components.AppGridCard
 import com.example.ui.components.ZenqAppIcon
 import com.example.ui.components.AppListCard
+import com.example.ui.components.CardActionButton
 import com.example.ui.components.EmptyOrErrorState
 import com.example.ui.components.ForgeBadge
 import com.example.ui.components.SectionHeader
@@ -119,6 +127,10 @@ fun HomeScreen(
     isGridView: Boolean,
     showSourceBadges: Boolean,
     installedByPackage: Map<String, InstalledAppInfo>,
+    availableUpdates: List<UpdateEntry> = emptyList(),
+    downloads: List<DownloadTask> = emptyList(),
+    resolvingAppIds: Set<String> = emptySet(),
+    quickDownloadErrors: Map<String, String> = emptyMap(),
     activeDownloadsCount: Int,
     onSelectPlatform: (StorePlatform) -> Unit,
     onSelectCategory: (String) -> Unit,
@@ -130,8 +142,9 @@ fun HomeScreen(
     onOpenAi: () -> Unit,
     onOpenSentinel: () -> Unit,
     onOpenDownloads: () -> Unit,
+    onOpenUpdates: () -> Unit = {},
     onOpenApp: (StoreApp) -> Unit,
-    onDownloadLatest: (StoreApp) -> Unit,
+    onAppAction: (StoreApp) -> Unit = {},
 ) {
     var showSortMenu by remember { mutableStateOf(false) }
     val collectionChips = remember {
@@ -189,6 +202,18 @@ fun HomeScreen(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                IconButton(
+                    onClick = onOpenUpdates,
+                    modifier = Modifier.testTag("home_updates_button"),
+                ) {
+                    if (availableUpdates.isNotEmpty()) {
+                        BadgedBox(badge = { Badge { Text("${availableUpdates.size}") } }) {
+                            Icon(Icons.Rounded.SystemUpdate, contentDescription = "Updates available")
+                        }
+                    } else {
+                        Icon(Icons.Rounded.SystemUpdate, contentDescription = "Updates")
+                    }
                 }
                 IconButton(
                     onClick = onOpenAi,
@@ -366,8 +391,15 @@ fun HomeScreen(
             ) {
                 item {
                     QuickActionPill(
+                        label = if (availableUpdates.isNotEmpty()) "Updates (${availableUpdates.size})" else "Updates",
+                        icon = Icons.Rounded.SystemUpdate,
+                        onClick = onOpenUpdates,
+                    )
+                }
+                item {
+                    QuickActionPill(
                         label = if (activeDownloadsCount > 0) "Downloads ($activeDownloadsCount)" else "Downloads",
-                        icon = Icons.Rounded.Refresh,
+                        icon = Icons.Rounded.Download,
                         onClick = onOpenDownloads,
                     )
                 }
@@ -428,12 +460,22 @@ fun HomeScreen(
                     ) {
                         itemsIndexed(homeSections.spotlight, key = { _, it -> "feat_${it.id}" }) { idx, app ->
                             val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
+                            val status = ZenqViewModel.computeCardActionStatus(
+                                app = app,
+                                installedByPackage = installedByPackage,
+                                availableUpdates = availableUpdates,
+                                downloads = downloads,
+                                resolvingIds = resolvingAppIds,
+                                errors = quickDownloadErrors,
+                            )
                             FeaturedAppCard(
                                 app = app,
                                 showSourceBadge = showSourceBadges,
                                 installedVersion = inst?.versionName,
+                                actionStatus = status,
                                 entranceIndex = idx,
                                 onClick = { onOpenApp(app) },
+                                onActionClick = { onAppAction(app) },
                             )
                         }
                     }
@@ -481,12 +523,16 @@ fun HomeScreen(
                     ) {
                         items(homeSections.mostDownloaded, key = { "dl_${it.id}" }) { app ->
                             val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
+                            val status = ZenqViewModel.computeCardActionStatus(
+                                app, installedByPackage, availableUpdates, downloads, resolvingAppIds, quickDownloadErrors,
+                            )
                             FeaturedAppCard(
                                 app = app,
                                 showSourceBadge = showSourceBadges,
                                 installedVersion = inst?.versionName,
+                                actionStatus = status,
                                 onClick = { onOpenApp(app) },
-                                onDownload = { onDownloadLatest(app) },
+                                onActionClick = { onAppAction(app) },
                             )
                         }
                     }
@@ -509,11 +555,16 @@ fun HomeScreen(
                     ) {
                         items(homeSections.mostStarred, key = { "star_${it.id}" }) { app ->
                             val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
+                            val status = ZenqViewModel.computeCardActionStatus(
+                                app, installedByPackage, availableUpdates, downloads, resolvingAppIds, quickDownloadErrors,
+                            )
                             FeaturedAppCard(
                                 app = app,
                                 showSourceBadge = showSourceBadges,
                                 installedVersion = inst?.versionName,
+                                actionStatus = status,
                                 onClick = { onOpenApp(app) },
+                                onActionClick = { onAppAction(app) },
                             )
                         }
                     }
@@ -559,11 +610,16 @@ fun HomeScreen(
                     ) {
                         items(homeSections.newArrivals, key = { "new_${it.id}" }) { app ->
                             val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
+                            val status = ZenqViewModel.computeCardActionStatus(
+                                app, installedByPackage, availableUpdates, downloads, resolvingAppIds, quickDownloadErrors,
+                            )
                             FeaturedAppCard(
                                 app = app,
                                 showSourceBadge = showSourceBadges,
                                 installedVersion = inst?.versionName,
+                                actionStatus = status,
                                 onClick = { onOpenApp(app) },
+                                onActionClick = { onAppAction(app) },
                             )
                         }
                     }
@@ -584,11 +640,16 @@ fun HomeScreen(
                     ) {
                         items(homeSections.hiddenGems, key = { "gem_${it.id}" }) { app ->
                             val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
+                            val status = ZenqViewModel.computeCardActionStatus(
+                                app, installedByPackage, availableUpdates, downloads, resolvingAppIds, quickDownloadErrors,
+                            )
                             FeaturedAppCard(
                                 app = app,
                                 showSourceBadge = showSourceBadges,
                                 installedVersion = inst?.versionName,
+                                actionStatus = status,
                                 onClick = { onOpenApp(app) },
+                                onActionClick = { onAppAction(app) },
                             )
                         }
                     }
@@ -716,11 +777,16 @@ fun HomeScreen(
                         ) {
                             pair.forEach { app ->
                                 val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
+                                val status = ZenqViewModel.computeCardActionStatus(
+                                    app, installedByPackage, availableUpdates, downloads, resolvingAppIds, quickDownloadErrors,
+                                )
                                 AppGridCard(
                                     app = app,
                                     isInstalled = inst != null,
                                     installedVersion = inst?.versionName,
                                     showSourceBadge = showSourceBadges,
+                                    actionStatus = status,
+                                    onActionClick = { onAppAction(app) },
                                     onClick = { onOpenApp(app) },
                                     modifier = Modifier.weight(1f),
                                 )
@@ -731,6 +797,9 @@ fun HomeScreen(
                 } else {
                     itemsIndexed(filteredApps, key = { _, it -> it.id }) { idx, app ->
                         val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
+                        val status = ZenqViewModel.computeCardActionStatus(
+                            app, installedByPackage, availableUpdates, downloads, resolvingAppIds, quickDownloadErrors,
+                        )
                         Box(Modifier.padding(horizontal = 16.dp)) {
                             AppListCard(
                                 app = app,
@@ -738,6 +807,8 @@ fun HomeScreen(
                                 installedVersion = inst?.versionName,
                                 showSourceBadge = showSourceBadges,
                                 entranceIndex = idx,
+                                actionStatus = status,
+                                onActionClick = { onAppAction(app) },
                                 onClick = { onOpenApp(app) },
                             )
                         }
@@ -853,14 +924,15 @@ private fun FeaturedAppCard(
     app: StoreApp,
     showSourceBadge: Boolean,
     installedVersion: String? = null,
+    actionStatus: CardActionStatus = CardActionStatus.DownloadLatest,
     entranceIndex: Int = 99,
     onClick: () -> Unit,
-    onDownload: (() -> Unit)? = null,
+    onActionClick: () -> Unit = {},
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     Card(
         modifier = Modifier
-            .width(244.dp)
+            .width(254.dp)
             .zenqStaggerEntrance(entranceIndex)
             .zenqPressScale(interactionSource)
             .clickable(
@@ -985,18 +1057,16 @@ private fun FeaturedAppCard(
                         )
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (showSourceBadge) ForgeBadge(app.primaryForge)
-                    if (onDownload != null) {
-                        IconButton(
-                            onClick = onDownload,
-                            modifier = Modifier.testTag("home_download_${app.id}"),
-                        ) {
-                            Icon(Icons.Rounded.Download, contentDescription = "Download latest ${app.name}", tint = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                }
+                if (showSourceBadge) ForgeBadge(app.primaryForge)
             }
+            Spacer(Modifier.height(10.dp))
+            CardActionButton(
+                appId = app.id,
+                status = actionStatus,
+                onClick = onActionClick,
+                compact = false,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }

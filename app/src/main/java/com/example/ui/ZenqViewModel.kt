@@ -14,11 +14,15 @@ import com.example.data.local.OrbitSourceEntity
 import com.example.data.local.UserProgressEntity
 import com.example.data.network.ForgeReleaseResolver
 import com.example.data.orion.OrionCatalogProcessor
+import com.example.data.updates.UpdateWorker
 import com.example.domain.Achievement
 import com.example.domain.AnimationMode
 import com.example.domain.AppTab
+import com.example.domain.CardActionStatus
 import com.example.domain.DependencyRegistry
 import com.example.domain.DependencyRule
+import com.example.domain.DependencyStatusKind
+import com.example.domain.DownloadStatus
 import com.example.domain.DownloadTask
 import com.example.domain.EvaluatedDependency
 import com.example.domain.ForgeType
@@ -42,13 +46,13 @@ import com.example.domain.StoreCollectionFilter
 import com.example.domain.StoreConfigData
 import com.example.domain.StorePlatform
 import com.example.domain.ThemeMode
+import com.example.domain.UpdateCheckState
 import com.example.domain.UpdateEntry
 import com.example.domain.UserProgress
 import com.example.domain.VersionUtils
 import com.example.domain.ZenqRoute
 import com.example.domain.ZenqSettings
 import com.example.platform.InstallStatusBus
-import com.example.platform.UpdateNotifier
 import com.example.platform.PrivilegedEnvironmentStatus
 import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.content
@@ -67,7 +71,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "ZenqViewModel"
 
@@ -129,15 +135,45 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     private val _sortOption = MutableStateFlow(SortOption.RELEVANCE)
     val sortOption: StateFlow<SortOption> = _sortOption.asStateFlow()
 
-    // Update Centre state
-    private val _availableUpdates = MutableStateFlow<List<UpdateEntry>>(emptyList())
-    val availableUpdates: StateFlow<List<UpdateEntry>> = _availableUpdates.asStateFlow()
+    // Installed apps
+    private val _installedApps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
+    val installedApps: StateFlow<List<InstalledAppInfo>> = _installedApps.asStateFlow()
 
-    private val _isCheckingUpdates = MutableStateFlow(false)
-    val isCheckingUpdates: StateFlow<Boolean> = _isCheckingUpdates.asStateFlow()
+    val installedByPackage: StateFlow<Map<String, InstalledAppInfo>> = _installedApps
+        .map { list -> list.associateBy { it.packageName } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    // Update Centre state (backed persistently by Room + UpdateChecker)
+    val availableUpdates: StateFlow<List<UpdateEntry>> = container.updateRepository
+        .observeCachedUpdates(_installedApps)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _updateCheckState = MutableStateFlow(UpdateCheckState())
+    val updateCheckState: StateFlow<UpdateCheckState> = combine(
+        _updateCheckState,
+        container.updateRepository.lastUpdateCheckAt,
+    ) { state, persistedTs ->
+        state.copy(lastCheckedAt = maxOf(state.lastCheckedAt, persistedTs))
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, UpdateCheckState())
+
+    val isCheckingUpdates: StateFlow<Boolean> = _updateCheckState
+        .map { it.isChecking }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     private val _resolvingCompanionId = MutableStateFlow<String?>(null)
     val resolvingCompanionId: StateFlow<String?> = _resolvingCompanionId.asStateFlow()
+
+    // Per-card quick Download / Download Latest state
+    private val _resolvingAppIds = MutableStateFlow<Set<String>>(emptySet())
+    val resolvingAppIds: StateFlow<Set<String>> = _resolvingAppIds.asStateFlow()
+
+    private val _quickDownloadErrors = MutableStateFlow<Map<String, String>>(emptyMap())
+    val quickDownloadErrors: StateFlow<Map<String, String>> = _quickDownloadErrors.asStateFlow()
+
+    private val _pendingQuickDepWarning = MutableStateFlow<StoreApp?>(null)
+    val pendingQuickDepWarning: StateFlow<StoreApp?> = _pendingQuickDepWarning.asStateFlow()
+
+    private val autoInstallTaskIds = ConcurrentHashMap.newKeySet<String>()
 
     // All cached apps combined
     val allApps: StateFlow<List<StoreApp>> = container.catalogueRepository.cachedApps
@@ -148,16 +184,7 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         .map { it.toSet() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
-    val ignoredUpdates: StateFlow<Map<String, String>> = container.database.ignoredUpdateDao().observeAll()
-        .map { list -> list.associate { it.packageName to it.ignoredVersion } }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
-
-    // Installed apps
-    private val _installedApps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
-    val installedApps: StateFlow<List<InstalledAppInfo>> = _installedApps.asStateFlow()
-
-    val installedByPackage: StateFlow<Map<String, InstalledAppInfo>> = _installedApps
-        .map { list -> list.associateBy { it.packageName } }
+    val ignoredUpdates: StateFlow<Map<String, String>> = container.updateRepository.ignoredUpdates
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     // Downloads & Installer
@@ -423,12 +450,21 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, listOf("All"))
 
     init {
-        container.onDownloadCompleteCallback = {
+        container.updateNotifier.ensureChannel()
+        container.onDownloadCompleteCallback = { task ->
             incrementProgress(xpDelta = 30, downloadsDelta = 1)
+            if (autoInstallTaskIds.remove(task.id)) {
+                container.appInstaller.installFile(task.filePath, task.appName, task.packageName)
+            }
         }
         viewModelScope.launch {
             settings.collect { s ->
                 container.downloadEngine.updateLimits(s.concurrentDownloads, s.wifiOnlyDownloads)
+                if (s.autoCheckUpdates) {
+                    UpdateWorker.schedulePeriodicUpdates(getApplication())
+                } else {
+                    UpdateWorker.cancelPeriodicUpdates(getApplication())
+                }
             }
         }
         // Observe Room cache first for instant offline/cold startup
@@ -444,8 +480,32 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        // Commit verified installation versions into Room ONLY after PackageInstaller reports STATUS_SUCCESS
+        viewModelScope.launch {
+            InstallStatusBus.state.collect { state ->
+                if (state is InstallState.Success) {
+                    val fresh = withContext(Dispatchers.IO) {
+                        container.installedAppsManager.loadInstalledApps(includeSystem = true)
+                    }
+                    _installedApps.value = fresh
+                    val verified = fresh.firstOrNull { it.packageName == state.packageName }
+                    container.updateRepository.confirmInstallSuccess(
+                        packageName = state.packageName,
+                        verifiedInstalled = verified,
+                        catalogApps = allApps.value,
+                    )
+                }
+            }
+        }
         refreshStoreCatalogue()
-        refreshInstalledApps()
+        viewModelScope.launch {
+            val freshInstalled = withContext(Dispatchers.IO) {
+                container.installedAppsManager.loadInstalledApps(includeSystem = true)
+            }
+            _installedApps.value = freshInstalled
+            container.updateRepository.syncTrackedWithDevice(freshInstalled)
+            checkForUpdatesIfDue(force = false, notifyUser = false)
+        }
         refreshEnvironmentStatus()
         refreshReleaseNotes()
     }
@@ -571,57 +631,76 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Update Centre batch checker
-    fun checkAllUpdates() {
-        if (_isCheckingUpdates.value) return
+    // Deep link handler from update notifications
+    fun handleNotificationIntent(openRoute: String?, openAppId: String?) {
+        if (!openAppId.isNullOrBlank()) {
+            loadLockedVariant(openAppId)
+            navigateTo(ZenqRoute.AppDetail(openAppId))
+            return
+        }
+        if (openRoute == com.example.data.updates.UpdateNotifier.ROUTE_UPDATES) {
+            navigateTo(ZenqRoute.Updates)
+        }
+    }
+
+    // Update Centre batch checker (foreground launch, resume with cooldown, or manual check)
+    fun checkForUpdatesIfDue(force: Boolean = false, notifyUser: Boolean = true) {
         viewModelScope.launch {
-            _isCheckingUpdates.value = true
-            try {
-                val installed = installedByPackage.value
-                val ignored = ignoredUpdates.value
-                val candidates = allApps.value
-                    .filter { it.sourceOrigin == "Orion-Data" && it.packageName.isNotBlank() && installed.containsKey(it.packageName) }
-                val found = mutableListOf<UpdateEntry>()
-                for (app in candidates) {
-                    val inst = installed[app.packageName] ?: continue
-                    val res = container.forgeResolver.resolveLatestRelease(
-                        app = app,
-                        preferredForge = null,
-                        preferredAbi = settings.value.preferredAbi,
-                    )
-                    res.onSuccess { rel ->
-                        val isIgnored = ignored[app.packageName] == rel.version
-                        if (!isIgnored && VersionUtils.isUpdateAvailable(inst.versionName, rel.version)) {
-                            val asset = rel.assets.firstOrNull {
-                                it.isCompatible && it.packageFormat.equals("APK", ignoreCase = true)
-                            }
-                            found.add(UpdateEntry(app, inst, rel, asset))
-                        }
-                    }
+            if (!settings.value.autoCheckUpdates && !force) return@launch
+            if (!force) {
+                val lastAt = container.preferences.getLastUpdateCheckAt()
+                if (System.currentTimeMillis() - lastAt < AUTO_CHECK_COOLDOWN_MS) return@launch
+            }
+            runUpdateCheck(notifyUser = notifyUser, showResultBanner = force)
+        }
+    }
+
+    fun checkAllUpdates() {
+        viewModelScope.launch {
+            runUpdateCheck(notifyUser = false, showResultBanner = true)
+        }
+    }
+
+    private suspend fun runUpdateCheck(notifyUser: Boolean, showResultBanner: Boolean) {
+        if (_updateCheckState.value.isChecking) return
+        _updateCheckState.value = _updateCheckState.value.copy(isChecking = true, errorMessage = null)
+        try {
+            val summary = container.updateChecker.checkForUpdates(
+                notifyUser = notifyUser,
+                bypassCache = true,
+            )
+            _updateCheckState.value = UpdateCheckState(
+                isChecking = false,
+                lastCheckedAt = summary.checkedAt,
+                checkedCount = summary.checkedCount,
+                errorMessage = summary.errorMessage,
+            )
+            if (showResultBanner) {
+                val msg = when {
+                    summary.errorMessage != null && summary.updates.isEmpty() -> summary.errorMessage
+                    summary.updates.isEmpty() -> "Checked ${summary.checkedCount} installed apps — all up to date!"
+                    else -> "Found ${summary.updates.size} update${if (summary.updates.size == 1) "" else "s"} available."
                 }
-                _availableUpdates.value = found
-                if (found.isNotEmpty()) UpdateNotifier.show(getApplication(), found)
-                showBanner(
-                    if (found.isEmpty()) "Checked ${candidates.size} installed store apps — all up to date!"
-                    else "Found ${found.size} update${if (found.size == 1) "" else "s"} available."
-                )
-            } finally {
-                _isCheckingUpdates.value = false
+                showBanner(msg)
+            }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            _updateCheckState.value = _updateCheckState.value.copy(
+                isChecking = false,
+                errorMessage = e.localizedMessage ?: "Failed to check upstream updates.",
+            )
+            if (showResultBanner) {
+                showBanner(e.localizedMessage ?: "Failed to check upstream updates.")
             }
         }
     }
 
-    fun notifyAvailableUpdates() {
-        val updates = _availableUpdates.value
-        if (updates.isNotEmpty()) UpdateNotifier.show(getApplication(), updates)
-    }
-
     fun updateAllAvailable() {
         var queued = 0
-        _availableUpdates.value.forEach { entry ->
+        availableUpdates.value.forEach { entry ->
             val asset = entry.recommendedAsset
             if (asset != null) {
-                downloadAsset(entry.app, asset, entry.release.version)
+                downloadAsset(entry.app, asset, entry.release.version, autoInstall = false)
                 queued++
             }
         }
@@ -643,7 +722,6 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         _storeState.value = LoadState.Error("Catalogue returned no app listings.")
                     }
-                    if (settings.value.autoCheckUpdates && installedByPackage.value.isNotEmpty()) checkAllUpdates()
                 }
                 .onFailure { err ->
                     if (existing.isNotEmpty()) {
@@ -691,7 +769,7 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Release resolution for AppDetail
+    // Release resolution for AppDetail (uses fresh upstream check so Download Latest always targets newest release)
     fun loadReleaseForApp(app: StoreApp, overrideForge: ForgeType? = null) {
         viewModelScope.launch {
             _activeRelease.value = LoadState.Loading
@@ -699,7 +777,13 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                 container.preferences.setPreferredForge(app.id, overrideForge.name)
             }
             val prefAbi = settings.value.preferredAbi
-            container.forgeResolver.resolveLatestRelease(app, overrideForge, prefAbi)
+            container.forgeResolver.resolveLatestRelease(
+                app = app,
+                preferredForge = overrideForge,
+                preferredAbi = prefAbi,
+                preferLiveUpstream = true,
+                bypassCache = overrideForge != null,
+            )
                 .onSuccess { release -> _activeRelease.value = LoadState.Success(release) }
                 .onFailure { e -> _activeRelease.value = LoadState.Error(e.localizedMessage ?: "Failed to fetch release metadata.") }
         }
@@ -733,42 +817,130 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
 
     fun ignoreUpdate(packageName: String, version: String) {
         viewModelScope.launch {
-            container.database.ignoredUpdateDao().ignore(IgnoredUpdateEntity(packageName, version))
+            container.updateRepository.ignoreUpdate(packageName, version)
             showBanner("Ignored update $version")
         }
     }
 
     fun unignoreUpdate(packageName: String) {
         viewModelScope.launch {
-            container.database.ignoredUpdateDao().unignore(packageName)
+            container.updateRepository.unignoreUpdate(packageName)
             showBanner("Update restored")
+            checkForUpdatesIfDue(force = true, notifyUser = false)
         }
     }
 
-    // Downloads & Installation
-    fun downloadLatestFromHome(app: StoreApp) {
+    // Home card quick Download / Open / Update / Install orchestration
+    fun dismissQuickDepWarning() {
+        _pendingQuickDepWarning.value = null
+    }
+
+    fun confirmQuickDownloadIgnoringDeps() {
+        val app = _pendingQuickDepWarning.value ?: return
+        _pendingQuickDepWarning.value = null
+        triggerDownloadLatest(app, skipDependencyCheck = true)
+    }
+
+    fun onHomeCardPrimaryAction(app: StoreApp) {
+        val status = computeCardActionStatus(
+            app = app,
+            installedByPackage = installedByPackage.value,
+            availableUpdates = availableUpdates.value,
+            downloads = downloads.value,
+            resolvingIds = resolvingAppIds.value,
+            errors = quickDownloadErrors.value,
+        )
+        when (status) {
+            is CardActionStatus.OpenApp -> launchInstalledApp(app.packageName)
+            is CardActionStatus.InstallReady -> installDownloadedTask(status.task)
+            is CardActionStatus.Downloading -> {
+                showBanner("${app.name}: downloading v${status.task.version}…")
+            }
+            is CardActionStatus.Resolving -> Unit
+            is CardActionStatus.DownloadLatest,
+            is CardActionStatus.UpdateAvailable,
+            is CardActionStatus.Failed -> triggerDownloadLatest(app, skipDependencyCheck = false)
+        }
+    }
+
+    fun triggerDownloadLatest(app: StoreApp, skipDependencyCheck: Boolean = false) {
+        if (app.id in _resolvingAppIds.value) return
+        val active = downloads.value.firstOrNull {
+            (it.appId == app.id || (app.packageName.isNotBlank() && it.packageName == app.packageName)) &&
+                (it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.DOWNLOADING)
+        }
+        if (active != null) {
+            showBanner("${app.name} is already downloading (v${active.version}).")
+            return
+        }
+        if (!skipDependencyCheck) {
+            val missing = evaluateDependencies(app).filter {
+                it.status == DependencyStatusKind.MISSING ||
+                    it.status == DependencyStatusKind.INSTALLED_LEGACY ||
+                    it.status == DependencyStatusKind.OUTDATED
+            }
+            if (missing.isNotEmpty()) {
+                _pendingQuickDepWarning.value = app
+                return
+            }
+        }
+
+        _quickDownloadErrors.value = _quickDownloadErrors.value - app.id
+        _resolvingAppIds.value = _resolvingAppIds.value + app.id
         viewModelScope.launch {
-            container.forgeResolver.resolveLatestRelease(
-                app = app,
-                preferredForge = null,
-                preferredAbi = settings.value.preferredAbi,
-            ).onSuccess { release ->
-                val asset = release.assets.firstOrNull {
-                    it.isCompatible && it.packageFormat.equals("APK", ignoreCase = true)
+            try {
+                val prefAbi = settings.value.preferredAbi
+                val locked = withContext(Dispatchers.IO) {
+                    container.preferences.observeLockedVariant(app.id).let { flow ->
+                        var valOut: String? = null
+                        kotlinx.coroutines.withTimeoutOrNull(250L) {
+                            flow.collect { v -> valOut = v; throw CancellationException("read") }
+                        }
+                        valOut
+                    }
                 }
-                if (asset == null) {
-                    showBanner("No compatible APK found for ${app.name}. Open details to inspect available variants.")
-                } else {
-                    downloadAsset(app, asset, release.version)
+                container.forgeResolver.resolveLatestRelease(
+                    app = app,
+                    preferredForge = null,
+                    preferredAbi = prefAbi,
+                    preferLiveUpstream = true,
+                    bypassCache = true,
+                ).onSuccess { rel ->
+                    val best = container.forgeResolver.selectBestCompatibleAsset(rel, app, prefAbi, locked)
+                    if (best == null) {
+                        val msg = "No compatible APK found for device ABI (${VersionUtils.deviceAbis().firstOrNull() ?: "arm64-v8a"})."
+                        _quickDownloadErrors.value = _quickDownloadErrors.value + (app.id to msg)
+                        showBanner("${app.name}: $msg")
+                    } else {
+                        val sizePart = best.sizeBytes.takeIf { it > 0L }
+                            ?.let { " (${VersionUtils.formatBytes(it)})" }.orEmpty()
+                        showBanner("Downloading ${app.name} v${rel.version}$sizePart…")
+                        downloadAsset(app, best, rel.version, autoInstall = true)
+                    }
+                }.onFailure { err ->
+                    val msg = err.localizedMessage ?: "Failed to resolve latest release."
+                    _quickDownloadErrors.value = _quickDownloadErrors.value + (app.id to msg)
+                    showBanner("${app.name}: $msg")
                 }
-            }.onFailure { error ->
-                showBanner("Could not fetch the latest ${app.name} release: ${error.localizedMessage ?: "network error"}")
+            } finally {
+                _resolvingAppIds.value = _resolvingAppIds.value - app.id
             }
         }
     }
 
-    fun downloadAsset(app: StoreApp, asset: ReleaseAsset, version: String) {
-        container.downloadEngine.enqueue(
+    // Downloads & Installation
+    fun downloadAsset(app: StoreApp, asset: ReleaseAsset, version: String, autoInstall: Boolean = false) {
+        val pkg = app.packageName
+        if (pkg.isNotBlank()) {
+            container.updateRepository.recordPendingInstall(
+                app = app,
+                packageName = pkg,
+                appName = app.name,
+                version = version,
+                selectedArchitecture = asset.architecture,
+            )
+        }
+        val task = container.downloadEngine.enqueue(
             appId = app.id,
             appName = app.name,
             packageName = app.packageName,
@@ -777,8 +949,16 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
             fileName = asset.name,
             expectedSize = asset.sizeBytes,
             iconUrl = app.iconUrl,
+            expectedSha256 = asset.expectedSha256,
         )
-        showBanner("Queued ${asset.name}")
+        if (autoInstall && task.status != DownloadStatus.COMPLETED) {
+            autoInstallTaskIds.add(task.id)
+        }
+        if (task.status == DownloadStatus.COMPLETED) {
+            installDownloadedTask(task)
+        } else if (!autoInstall) {
+            showBanner("Queued ${asset.name} (v$version)")
+        }
     }
 
     fun downloadDirectUrl(name: String, packageName: String, version: String, url: String) {
@@ -796,12 +976,30 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
 
     fun pauseDownload(id: String) = container.downloadEngine.pause(id)
     fun resumeDownload(id: String) = container.downloadEngine.resume(id)
-    fun cancelDownload(id: String) = container.downloadEngine.cancel(id)
-    fun removeDownload(id: String) = container.downloadEngine.remove(id)
+    fun cancelDownload(id: String) {
+        autoInstallTaskIds.remove(id)
+        container.downloadEngine.cancel(id)
+    }
+    fun removeDownload(id: String) {
+        autoInstallTaskIds.remove(id)
+        container.downloadEngine.remove(id)
+    }
     fun clearDownloadHistory() = container.downloadEngine.clearHistory()
 
     fun installDownloadedTask(task: DownloadTask) {
         viewModelScope.launch {
+            val matchedApp = allApps.value.firstOrNull {
+                it.id == task.appId || (task.packageName.isNotBlank() && it.packageName == task.packageName)
+            }
+            if (task.packageName.isNotBlank()) {
+                container.updateRepository.recordPendingInstall(
+                    app = matchedApp,
+                    packageName = task.packageName,
+                    appName = task.appName,
+                    version = task.version,
+                    selectedArchitecture = VersionUtils.detectArchitecture(task.fileName),
+                )
+            }
             container.appInstaller.installFile(task.filePath, task.appName, task.packageName)
         }
     }
@@ -810,12 +1008,13 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     fun dismissInstallState() = InstallStatusBus.reset()
 
     // Installed apps (off main thread)
-    fun refreshInstalledApps(checkForUpdates: Boolean = false) {
+    fun refreshInstalledApps() {
         viewModelScope.launch {
-            _installedApps.value = withContext(Dispatchers.IO) {
+            val fresh = withContext(Dispatchers.IO) {
                 container.installedAppsManager.loadInstalledApps(includeSystem = true)
             }
-            if (checkForUpdates && settings.value.autoCheckUpdates) checkAllUpdates()
+            _installedApps.value = fresh
+            container.updateRepository.syncTrackedWithDevice(fresh)
         }
     }
 
@@ -1155,7 +1354,14 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     fun setInstallerMethod(method: InstallerMethod) = viewModelScope.launch { container.preferences.updateInstallerMethod(method) }
     fun setConcurrentDownloads(limit: Int) = viewModelScope.launch { container.preferences.updateConcurrentDownloads(limit) }
     fun setWifiOnly(enabled: Boolean) = viewModelScope.launch { container.preferences.updateWifiOnly(enabled) }
-    fun setAutoCheckUpdates(enabled: Boolean) = viewModelScope.launch { container.preferences.updateAutoCheckUpdates(enabled) }
+    fun setAutoCheckUpdates(enabled: Boolean) = viewModelScope.launch {
+        container.preferences.updateAutoCheckUpdates(enabled)
+        if (enabled) {
+            UpdateWorker.schedulePeriodicUpdates(getApplication())
+        } else {
+            UpdateWorker.cancelPeriodicUpdates(getApplication())
+        }
+    }
     fun setShowSourceBadges(enabled: Boolean) = viewModelScope.launch { container.preferences.updateShowSourceBadges(enabled) }
     fun setPreferredAbi(abi: String) = viewModelScope.launch { container.preferences.updatePreferredAbi(abi) }
     fun setVirusTotalApiKey(key: String) = viewModelScope.launch {
@@ -1208,4 +1414,47 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         releaseNotes = releaseNotes,
         checkError = checkError,
     )
+
+    companion object {
+        private const val AUTO_CHECK_COOLDOWN_MS = 2 * 60 * 60 * 1000L
+
+        fun computeCardActionStatus(
+            app: StoreApp,
+            installedByPackage: Map<String, InstalledAppInfo>,
+            availableUpdates: List<UpdateEntry>,
+            downloads: List<DownloadTask>,
+            resolvingIds: Set<String>,
+            errors: Map<String, String>,
+        ): CardActionStatus {
+            val matchingTasks = downloads.filter {
+                it.appId == app.id || (app.packageName.isNotBlank() && it.packageName == app.packageName)
+            }
+            val activeTask = matchingTasks.firstOrNull {
+                it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED
+            }
+            if (activeTask != null) return CardActionStatus.Downloading(activeTask)
+
+            if (app.id in resolvingIds) return CardActionStatus.Resolving
+
+            val installed = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
+            val completedTask = matchingTasks.firstOrNull { task ->
+                task.status == DownloadStatus.COMPLETED &&
+                    File(task.filePath).exists() &&
+                    (installed == null || VersionUtils.isUpdateAvailable(installed.versionName, task.version))
+            }
+            if (completedTask != null) return CardActionStatus.InstallReady(completedTask)
+
+            val err = errors[app.id]
+            if (!err.isNullOrBlank()) return CardActionStatus.Failed(err)
+
+            val pendingUpdate = availableUpdates.firstOrNull {
+                it.app.id == app.id || (app.packageName.isNotBlank() && it.app.packageName == app.packageName)
+            }
+            if (installed != null && pendingUpdate != null) {
+                return CardActionStatus.UpdateAvailable(pendingUpdate.release.version)
+            }
+            if (installed != null) return CardActionStatus.OpenApp
+            return CardActionStatus.DownloadLatest
+        }
+    }
 }

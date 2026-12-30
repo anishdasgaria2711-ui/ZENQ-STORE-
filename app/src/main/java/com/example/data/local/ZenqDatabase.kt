@@ -93,9 +93,50 @@ data class DownloadRecordEntity(
     val downloadedBytes: Long,
     val totalBytes: Long,
     val sha256: String,
+    val expectedSha256: String = "",
     val errorMessage: String?,
     val iconUrl: String,
     val timestamp: Long,
+)
+
+@Entity(tableName = "tracked_installs")
+data class TrackedInstallEntity(
+    @PrimaryKey val packageName: String,
+    val storeAppId: String,
+    val appName: String,
+    val repoUrl: String,
+    val upstreamId: String,
+    val releaseSource: String,
+    val releaseKeyword: String,
+    val installedVersionName: String,
+    val installedVersionCode: Long,
+    val selectedArchitecture: String,
+    val lastSuccessfulCheckAt: Long,
+    val lastCheckedVersion: String,
+    val lastNotifiedVersion: String,
+    val installedThroughZenq: Boolean = true,
+    val lastError: String? = null,
+)
+
+@Entity(tableName = "cached_updates")
+data class CachedUpdateEntity(
+    @PrimaryKey val packageName: String,
+    val appId: String,
+    val latestVersion: String,
+    val installedVersion: String,
+    val releaseTitle: String,
+    val changelog: String,
+    val publishedAt: String,
+    val forge: String,
+    val htmlUrl: String,
+    val assetName: String,
+    val assetUrl: String,
+    val assetSizeBytes: Long,
+    val assetArchitecture: String,
+    val assetFormat: String,
+    val assetSha256: String,
+    val checkedAt: Long,
+    val isTrackedByZenq: Boolean,
 )
 
 @Entity(tableName = "scan_results")
@@ -248,6 +289,45 @@ interface ProgressDao {
     suspend fun save(entity: UserProgressEntity)
 }
 
+@Dao
+interface TrackedInstallDao {
+    @Query("SELECT * FROM tracked_installs ORDER BY appName ASC")
+    fun observeAll(): Flow<List<TrackedInstallEntity>>
+
+    @Query("SELECT * FROM tracked_installs ORDER BY appName ASC")
+    suspend fun getAllOnce(): List<TrackedInstallEntity>
+
+    @Query("SELECT * FROM tracked_installs WHERE packageName = :packageName LIMIT 1")
+    suspend fun getByPackage(packageName: String): TrackedInstallEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: TrackedInstallEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<TrackedInstallEntity>)
+
+    @Query("DELETE FROM tracked_installs WHERE packageName = :packageName")
+    suspend fun delete(packageName: String)
+}
+
+@Dao
+interface CachedUpdateDao {
+    @Query("SELECT * FROM cached_updates ORDER BY checkedAt DESC")
+    fun observeAll(): Flow<List<CachedUpdateEntity>>
+
+    @Query("SELECT * FROM cached_updates ORDER BY checkedAt DESC")
+    suspend fun getAllOnce(): List<CachedUpdateEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<CachedUpdateEntity>)
+
+    @Query("DELETE FROM cached_updates WHERE packageName = :packageName")
+    suspend fun delete(packageName: String)
+
+    @Query("DELETE FROM cached_updates")
+    suspend fun clearAll()
+}
+
 @Database(
     entities = [
         CachedAppEntity::class,
@@ -258,8 +338,10 @@ interface ProgressDao {
         ScanResultEntity::class,
         LocalBundleEntity::class,
         UserProgressEntity::class,
+        TrackedInstallEntity::class,
+        CachedUpdateEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class ZenqDatabase : RoomDatabase() {
@@ -271,6 +353,8 @@ abstract class ZenqDatabase : RoomDatabase() {
     abstract fun scanResultDao(): ScanResultDao
     abstract fun bundleDao(): BundleDao
     abstract fun progressDao(): ProgressDao
+    abstract fun trackedInstallDao(): TrackedInstallDao
+    abstract fun cachedUpdateDao(): CachedUpdateDao
 
     companion object {
         @Volatile

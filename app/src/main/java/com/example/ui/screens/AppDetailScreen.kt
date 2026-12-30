@@ -37,7 +37,6 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.OpenInBrowser
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -95,6 +94,7 @@ import com.example.domain.StoreApp
 import com.example.domain.VersionUtils
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.window.Dialog
@@ -336,7 +336,7 @@ fun AppDetailScreen(
                                             Icon(Icons.Rounded.Shield, contentDescription = "Scan installed APK", tint = StatusSafe)
                                         }
                                         IconButton(onClick = { onLaunchInstalled(installedInfo.packageName) }) {
-                                            Icon(Icons.Rounded.OpenInNew, contentDescription = "Open app", tint = StatusSafe)
+                                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Open app", tint = StatusSafe)
                                         }
                                     }
                                 }
@@ -510,6 +510,18 @@ fun AppDetailScreen(
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                             )
                                         }
+                                    } else if (installedInfo != null) {
+                                        Surface(
+                                            color = StatusSafe.copy(alpha = 0.16f),
+                                            shape = RoundedCornerShape(8.dp),
+                                        ) {
+                                            Text(
+                                                "Up to date",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = StatusSafe,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            )
+                                        }
                                     }
                                     if (rel.publishedAt.isNotBlank()) {
                                         Text(
@@ -622,6 +634,8 @@ fun AppDetailScreen(
 
                                     Spacer(Modifier.height(12.dp))
                                     val sizeLabel = if (chosen.sizeBytes > 0L) " (${VersionUtils.formatBytes(chosen.sizeBytes)})" else ""
+                                    val isDownloadingNow = activeTaskForApp?.status == DownloadStatus.DOWNLOADING ||
+                                        activeTaskForApp?.status == DownloadStatus.QUEUED
                                     Button(
                                         onClick = {
                                             if (missingRequiredDeps.isNotEmpty()) {
@@ -630,6 +644,7 @@ fun AppDetailScreen(
                                                 onDownloadAsset(chosen, rel.version)
                                             }
                                         },
+                                        enabled = !isDownloadingNow,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(52.dp)
@@ -639,10 +654,16 @@ fun AppDetailScreen(
                                         Spacer(Modifier.width(8.dp))
                                         Text(
                                             when {
+                                                isDownloadingNow && activeTaskForApp != null -> {
+                                                    val pct = if (activeTaskForApp.totalBytes > 0L) {
+                                                        " (${(activeTaskForApp.progress * 100).toInt()}%)"
+                                                    } else ""
+                                                    "Downloading v${activeTaskForApp.version}$pct…"
+                                                }
                                                 hasUpdate -> "Update to v${rel.version}$sizeLabel"
                                                 activeTaskForApp?.status == DownloadStatus.COMPLETED -> "Re-download v${rel.version}$sizeLabel"
                                                 installedInfo != null -> "Download v${rel.version}$sizeLabel"
-                                                else -> "Download ${chosen.packageFormat}$sizeLabel"
+                                                else -> "Download Latest • ${chosen.packageFormat}$sizeLabel"
                                             }
                                         )
                                     }
@@ -774,11 +795,21 @@ fun AppDetailScreen(
                         }
                         Spacer(Modifier.height(4.dp))
                         MetadataRow("Package ID", app.packageName.ifBlank { "Resolved from APK" })
-                        MetadataRow("Developer", app.author)
+                        MetadataRow("Developer", app.developer.ifBlank { app.author })
                         MetadataRow("Category", app.category)
                         MetadataRow("Platform", app.platform)
                         MetadataRow("Catalogue", app.sourceOrigin)
                         MetadataRow("Source Forge", app.primaryForge.label)
+                        if (app.repoUrl.isNotBlank()) MetadataRow("Repository", app.repoUrl.removePrefix("https://"))
+                        if (activeRelease is LoadState.Success) {
+                            MetadataRow("Latest Release", "v${activeRelease.data.version}")
+                            if (activeRelease.data.publishedAt.isNotBlank()) {
+                                MetadataRow("Release Date", activeRelease.data.publishedAt)
+                            }
+                            activeRelease.data.assets.firstOrNull()?.let { asset ->
+                                MetadataRow("Selected Architecture", asset.architecture)
+                            }
+                        }
                         if ((app.stars ?: 0) > 0) MetadataRow("GitHub Stars", OrionCatalogProcessor.formatCompactCount((app.stars ?: 0).toLong()))
                         if ((app.downloadCount ?: 0L) > 0L) MetadataRow("Asset Downloads", OrionCatalogProcessor.formatCompactCount(app.downloadCount ?: 0L))
                         if (app.license.isNotBlank()) MetadataRow("License", app.license)

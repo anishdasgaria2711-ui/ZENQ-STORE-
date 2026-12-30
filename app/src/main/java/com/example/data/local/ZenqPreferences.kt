@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.AnimationMode
@@ -12,6 +13,7 @@ import com.example.domain.PalettePreset
 import com.example.domain.ThemeMode
 import com.example.domain.ZenqSettings
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.zenqDataStore by preferencesDataStore(name = "zenq_preferences")
@@ -34,6 +36,7 @@ class ZenqPreferences(private val context: Context) {
         val LANGUAGE_LABEL = stringPreferencesKey("language_label")
         val DEVELOPER_MODE = booleanPreferencesKey("developer_mode")
         val RECENT_SEARCHES = stringPreferencesKey("recent_searches_joined")
+        val LAST_UPDATE_CHECK_AT = longPreferencesKey("last_update_check_at")
         fun lockedVariant(appId: String) = stringPreferencesKey("locked_variant_$appId")
         fun preferredForge(appId: String) = stringPreferencesKey("preferred_forge_$appId")
     }
@@ -175,6 +178,14 @@ class ZenqPreferences(private val context: Context) {
         context.zenqDataStore.edit { prefs ->
             prefs.remove(Keys.RECENT_SEARCHES)
         }
+    }
+
+    val lastUpdateCheckAt: Flow<Long> = context.zenqDataStore.data.map { it[Keys.LAST_UPDATE_CHECK_AT] ?: 0L }
+
+    suspend fun getLastUpdateCheckAt(): Long = lastUpdateCheckAt.first()
+
+    suspend fun updateLastUpdateCheckAt(timestamp: Long) {
+        context.zenqDataStore.edit { it[Keys.LAST_UPDATE_CHECK_AT] = timestamp }
     }
 
     companion object {

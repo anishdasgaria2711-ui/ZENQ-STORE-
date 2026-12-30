@@ -18,7 +18,10 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-class NetworkClient(context: Context) {
+class NetworkClient(
+    context: Context,
+    extraInterceptor: okhttp3.Interceptor? = null,
+) {
     private val cacheDir = File(context.cacheDir, "zenq_http_cache")
     private val cache = Cache(cacheDir, 24L * 1024L * 1024L)
 
@@ -29,6 +32,9 @@ class NetworkClient(context: Context) {
         .writeTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
+        .apply {
+            if (extraInterceptor != null) addInterceptor(extraInterceptor)
+        }
         .addInterceptor { chain ->
             val req = chain.request().newBuilder()
                 .header("User-Agent", BrandConfig.USER_AGENT)
@@ -43,6 +49,9 @@ class NetworkClient(context: Context) {
         .readTimeout(60, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
+        .apply {
+            if (extraInterceptor != null) addInterceptor(extraInterceptor)
+        }
         .addInterceptor { chain ->
             val req = chain.request().newBuilder()
                 .header("User-Agent", BrandConfig.USER_AGENT)

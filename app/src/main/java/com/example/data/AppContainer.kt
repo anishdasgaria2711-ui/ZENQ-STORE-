@@ -8,6 +8,10 @@ import com.example.data.local.ZenqPreferences
 import com.example.data.network.CatalogueRepository
 import com.example.data.network.ForgeReleaseResolver
 import com.example.data.network.NetworkClient
+import com.example.data.updates.UpdateChecker
+import com.example.data.updates.UpdateNotifier
+import com.example.data.updates.UpdateRepository
+import com.example.domain.DownloadTask
 import com.example.platform.AppInstaller
 import com.example.platform.InstalledAppsManager
 import com.example.platform.PrivilegedToolsDetector
@@ -30,15 +34,39 @@ class AppContainer(context: Context) {
     }
     val aiRepository: ZenqAiRepository by lazy { ZenqAiRepository() }
 
+    val updateRepository: UpdateRepository by lazy {
+        UpdateRepository(
+            trackedInstallDao = database.trackedInstallDao(),
+            cachedUpdateDao = database.cachedUpdateDao(),
+            ignoredUpdateDao = database.ignoredUpdateDao(),
+            cachedAppDao = database.cachedAppDao(),
+            preferences = preferences,
+        )
+    }
+
+    val updateNotifier: UpdateNotifier by lazy {
+        UpdateNotifier(appContext, updateRepository)
+    }
+
+    val updateChecker: UpdateChecker by lazy {
+        UpdateChecker(
+            installedAppsManager = installedAppsManager,
+            updateRepository = updateRepository,
+            forgeResolver = forgeResolver,
+            updateNotifier = updateNotifier,
+            preferences = preferences,
+        )
+    }
+
     @Volatile
-    var onDownloadCompleteCallback: (suspend () -> Unit)? = null
+    var onDownloadCompleteCallback: (suspend (DownloadTask) -> Unit)? = null
 
     val downloadEngine: DownloadEngine by lazy {
         DownloadEngine(
             context = appContext,
             networkClient = networkClient,
             downloadDao = database.downloadDao(),
-            onDownloadCompleted = { onDownloadCompleteCallback?.invoke() },
+            onDownloadCompleted = { task -> onDownloadCompleteCallback?.invoke(task) },
         )
     }
 }

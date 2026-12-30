@@ -28,19 +28,25 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,6 +65,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,6 +78,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.example.R
 import com.example.domain.AnimationMode
+import com.example.domain.CardActionStatus
 import com.example.domain.DependencyRegistry
 import com.example.domain.ForgeType
 import com.example.domain.SecurityVerdict
@@ -185,7 +194,8 @@ fun ZenqAppIcon(
                     alpha = if (imageLoaded) 0.32f else 0.45f
                 ),
                 shape = shape,
-            ),
+            )
+            .semantics { contentDescription = "$appName icon" },
         contentAlignment = Alignment.Center,
     ) {
         // Always show crisp category-styled initials underneath until the real upstream logo finishes decoding
@@ -220,7 +230,7 @@ fun ZenqAppIcon(
                 }
                 AsyncImage(
                     model = request,
-                    contentDescription = "$appName icon",
+                    contentDescription = null,
                     contentScale = contentScale,
                     onState = { state ->
                         when (state) {
@@ -335,6 +345,132 @@ fun VerdictChip(verdict: SecurityVerdict, modifier: Modifier = Modifier) {
 }
 
 @Composable
+fun CardActionButton(
+    appId: String,
+    status: CardActionStatus,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val (label, icon, container, content) = when (status) {
+        is CardActionStatus.DownloadLatest -> Quad(
+            if (compact) "Download" else "Download Latest",
+            Icons.Rounded.Download,
+            MaterialTheme.colorScheme.primaryContainer,
+            MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+        is CardActionStatus.OpenApp -> Quad(
+            "Open",
+            Icons.AutoMirrored.Rounded.OpenInNew,
+            StatusSafe.copy(alpha = 0.16f),
+            StatusSafe,
+        )
+        is CardActionStatus.UpdateAvailable -> Quad(
+            "Update",
+            Icons.Rounded.SystemUpdate,
+            StatusWarn.copy(alpha = 0.2f),
+            StatusWarn,
+        )
+        is CardActionStatus.Resolving -> Quad(
+            if (compact) "Wait…" else "Resolving…",
+            null,
+            MaterialTheme.colorScheme.surfaceContainerHigh,
+            MaterialTheme.colorScheme.primary,
+        )
+        is CardActionStatus.Downloading -> {
+            val pct = if (status.task.totalBytes > 0L) {
+                "${(status.task.progress * 100).toInt()}%"
+            } else {
+                "…"
+            }
+            Quad(
+                pct,
+                null,
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+        }
+        is CardActionStatus.InstallReady -> Quad(
+            "Install",
+            Icons.Rounded.InstallMobile,
+            StatusSafe.copy(alpha = 0.22f),
+            StatusSafe,
+        )
+        is CardActionStatus.Failed -> Quad(
+            "Retry",
+            Icons.Rounded.Refresh,
+            StatusDanger.copy(alpha = 0.16f),
+            StatusDanger,
+        )
+    }
+
+    Surface(
+        onClick = onClick,
+        enabled = status !is CardActionStatus.Resolving,
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(12.dp),
+        color = container,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .zenqPressScale(interactionSource, pressedScale = 0.94f)
+            .testTag("card_action_$appId"),
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                horizontal = if (compact) 11.dp else 13.dp,
+                vertical = 8.dp,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            when (status) {
+                is CardActionStatus.Resolving -> {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = content,
+                    )
+                }
+                is CardActionStatus.Downloading -> {
+                    if (status.task.totalBytes > 0L) {
+                        CircularProgressIndicator(
+                            progress = { status.task.progress },
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = content,
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = content,
+                        )
+                    }
+                }
+                else -> if (icon != null) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = content,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = content,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+@Composable
 fun AppListCard(
     app: StoreApp,
     isInstalled: Boolean,
@@ -343,6 +479,8 @@ fun AppListCard(
     modifier: Modifier = Modifier,
     installedVersion: String? = null,
     entranceIndex: Int = 99,
+    actionStatus: CardActionStatus? = null,
+    onActionClick: (() -> Unit)? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     Card(
@@ -528,6 +666,15 @@ fun AppListCard(
                     }
                 }
             }
+            if (actionStatus != null && onActionClick != null) {
+                Spacer(Modifier.width(8.dp))
+                CardActionButton(
+                    appId = app.id,
+                    status = actionStatus,
+                    onClick = onActionClick,
+                    compact = true,
+                )
+            }
         }
     }
 }
@@ -541,6 +688,8 @@ fun AppGridCard(
     modifier: Modifier = Modifier,
     installedVersion: String? = null,
     entranceIndex: Int = 99,
+    actionStatus: CardActionStatus? = null,
+    onActionClick: (() -> Unit)? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     Card(
@@ -634,6 +783,16 @@ fun AppGridCard(
                         )
                     }
                 }
+            }
+            if (actionStatus != null && onActionClick != null) {
+                Spacer(Modifier.height(10.dp))
+                CardActionButton(
+                    appId = app.id,
+                    status = actionStatus,
+                    onClick = onActionClick,
+                    compact = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }

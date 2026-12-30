@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -56,6 +57,7 @@ fun XtraScreen(
     progress: UserProgress,
     scanCount: Int,
     bundleCount: Int,
+    updatesCount: Int = 0,
     onNavigate: (ZenqRoute) -> Unit,
 ) {
     LazyColumn(
@@ -123,6 +125,20 @@ fun XtraScreen(
         }
 
         item { SectionLabel("Security & Intelligence") }
+        item {
+            XtraTile(
+                icon = Icons.Rounded.SystemUpdate,
+                title = "Updates Centre",
+                subtitle = if (updatesCount > 0) {
+                    "$updatesCount update${if (updatesCount == 1) "" else "s"} ready for installed apps"
+                } else {
+                    "Check installed apps against live GitHub, GitLab & Codeberg releases"
+                },
+                accent = if (updatesCount > 0) StatusWarn else StatusInfo,
+                tag = "xtra_updates",
+                onClick = { onNavigate(ZenqRoute.Updates) },
+            )
+        }
         item {
             XtraTile(
                 icon = Icons.Rounded.Shield,

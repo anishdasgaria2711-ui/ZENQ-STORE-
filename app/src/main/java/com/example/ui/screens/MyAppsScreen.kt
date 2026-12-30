@@ -70,6 +70,7 @@ import com.example.domain.DownloadStatus
 import com.example.domain.DownloadTask
 import com.example.domain.InstalledAppInfo
 import com.example.domain.StoreApp
+import com.example.domain.UpdateCheckState
 import com.example.domain.UpdateEntry
 import com.example.domain.VersionUtils
 import com.example.ui.components.ZenqAppIcon
@@ -88,6 +89,7 @@ fun MyAppsScreen(
     installedApps: List<InstalledAppInfo>,
     downloads: List<DownloadTask>,
     availableUpdates: List<UpdateEntry>,
+    updateCheckState: UpdateCheckState = UpdateCheckState(),
     isCheckingUpdates: Boolean,
     favoriteIds: Set<String>,
     ignoredUpdates: Map<String, String>,
@@ -194,14 +196,20 @@ fun MyAppsScreen(
                 onClearHistory = onClearDownloadHistory,
                 onInstall = onInstallDownload,
             )
-            1 -> UpdatesTab(
+            1 -> UpdatesListContent(
                 updates = availableUpdates,
-                isChecking = isCheckingUpdates,
+                updateCheckState = updateCheckState.copy(isChecking = isCheckingUpdates || updateCheckState.isChecking),
+                downloads = downloads,
                 onCheckUpdates = onCheckUpdates,
                 onUpdateAll = onUpdateAll,
                 onUpdateOne = onDownloadUpdate,
                 onIgnore = onIgnoreUpdate,
                 onOpenApp = onOpenApp,
+                onPauseDownload = onPauseDownload,
+                onResumeDownload = onResumeDownload,
+                onCancelDownload = onCancelDownload,
+                onInstallDownload = onInstallDownload,
+                listTestTag = "updates_tab_list",
             )
             2 -> Column(modifier = Modifier.fillMaxSize()) {
                 Row(
@@ -619,223 +627,5 @@ private fun InstalledAppCard(
     }
 }
 
-@Composable
-private fun UpdatesTab(
-    updates: List<UpdateEntry>,
-    isChecking: Boolean,
-    onCheckUpdates: () -> Unit,
-    onUpdateAll: () -> Unit,
-    onUpdateOne: (UpdateEntry) -> Unit,
-    onIgnore: (String, String) -> Unit,
-    onOpenApp: (StoreApp) -> Unit,
-) {
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("updates_tab_list"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                ),
-                border = BorderStroke(
-                    1.dp,
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                ),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (isChecking) "Checking upstream releases…"
-                            else if (updates.isEmpty()) "Update Centre"
-                            else "${updates.size} update${if (updates.size == 1) "" else "s"} ready",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Text(
-                            text = "Compares installed versions against live GitHub, GitLab & Codeberg releases.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onCheckUpdates,
-                        enabled = !isChecking,
-                        modifier = Modifier.testTag("check_updates_button"),
-                    ) {
-                        if (isChecking) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                            )
-                        } else {
-                            Icon(
-                                Icons.Rounded.Refresh,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (isChecking) "Checking" else "Check")
-                    }
-                }
-            }
-        }
 
-        if (updates.isNotEmpty()) {
-            item {
-                Button(
-                    onClick = onUpdateAll,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("update_all_button"),
-                ) {
-                    Icon(
-                        Icons.Rounded.Update,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("Update All (${updates.size})")
-                }
-            }
-        }
-
-        if (updates.isEmpty() && !isChecking) {
-            item {
-                EmptyOrErrorState(
-                    icon = Icons.Rounded.CheckCircle,
-                    title = "No updates pending",
-                    message = "Tap Check to query upstream release pages for your installed store apps.",
-                    actionLabel = "Check for Updates",
-                    onAction = onCheckUpdates,
-                )
-            }
-        } else {
-            items(updates, key = { it.app.id }) { entry ->
-                UpdateEntryCard(
-                    entry = entry,
-                    onUpdate = { onUpdateOne(entry) },
-                    onIgnore = { onIgnore(entry.app.packageName, entry.release.version) },
-                    onOpen = { onOpenApp(entry.app) },
-                )
-            }
-        }
-        item { Spacer(Modifier.height(84.dp)) }
-    }
-}
-
-@Composable
-private fun UpdateEntryCard(
-    entry: UpdateEntry,
-    onUpdate: () -> Unit,
-    onIgnore: () -> Unit,
-    onOpen: () -> Unit,
-) {
-    val sizeText = entry.recommendedAsset?.sizeBytes
-        ?.takeIf { it > 0L }
-        ?.let { " • ${VersionUtils.formatBytes(it)}" }
-        .orEmpty()
-
-    Card(
-        onClick = onOpen,
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize()
-            .testTag("update_card_${entry.app.id}"),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ZenqAppIcon(
-                    iconUrl = entry.app.iconUrl,
-                    appName = entry.app.name,
-                    category = entry.app.category,
-                    repoUrl = entry.app.repoUrl,
-                    githubRepo = entry.app.githubRepo,
-                    gitlabRepo = entry.app.gitlabRepo,
-                    codebergRepo = entry.app.codebergRepo,
-                    size = 46.dp,
-                    cornerRadius = 12.dp,
-                )
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = entry.app.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "v${entry.installed.versionName.ifBlank { "?" }} → v${entry.release.version}$sizeText",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = StatusSafe,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = entry.recommendedAsset?.name ?: "Tap to choose APK variant",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(8.dp),
-                ) {
-                    Text(
-                        text = entry.release.forge.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                    )
-                }
-            }
-            if (entry.release.changelog.isNotBlank()) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = entry.release.changelog.trim().lines().take(2).joinToString(" "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Button(
-                    onClick = onUpdate,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Update")
-                }
-                OutlinedButton(onClick = onIgnore) {
-                    Icon(Icons.Rounded.NotificationsOff, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Ignore")
-                }
-            }
-        }
-    }
-}
 

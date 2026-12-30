@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -95,6 +96,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import coil.Coil
 import coil.compose.AsyncImage
 import com.example.branding.BrandConfig
+import com.example.data.updates.UpdateNotifier
 import com.example.domain.AnimationMode
 import com.example.domain.AppTab
 import com.example.domain.DownloadStatus
@@ -124,6 +126,7 @@ import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SentinelScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.ShizukuCatalogScreen
+import com.example.ui.screens.UpdatesScreen
 import com.example.ui.screens.XtraScreen
 import com.example.ui.theme.LocalAnimationMode
 import com.example.ui.theme.StatusSafe
@@ -131,6 +134,8 @@ import com.example.ui.theme.ZenqStoreTheme
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
+    private val pendingNavTarget = mutableStateOf<Triple<String?, String?, Long>?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -140,10 +145,28 @@ class MainActivity : ComponentActivity() {
 
         // STEP 1: Initialize Firebase App Check with launch intent before any UI or ViewModels
         configureAppCheck(this, intent)
+        captureNotificationExtras(intent)
 
         enableEdgeToEdge()
         setContent {
-            ZenqStoreApp()
+            ZenqStoreApp(
+                pendingNavTarget = pendingNavTarget.value,
+                onConsumedNavTarget = { pendingNavTarget.value = null },
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureNotificationExtras(intent)
+    }
+
+    private fun captureNotificationExtras(intent: Intent?) {
+        val openRoute = intent?.getStringExtra(UpdateNotifier.EXTRA_OPEN_ROUTE)
+        val openAppId = intent?.getStringExtra(UpdateNotifier.EXTRA_OPEN_APP_ID)
+        if (!openRoute.isNullOrBlank() || !openAppId.isNullOrBlank()) {
+            pendingNavTarget.value = Triple(openRoute, openAppId, System.nanoTime())
         }
     }
 }
@@ -252,7 +275,11 @@ private fun ZenqFloatingNavDock(
 }
 
 @Composable
-private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
+private fun ZenqStoreApp(
+    pendingNavTarget: Triple<String?, String?, Long>? = null,
+    onConsumedNavTarget: () -> Unit = {},
+    vm: ZenqViewModel = viewModel(),
+) {
     val context = LocalContext.current
     val settings by vm.settings.collectAsStateWithLifecycle()
     val currentTab by vm.currentTab.collectAsStateWithLifecycle()
@@ -280,8 +307,12 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
     val installedApps by vm.installedApps.collectAsStateWithLifecycle()
     val installedByPkg by vm.installedByPackage.collectAsStateWithLifecycle()
     val availableUpdates by vm.availableUpdates.collectAsStateWithLifecycle()
+    val updateCheckState by vm.updateCheckState.collectAsStateWithLifecycle()
     val isCheckingUpdates by vm.isCheckingUpdates.collectAsStateWithLifecycle()
     val resolvingCompanionId by vm.resolvingCompanionId.collectAsStateWithLifecycle()
+    val resolvingAppIds by vm.resolvingAppIds.collectAsStateWithLifecycle()
+    val quickDownloadErrors by vm.quickDownloadErrors.collectAsStateWithLifecycle()
+    val pendingQuickDepWarning by vm.pendingQuickDepWarning.collectAsStateWithLifecycle()
     val downloads by vm.downloads.collectAsStateWithLifecycle()
     val installState by vm.installState.collectAsStateWithLifecycle()
     val activeRelease by vm.activeRelease.collectAsStateWithLifecycle()
@@ -304,12 +335,20 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
     var myAppsInitialTab by remember { mutableIntStateOf(0) }
     var showSplash by remember { mutableStateOf(settings.animationMode != AnimationMode.OFF) }
 
+    LaunchedEffect(pendingNavTarget) {
+        pendingNavTarget?.let { (openRoute, openAppId, _) ->
+            vm.handleNotificationIntent(openRoute, openAppId)
+            onConsumedNavTarget()
+        }
+    }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                vm.refreshInstalledApps(checkForUpdates = settings.autoCheckUpdates)
+                vm.refreshInstalledApps()
                 vm.refreshEnvironmentStatus()
+                vm.checkForUpdatesIfDue(force = false, notifyUser = true)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -318,9 +357,7 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) vm.notifyAvailableUpdates()
-    }
+    ) { /* Downloads continue safely even if notifications are denied */ }
 
     fun requestNotifPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -346,10 +383,6 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
             snackbarHostState.showSnackbar(it)
             vm.dismissBanner()
         }
-    }
-
-    LaunchedEffect(availableUpdates.size) {
-        if (availableUpdates.isNotEmpty()) requestNotifPermissionIfNeeded()
     }
 
     val activeDownloadCount = downloads.count {
@@ -389,6 +422,10 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
                                 isGridView = settings.isGridView,
                                 showSourceBadges = settings.showSourceBadges,
                                 installedByPackage = installedByPkg,
+                                availableUpdates = availableUpdates,
+                                downloads = downloads,
+                                resolvingAppIds = resolvingAppIds,
+                                quickDownloadErrors = quickDownloadErrors,
                                 activeDownloadsCount = activeDownloadCount,
                                 onSelectPlatform = vm::setSelectedPlatform,
                                 onSelectCategory = vm::setSelectedCategory,
@@ -403,13 +440,14 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
                                     myAppsInitialTab = 0
                                     vm.switchTab(AppTab.MY_APPS)
                                 },
-                                onDownloadLatest = { app ->
-                                    requestNotifPermissionIfNeeded()
-                                    vm.downloadLatestFromHome(app)
-                                },
+                                onOpenUpdates = { vm.navigateTo(ZenqRoute.Updates) },
                                 onOpenApp = { app ->
                                     vm.loadLockedVariant(app.id)
                                     vm.navigateTo(ZenqRoute.AppDetail(app.id))
+                                },
+                                onAppAction = { app ->
+                                    requestNotifPermissionIfNeeded()
+                                    vm.onHomeCardPrimaryAction(app)
                                 },
                             )
                             AppTab.SEARCH -> SearchScreen(
@@ -442,6 +480,7 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
                                 installedApps = installedApps,
                                 downloads = downloads,
                                 availableUpdates = availableUpdates,
+                                updateCheckState = updateCheckState,
                                 isCheckingUpdates = isCheckingUpdates,
                                 favoriteIds = favoriteIds,
                                 ignoredUpdates = ignoredUpdates,
@@ -509,9 +548,44 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
                                 progress = progress,
                                 scanCount = scanHistory.size,
                                 bundleCount = bundles.size,
+                                updatesCount = availableUpdates.size,
                                 onNavigate = vm::navigateTo,
                             )
                         }
+
+                        ZenqRoute.Updates -> UpdatesScreen(
+                            updates = availableUpdates,
+                            updateCheckState = updateCheckState,
+                            downloads = downloads,
+                            onBack = { vm.popBack() },
+                            onCheckUpdates = vm::checkAllUpdates,
+                            onUpdateAll = {
+                                requestNotifPermissionIfNeeded()
+                                vm.updateAllAvailable()
+                            },
+                            onUpdateOne = { entry ->
+                                val asset = entry.recommendedAsset
+                                if (asset != null) {
+                                    requestNotifPermissionIfNeeded()
+                                    vm.downloadAsset(entry.app, asset, entry.release.version, autoInstall = true)
+                                } else {
+                                    vm.loadLockedVariant(entry.app.id)
+                                    vm.navigateTo(ZenqRoute.AppDetail(entry.app.id))
+                                }
+                            },
+                            onIgnore = vm::ignoreUpdate,
+                            onOpenApp = { app ->
+                                vm.loadLockedVariant(app.id)
+                                vm.navigateTo(ZenqRoute.AppDetail(app.id))
+                            },
+                            onPauseDownload = vm::pauseDownload,
+                            onResumeDownload = {
+                                requestNotifPermissionIfNeeded()
+                                vm.resumeDownload(it)
+                            },
+                            onCancelDownload = vm::cancelDownload,
+                            onInstallDownload = vm::installDownloadedTask,
+                        )
 
                         is ZenqRoute.AppDetail -> {
                             val app = allApps.firstOrNull { it.id == route.appId }
@@ -679,6 +753,7 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
                     }
                 }
 
+                val myAppsBadgeCount = activeDownloadCount + availableUpdates.size
                 Scaffold(
                     contentWindowInsets = WindowInsets.safeDrawing,
                     snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -686,7 +761,7 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
                         if (!useRail && currentRoute == ZenqRoute.Main) {
                             ZenqFloatingNavDock(
                                 currentTab = currentTab,
-                                activeDownloadCount = activeDownloadCount,
+                                activeDownloadCount = myAppsBadgeCount,
                                 onSelectTab = vm::switchTab,
                             )
                         }
@@ -712,7 +787,7 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
                                             TabIconWithBadge(
                                                 tab = tab,
                                                 selected = selected,
-                                                activeDownloads = if (tab == AppTab.MY_APPS) activeDownloadCount else 0,
+                                                activeDownloads = if (tab == AppTab.MY_APPS) myAppsBadgeCount else 0,
                                             )
                                         },
                                         label = { Text(tab.label) },
@@ -840,6 +915,48 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
                     )
                 }
                 else -> {}
+            }
+
+            // Missing dependency confirmation for Home card quick downloads
+            pendingQuickDepWarning?.let { depApp ->
+                val missingDeps = remember(depApp, installedByPkg) {
+                    vm.evaluateDependencies(depApp).filter {
+                        it.status == com.example.domain.DependencyStatusKind.MISSING ||
+                            it.status == com.example.domain.DependencyStatusKind.INSTALLED_LEGACY ||
+                            it.status == com.example.domain.DependencyStatusKind.OUTDATED
+                    }
+                }
+                val depNames = missingDeps.joinToString(", ") { it.rule.displayName }
+                AlertDialog(
+                    onDismissRequest = vm::dismissQuickDepWarning,
+                    title = { Text("Companion Required") },
+                    text = {
+                        Text(
+                            "${depApp.name} requires $depNames. You can install the companion first from App Details or continue downloading anyway."
+                        )
+                    },
+                    confirmButton = {
+                        Button(onClick = vm::confirmQuickDownloadIgnoringDeps) {
+                            Text("Download Anyway")
+                        }
+                    },
+                    dismissButton = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(
+                                onClick = {
+                                    vm.dismissQuickDepWarning()
+                                    vm.loadLockedVariant(depApp.id)
+                                    vm.navigateTo(ZenqRoute.AppDetail(depApp.id))
+                                }
+                            ) {
+                                Text("View Details")
+                            }
+                            TextButton(onClick = vm::dismissQuickDepWarning) {
+                                Text("Cancel")
+                            }
+                        }
+                    },
+                )
             }
         }
         }

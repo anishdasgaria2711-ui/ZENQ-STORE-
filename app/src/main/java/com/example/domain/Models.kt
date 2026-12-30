@@ -107,6 +107,7 @@ enum class AppTab(val label: String) {
 
 sealed interface ZenqRoute {
     data object Main : ZenqRoute
+    data object Updates : ZenqRoute
     data class AppDetail(val appId: String, val sourceHint: String = "store") : ZenqRoute
     data object Sentinel : ZenqRoute
     data object ShizukuCatalog : ZenqRoute
@@ -132,7 +133,26 @@ data class UpdateEntry(
     val installed: InstalledAppInfo,
     val release: ReleaseInfo,
     val recommendedAsset: ReleaseAsset?,
+    val lastCheckedAt: Long = System.currentTimeMillis(),
+    val isTrackedByZenq: Boolean = false,
 )
+
+data class UpdateCheckState(
+    val isChecking: Boolean = false,
+    val lastCheckedAt: Long = 0L,
+    val checkedCount: Int = 0,
+    val errorMessage: String? = null,
+)
+
+sealed interface CardActionStatus {
+    data object DownloadLatest : CardActionStatus
+    data object OpenApp : CardActionStatus
+    data class UpdateAvailable(val latestVersion: String) : CardActionStatus
+    data object Resolving : CardActionStatus
+    data class Downloading(val task: DownloadTask) : CardActionStatus
+    data class InstallReady(val task: DownloadTask) : CardActionStatus
+    data class Failed(val message: String) : CardActionStatus
+}
 
 data class StoreApp(
     val id: String,
@@ -198,6 +218,7 @@ data class ReleaseAsset(
     val architecture: String = "universal",
     val packageFormat: String = "APK",
     val isCompatible: Boolean = true,
+    val expectedSha256: String = "",
 )
 
 data class ReleaseInfo(
@@ -243,6 +264,7 @@ data class DownloadTask(
     val totalBytes: Long,
     val speedBytesPerSec: Long = 0L,
     val sha256: String = "",
+    val expectedSha256: String = "",
     val errorMessage: String? = null,
     val iconUrl: String = "",
     val timestamp: Long = System.currentTimeMillis(),
