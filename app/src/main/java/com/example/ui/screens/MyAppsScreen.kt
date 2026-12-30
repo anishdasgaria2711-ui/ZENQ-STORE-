@@ -53,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -402,7 +403,8 @@ private fun DownloadTaskCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .animateContentSize(),
+            .animateContentSize()
+            .testTag("download_card_${task.appId}"),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         border = androidx.compose.foundation.BorderStroke(
@@ -504,42 +506,86 @@ private fun DownloadTaskCard(
             ) {
                 when (task.status) {
                     DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> {
-                        OutlinedButton(onClick = onPause, modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = onPause,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("download_pause_${task.appId}"),
+                        ) {
                             Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Pause")
                         }
-                        IconButton(onClick = onCancel) {
+                        IconButton(
+                            onClick = onCancel,
+                            modifier = Modifier.testTag("download_cancel_${task.appId}"),
+                        ) {
                             Icon(Icons.Rounded.Cancel, contentDescription = "Cancel download", tint = StatusDanger)
                         }
                     }
                     DownloadStatus.PAUSED, DownloadStatus.FAILED -> {
-                        Button(onClick = onResume, modifier = Modifier.weight(1f)) {
+                        Button(
+                            onClick = onResume,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("download_resume_${task.appId}"),
+                        ) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(if (task.status == DownloadStatus.FAILED) "Retry" else "Resume")
                         }
-                        IconButton(onClick = onRemove) {
+                        if (task.status == DownloadStatus.PAUSED) {
+                            IconButton(
+                                onClick = onCancel,
+                                modifier = Modifier.testTag("download_cancel_${task.appId}"),
+                            ) {
+                                Icon(Icons.Rounded.Cancel, contentDescription = "Cancel download", tint = StatusDanger)
+                            }
+                        }
+                        IconButton(
+                            onClick = onRemove,
+                            modifier = Modifier.testTag("download_remove_${task.appId}"),
+                        ) {
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove download")
                         }
                     }
                     DownloadStatus.COMPLETED -> {
-                        Button(onClick = onInstall, modifier = Modifier.weight(1f)) {
+                        Button(
+                            onClick = onInstall,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("download_install_${task.appId}"),
+                        ) {
                             Icon(Icons.Rounded.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Install")
                         }
-                        IconButton(onClick = onRemove) {
+                        IconButton(
+                            onClick = onRemove,
+                            modifier = Modifier.testTag("download_remove_${task.appId}"),
+                        ) {
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete file")
                         }
                     }
                     DownloadStatus.CANCELLED -> {
-                        OutlinedButton(onClick = onResume, modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = onResume,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("download_retry_${task.appId}"),
+                        ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Download Again")
                         }
-                        IconButton(onClick = onRemove) {
+                        IconButton(
+                            onClick = onRemove,
+                            modifier = Modifier.testTag("download_remove_${task.appId}"),
+                        ) {
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove entry")
                         }
                     }

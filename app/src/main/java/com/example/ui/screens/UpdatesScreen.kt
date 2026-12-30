@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.InstallMobile
@@ -286,10 +287,17 @@ fun UpdatesListContent(
             }
         } else {
             items(updates, key = { it.app.id }) { entry ->
-                val matchingTask = downloads.firstOrNull {
-                    it.appId == entry.app.id ||
-                        (entry.app.packageName.isNotBlank() && it.packageName == entry.app.packageName)
-                }
+                val matchingTask = downloads
+                    .filter {
+                        it.status != DownloadStatus.CANCELLED &&
+                            (it.appId == entry.app.id ||
+                                (entry.app.packageName.isNotBlank() && it.packageName == entry.app.packageName))
+                    }
+                    .let { list ->
+                        list.firstOrNull { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED }
+                            ?: list.firstOrNull { it.status == DownloadStatus.PAUSED }
+                            ?: list.firstOrNull()
+                    }
                 UpdateEntryItemCard(
                     entry = entry,
                     matchingTask = matchingTask,
@@ -445,18 +453,30 @@ private fun UpdateEntryItemCard(
                     Text(
                         text = if (matchingTask.totalBytes > 0L) {
                             "${(matchingTask.progress * 100).toInt()}% • ${VersionUtils.formatBytes(matchingTask.downloadedBytes)}"
-                        } else "Downloading…",
+                        } else if (matchingTask.status == DownloadStatus.QUEUED) "Queued…" else "Downloading…",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onPause) {
+                        OutlinedButton(
+                            onClick = onPause,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("pause_update_${entry.app.id}"),
+                        ) {
                             Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Pause")
                         }
-                        OutlinedButton(onClick = onCancel) {
-                            Text("Cancel")
+                        OutlinedButton(
+                            onClick = onCancel,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("cancel_update_${entry.app.id}"),
+                        ) {
+                            Icon(Icons.Rounded.Cancel, contentDescription = null, modifier = Modifier.size(16.dp), tint = StatusDanger)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Cancel", color = StatusDanger)
                         }
                     }
                 }
@@ -486,6 +506,20 @@ private fun UpdateEntryItemCard(
                 }
             } else if (matchingTask?.status == DownloadStatus.PAUSED) {
                 Spacer(Modifier.height(10.dp))
+                if (matchingTask.totalBytes > 0L) {
+                    ZenqAnimatedProgressBar(progress = matchingTask.progress)
+                    Spacer(Modifier.height(4.dp))
+                }
+                Text(
+                    text = if (matchingTask.totalBytes > 0L) {
+                        "Paused • ${(matchingTask.progress * 100).toInt()}% (${VersionUtils.formatBytes(matchingTask.downloadedBytes)})"
+                    } else {
+                        "Paused • ${VersionUtils.formatBytes(matchingTask.downloadedBytes)}"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = StatusWarn,
+                )
+                Spacer(Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -494,16 +528,22 @@ private fun UpdateEntryItemCard(
                         onClick = onResume,
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp),
+                            .height(48.dp)
+                            .testTag("resume_update_${entry.app.id}"),
                     ) {
                         Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Resume")
                     }
-                    OutlinedButton(onClick = onIgnore, modifier = Modifier.height(48.dp)) {
-                        Icon(Icons.Rounded.NotificationsOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                    OutlinedButton(
+                        onClick = onCancel,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("cancel_paused_update_${entry.app.id}"),
+                    ) {
+                        Icon(Icons.Rounded.Cancel, contentDescription = null, modifier = Modifier.size(16.dp), tint = StatusDanger)
                         Spacer(Modifier.width(4.dp))
-                        Text("Ignore")
+                        Text("Cancel", color = StatusDanger)
                     }
                 }
             } else {

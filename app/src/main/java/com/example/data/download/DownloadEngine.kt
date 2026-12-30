@@ -11,16 +11,21 @@ import com.example.domain.DownloadTask
 import com.example.domain.VersionUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import okhttp3.Call
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
@@ -28,6 +33,7 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.coroutineContext
 
 class DownloadEngine(
     private val context: Context,
@@ -36,7 +42,10 @@ class DownloadEngine(
     private val onDownloadCompleted: suspend (DownloadTask) -> Unit = {},
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val taskLock = Any()
     private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val activeCalls = ConcurrentHashMap<String, Call>()
+    private val controlActions = ConcurrentHashMap<String, DownloadStatus>()
     private val _tasks = MutableStateFlow<List<DownloadTask>>(emptyList())
     val tasks: StateFlow<List<DownloadTask>> = _tasks.asStateFlow()
 
@@ -48,6 +57,9 @@ class DownloadEngine(
 
     @Volatile
     private var semaphore = Semaphore(2)
+
+    @Volatile
+    private var foregroundServiceActive = false
 
     private val downloadDir: File by lazy {
         val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "downloads")
@@ -72,7 +84,10 @@ class DownloadEngine(
                     fixed
                 } else task
             }
-            _tasks.value = restored
+            synchronized(taskLock) {
+                val existingIds = _tasks.value.mapTo(mutableSetOf()) { it.id }
+                _tasks.value = _tasks.value + restored.filter { it.id !in existingIds }
+            }
         }
     }
 
@@ -124,44 +139,90 @@ class DownloadEngine(
             expectedSha256 = expectedSha256.trim().lowercase(),
             iconUrl = iconUrl,
         )
+        controlActions.remove(task.id)
         upsertTask(task)
         startJob(task.id)
         return task
     }
 
     fun pause(taskId: String) {
-        activeJobs.remove(taskId)?.cancel()
-        val task = _tasks.value.firstOrNull { it.id == taskId } ?: return
-        if (task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.QUEUED) {
-            upsertTask(task.copy(status = DownloadStatus.PAUSED, speedBytesPerSec = 0L))
-            refreshNotification()
+        val shouldAbort = synchronized(taskLock) {
+            val task = _tasks.value.firstOrNull { it.id == taskId } ?: return
+            if (task.status != DownloadStatus.DOWNLOADING && task.status != DownloadStatus.QUEUED) {
+                return
+            }
+            controlActions[taskId] = DownloadStatus.PAUSED
+            val bytesOnDisk = File(task.filePath).takeIf { it.exists() }?.length() ?: task.downloadedBytes
+            val updated = task.copy(
+                status = DownloadStatus.PAUSED,
+                downloadedBytes = maxOf(task.downloadedBytes, bytesOnDisk),
+                speedBytesPerSec = 0L,
+                errorMessage = null,
+            )
+            replaceTaskLocked(updated)
+            updated
         }
+        scope.launch { runCatching { downloadDao.upsert(shouldAbort.toEntity()) } }
+        activeCalls.remove(taskId)?.cancel()
+        activeJobs.remove(taskId)?.cancel()
+        refreshNotification()
     }
 
     fun resume(taskId: String) {
-        val task = _tasks.value.firstOrNull { it.id == taskId } ?: return
-        if (task.status == DownloadStatus.PAUSED || task.status == DownloadStatus.FAILED || task.status == DownloadStatus.CANCELLED) {
-            upsertTask(task.copy(status = DownloadStatus.QUEUED, errorMessage = null, speedBytesPerSec = 0L))
-            startJob(taskId)
+        val queuedTask = synchronized(taskLock) {
+            val task = _tasks.value.firstOrNull { it.id == taskId } ?: return
+            if (task.status != DownloadStatus.PAUSED &&
+                task.status != DownloadStatus.FAILED &&
+                task.status != DownloadStatus.CANCELLED
+            ) {
+                return
+            }
+            controlActions.remove(taskId)
+            val updated = task.copy(
+                status = DownloadStatus.QUEUED,
+                errorMessage = null,
+                speedBytesPerSec = 0L,
+            )
+            replaceTaskLocked(updated)
+            updated
         }
+        scope.launch { runCatching { downloadDao.upsert(queuedTask.toEntity()) } }
+        startJob(taskId)
     }
 
     fun cancel(taskId: String) {
+        val cancelledTask = synchronized(taskLock) {
+            val task = _tasks.value.firstOrNull { it.id == taskId } ?: return
+            controlActions[taskId] = DownloadStatus.CANCELLED
+            val updated = task.copy(
+                status = DownloadStatus.CANCELLED,
+                speedBytesPerSec = 0L,
+                downloadedBytes = 0L,
+                errorMessage = null,
+            )
+            replaceTaskLocked(updated)
+            updated
+        }
+        scope.launch { runCatching { downloadDao.upsert(cancelledTask.toEntity()) } }
+        activeCalls.remove(taskId)?.cancel()
         activeJobs.remove(taskId)?.cancel()
-        val task = _tasks.value.firstOrNull { it.id == taskId } ?: return
-        runCatching { File(task.filePath).delete() }
-        upsertTask(task.copy(status = DownloadStatus.CANCELLED, speedBytesPerSec = 0L, downloadedBytes = 0L))
+        runCatching { File(cancelledTask.filePath).delete() }
         refreshNotification()
     }
 
     fun remove(taskId: String) {
+        controlActions[taskId] = DownloadStatus.CANCELLED
+        activeCalls.remove(taskId)?.cancel()
         activeJobs.remove(taskId)?.cancel()
-        val task = _tasks.value.firstOrNull { it.id == taskId }
+        val task = synchronized(taskLock) {
+            val found = _tasks.value.firstOrNull { it.id == taskId }
+            _tasks.value = _tasks.value.filterNot { it.id == taskId }
+            found
+        }
         if (task != null) {
             runCatching { File(task.filePath).delete() }
         }
-        _tasks.value = _tasks.value.filterNot { it.id == taskId }
-        scope.launch { downloadDao.delete(taskId) }
+        scope.launch { runCatching { downloadDao.delete(taskId) } }
         refreshNotification()
     }
 
@@ -170,7 +231,14 @@ class DownloadEngine(
             it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.PAUSED
         }
         _tasks.value = keep
-        scope.launch { downloadDao.clearHistory() }
+        scope.launch { runCatching { downloadDao.clearHistory() } }
+    }
+
+    fun shutdown() {
+        activeCalls.values.forEach { runCatching { it.cancel() } }
+        activeCalls.clear()
+        activeJobs.clear()
+        scope.cancel()
     }
 
     fun totalDownloadedSizeBytes(): Long {
@@ -188,26 +256,48 @@ class DownloadEngine(
     }
 
     private fun startJob(taskId: String) {
-        if (activeJobs.containsKey(taskId)) return
-        val job = scope.launch {
-            semaphore.withPermit {
-                val initial = _tasks.value.firstOrNull { it.id == taskId } ?: return@withPermit
-                if (wifiOnly && !isOnUnmeteredNetwork()) {
-                    upsertTask(
-                        initial.copy(
-                            status = DownloadStatus.PAUSED,
-                            errorMessage = "Waiting for Wi-Fi (enabled in Settings).",
-                            speedBytesPerSec = 0L,
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val myJob = coroutineContext[Job]
+            try {
+                semaphore.withPermit {
+                    val requestedAction = controlActions[taskId]
+                    val initial = _tasks.value.firstOrNull { it.id == taskId } ?: return@withPermit
+                    if (requestedAction == DownloadStatus.PAUSED ||
+                        requestedAction == DownloadStatus.CANCELLED ||
+                        initial.status != DownloadStatus.QUEUED
+                    ) {
+                        return@withPermit
+                    }
+                    if (wifiOnly && !isOnUnmeteredNetwork()) {
+                        upsertTask(
+                            initial.copy(
+                                status = DownloadStatus.PAUSED,
+                                errorMessage = "Waiting for Wi-Fi (enabled in Settings).",
+                                speedBytesPerSec = 0L,
+                            )
                         )
-                    )
-                    return@withPermit
+                        return@withPermit
+                    }
+                    executeDownload(initial)
                 }
-                executeDownload(initial)
+            } finally {
+                if (myJob != null) {
+                    activeJobs.remove(taskId, myJob)
+                } else {
+                    activeJobs.remove(taskId)
+                }
+                refreshNotification()
             }
-            activeJobs.remove(taskId)
-            refreshNotification()
         }
-        activeJobs[taskId] = job
+        val previous = activeJobs.putIfAbsent(taskId, job)
+        if (previous != null && previous.isActive) {
+            job.cancel()
+            return
+        }
+        if (previous != null) {
+            activeJobs[taskId] = job
+        }
+        job.start()
         refreshNotification()
     }
 
@@ -221,11 +311,22 @@ class DownloadEngine(
             reqBuilder.header("Range", "bytes=$existingBytes-")
         }
 
+        if (controlActions[initial.id] != null) return
         upsertTask(initial.copy(status = DownloadStatus.DOWNLOADING, downloadedBytes = existingBytes, errorMessage = null))
         refreshNotification()
 
+        val call = networkClient.downloadClient.newCall(reqBuilder.build())
+        activeCalls[initial.id] = call
+        if (controlActions[initial.id] != null || !coroutineContext.isActive) {
+            activeCalls.remove(initial.id, call)
+            return
+        }
+
         try {
-            networkClient.downloadClient.newCall(reqBuilder.build()).execute().use { response ->
+            call.execute().use { response ->
+                coroutineContext.ensureActive()
+                if (controlActions[initial.id] != null) return
+
                 val code = response.code
                 val isResumeAccepted = code == 206 && existingBytes > 0L
                 if (!response.isSuccessful && code != 206) {
@@ -251,9 +352,10 @@ class DownloadEngine(
                 body.byteStream().use { input ->
                     FileOutputStream(file, isResumeAccepted).use { output ->
                         val buffer = ByteArray(16 * 1024)
-                        while (true) {
+                        while (coroutineContext.isActive && controlActions[initial.id] == null) {
                             val read = input.read(buffer)
                             if (read == -1) break
+                            if (!coroutineContext.isActive || controlActions[initial.id] != null) break
                             output.write(buffer, 0, read)
                             downloaded += read
 
@@ -264,6 +366,9 @@ class DownloadEngine(
                                 lastEmitTime = now
                                 lastEmitBytes = downloaded
                                 val current = _tasks.value.firstOrNull { it.id == initial.id } ?: break
+                                if (current.status != DownloadStatus.DOWNLOADING || controlActions[initial.id] != null) {
+                                    break
+                                }
                                 upsertTask(
                                     current.copy(
                                         status = DownloadStatus.DOWNLOADING,
@@ -278,6 +383,28 @@ class DownloadEngine(
                         }
                         output.flush()
                     }
+                }
+
+                val requestedAction = controlActions[initial.id]
+                val latestStatus = _tasks.value.firstOrNull { it.id == initial.id }?.status
+                if (requestedAction == DownloadStatus.CANCELLED || latestStatus == DownloadStatus.CANCELLED) {
+                    runCatching { file.delete() }
+                    return
+                }
+                if (requestedAction == DownloadStatus.PAUSED || latestStatus == DownloadStatus.PAUSED || !coroutineContext.isActive) {
+                    val current = _tasks.value.firstOrNull { it.id == initial.id } ?: initial
+                    val finalLen = file.takeIf { it.exists() }?.length() ?: downloaded
+                    upsertTask(
+                        current.copy(
+                            status = DownloadStatus.PAUSED,
+                            downloadedBytes = finalLen,
+                            totalBytes = totalBytes,
+                            speedBytesPerSec = 0L,
+                            errorMessage = null,
+                        ),
+                        allowOverrideControl = true,
+                    )
+                    return
                 }
 
                 if (downloaded < 256L) {
@@ -297,6 +424,7 @@ class DownloadEngine(
                         "SHA-256 verification failed! Expected ${initial.expectedSha256.take(12)}…, got ${sha256.take(12)}…."
                     )
                 }
+                if (controlActions[initial.id] != null) return
                 val completed = (_tasks.value.firstOrNull { it.id == initial.id } ?: initial).copy(
                     status = DownloadStatus.COMPLETED,
                     downloadedBytes = file.length(),
@@ -309,8 +437,12 @@ class DownloadEngine(
                 onDownloadCompleted(completed)
             }
         } catch (e: CancellationException) {
+            handleInterruptedState(initial.id, file)
             throw e
         } catch (e: Exception) {
+            if (handleInterruptedState(initial.id, file)) {
+                return
+            }
             val current = _tasks.value.firstOrNull { it.id == initial.id } ?: initial
             upsertTask(
                 current.copy(
@@ -320,15 +452,64 @@ class DownloadEngine(
                     errorMessage = e.localizedMessage ?: "Download interrupted",
                 )
             )
+        } finally {
+            activeCalls.remove(initial.id, call)
+            val requestedAction = controlActions[initial.id]
+            val latestStatus = _tasks.value.firstOrNull { it.id == initial.id }?.status
+            if (requestedAction == DownloadStatus.CANCELLED || latestStatus == DownloadStatus.CANCELLED) {
+                runCatching { file.delete() }
+            }
+        }
+    }
+
+    private fun handleInterruptedState(taskId: String, file: File): Boolean {
+        val action = controlActions[taskId]
+        val current = _tasks.value.firstOrNull { it.id == taskId }
+        return when {
+            action == DownloadStatus.CANCELLED || current?.status == DownloadStatus.CANCELLED -> {
+                runCatching { file.delete() }
+                if (current != null) {
+                    upsertTask(
+                        current.copy(
+                            status = DownloadStatus.CANCELLED,
+                            downloadedBytes = 0L,
+                            speedBytesPerSec = 0L,
+                            errorMessage = null,
+                        ),
+                        allowOverrideControl = true,
+                    )
+                }
+                true
+            }
+            action == DownloadStatus.PAUSED || current?.status == DownloadStatus.PAUSED -> {
+                val finalLen = file.takeIf { it.exists() }?.length() ?: (current?.downloadedBytes ?: 0L)
+                if (current != null) {
+                    upsertTask(
+                        current.copy(
+                            status = DownloadStatus.PAUSED,
+                            downloadedBytes = maxOf(current.downloadedBytes, finalLen),
+                            speedBytesPerSec = 0L,
+                            errorMessage = null,
+                        ),
+                        allowOverrideControl = true,
+                    )
+                }
+                true
+            }
+            else -> false
         }
     }
 
     private fun refreshNotification() {
         val active = _tasks.value.filter { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED }
         if (active.isEmpty()) {
-            DownloadForegroundService.stop(context)
+            if (foregroundServiceActive) {
+                foregroundServiceActive = false
+                DownloadForegroundService.stop(context)
+            }
             return
         }
+        foregroundServiceActive = true
         val lead = active.first()
         val pct = if (lead.totalBytes > 0L) (lead.progress * 100).toInt() else -1
         val sub = buildString {
@@ -375,13 +556,30 @@ class DownloadEngine(
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
 
-    private fun upsertTask(task: DownloadTask, persistToDb: Boolean = true) {
+    private fun replaceTaskLocked(task: DownloadTask) {
         val current = _tasks.value.toMutableList()
         val idx = current.indexOfFirst { it.id == task.id }
         if (idx >= 0) current[idx] = task else current.add(0, task)
         _tasks.value = current
+    }
+
+    private fun upsertTask(
+        task: DownloadTask,
+        persistToDb: Boolean = true,
+        allowOverrideControl: Boolean = false,
+    ) {
+        synchronized(taskLock) {
+            val control = controlActions[task.id]
+            if (!allowOverrideControl &&
+                (control == DownloadStatus.PAUSED || control == DownloadStatus.CANCELLED) &&
+                task.status != control
+            ) {
+                return
+            }
+            replaceTaskLocked(task)
+        }
         if (persistToDb) {
-            scope.launch { downloadDao.upsert(task.toEntity()) }
+            scope.launch { runCatching { downloadDao.upsert(task.toEntity()) } }
         }
     }
 

@@ -1,46 +1,77 @@
-# ZENQ STORE
+<div align="center">
+  <img src="app/src/main/res/drawable/zenq_icon_fg_1798626827065.jpg" width="96" alt="ZENQ STORE App Icon" />
 
-**ZENQ STORE** (`com.zenq.store`) is a native Kotlin & Jetpack Compose Android storefront for open-source Android applications, derived from **Orion Store** architecture and catalogue processing with independent **ZENQ** branding, live forge release resolution, persistent update tracking, and CI automation.
+  <h1>ZENQ STORE</h1>
 
-### Download Latest APK
+  <p><strong>Your Open-Source Android App Store, Direct from the Source</strong></p>
 
-- **[Download Current APK (`ZENQ-STORE-latest.apk`)](https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases/latest/download/ZENQ-STORE-latest.apk)** — always points to the newest APK automatically built from the latest push to `main`.
-- **[View Latest Release & Checksums](https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases/latest)**
+  <p>
+    Discover, verify, download, and update open-source Android apps straight from GitHub, GitLab, and Codeberg —
+    with live ABI matching, SHA-256 verification, companion dependency detection, Sentinel APK scanning, and Orbit tracking.
+  </p>
+
+  <p>
+    <a href="https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases/latest/download/Zenq-Store-latest.apk">
+      <img src="https://img.shields.io/badge/DOWNLOAD-LATEST%20APK-7C3AED?style=for-the-badge&logo=android&logoColor=white" alt="Download Latest APK" />
+    </a>
+    <a href="https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases">
+      <img src="https://img.shields.io/badge/RELEASES-HISTORY-10B981?style=for-the-badge&logo=github&logoColor=white" alt="Complete Release History" />
+    </a>
+    <a href="https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/actions">
+      <img src="https://img.shields.io/badge/CI-GITHUB%20ACTIONS-2563EB?style=for-the-badge&logo=githubactions&logoColor=white" alt="GitHub Actions CI" />
+    </a>
+  </p>
+
+  <p>
+    <img src="https://img.shields.io/badge/Android-7.0%2B%20(API%2024)-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 7.0+" />
+    <img src="https://img.shields.io/badge/Kotlin-2.x-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.x" />
+    <img src="https://img.shields.io/badge/UI-Jetpack%20Compose%20%2B%20M3-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose + M3" />
+    <img src="https://img.shields.io/badge/License-GPL--3.0-F59E0B?style=flat-square" alt="GPL-3.0" />
+    <img src="https://img.shields.io/badge/Package-com.zenq.store-6366F1?style=flat-square" alt="com.zenq.store" />
+  </p>
+
+  <br />
+
+  <img src="app/src/main/res/drawable/img_zenq_hero_1798626828051.jpg" width="760" alt="ZENQ STORE Hero Banner" />
+</div>
 
 ---
 
-## Key Features
+### Download ZENQ STORE
 
-- **Live Open-Source Catalogue (`Orion-Data`)**: Syncs apps, star counts, storefront spotlights, curated bundles, and release notes directly from public data sources (`GitHub`, `GitLab`, `Codeberg`, and verified direct APK mirrors) with smart Room caching.
-- **ZENQ Icon Engine (`ZenqIconEngine`)**: Supports SVG, PNG, WebP, GIF, and inline base64 data URIs with ordered upstream fallback chains, Wikimedia/GitHub blob normalization, and connectivity-aware retries.
-- **Latest-Version Downloads & Home Quick Actions**:
-  - Live upstream resolution compares GitHub, GitLab, and Codeberg releases to pick the newest stable non-prerelease version matching the device ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `universal`).
-  - Strictly filters out source archives and checksum files; verifies SHA-256 checksums when provided by upstream releases.
-  - Every Home discovery card features live action states (`Download` / `Download Latest`, live `%` progress, `Install`, `Open`, `Update`, `Retry`) plus duplicate-download protection and companion dependency warnings.
-- **Persistent Installed-App Update Tracking & Notifications**:
-  - Tracks apps installed via ZENQ's `PackageInstaller` upon verified `STATUS_SUCCESS`, plus best-effort matching for externally installed apps against the catalogue.
-  - Automatic checks run on launch, app resume (cooldown-throttled), manual refresh, post-install, and periodically via `WorkManager` (`UpdateWorker`, every 6 hours on connected networks).
-  - Dedicated **`Updates`** screen & shared **`My Apps → Updates`** tab showing last-checked time, inline download/install progress, `Update All`, per-app `Update` / `Ignore`, and Android notification actions (`Update`, `Later`, `Update All`) on channel `zenq_updates`.
-- **Companion Dependency Awareness**: Detects and offers one-tap upstream companion installs for **MicroG-RE**, **ReVanced GmsCore**, and **Shizuku**.
-- **Orbit Tracker**: Follow arbitrary GitHub, GitLab, and Codeberg repositories with Obtainium JSON import/export support.
-- **Sentinel Security**: Inspects local & downloaded APKs for SHA-256/SHA-1 hashes, signing certificates, manifest permissions, risk scores, and optional user-supplied VirusTotal API v3 lookups.
-- **Power Ecosystems & Extras**: Built-in `awesome-shizuku` catalogue, read-only Magisk Alt Repo browser, Shizuku / Dhizuku / Wireless ADB environment inspector, custom local bundles, Material 3 Expressive themes & palettes, Lottie feedback, Dino Run mini-game, and Gemini AI Discovery Assistant via Firebase AI Logic.
+- **[Download ZENQ STORE (`Zenq-Store-latest.apk`)](https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases/latest/download/Zenq-Store-latest.apk)** — Always resolves to the newest APK built from the latest passing commit on `main`.
+- **[Complete Release History & Checksums](https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases)** — Browse all historical versioned releases and SHA-256 verification manifests.
+
+---
+
+## What You Can Do with ZENQ STORE
+
+| Capability | Experience | Status |
+| :--- | :--- | :--- |
+| **Live Open-Source Catalogue** | Syncs curated `Orion-Data` apps, star counts, categories, spotlights, and release notes across GitHub, GitLab, Codeberg, and jsDelivr mirrors | Available |
+| **Live Upstream Resolution** | Resolves stable releases per forge, selects the exact compatible ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `universal`), and verifies SHA-256 | Available |
+| **Resumable Download Manager** | Multi-queue `DownloadEngine` with instant Pause, Resume (`Range` HTTP 206), Cancel cleanup, and foreground notification progress | Available |
+| **Persistent Update Centre** | Tracks ZENQ-installed & catalogue-matched apps, checks updates via `WorkManager`, and supports `Update All` + auto-fetch & install | Available |
+| **Companion Dependency Guard** | Detects and one-tap installs required companions such as **MicroG-RE**, **ReVanced GmsCore**, and **Shizuku** | Available |
+| **Sentinel Security Scanner** | Inspects APKs for SHA-256/SHA-1 hashes, signing certs, manifest permissions, risk scores, and optional VirusTotal v3 checks | Available |
+| **Orbit Repository Tracker** | Follow arbitrary GitHub, GitLab, and Codeberg repos with Obtainium JSON import/export | Available |
+| **AI Discovery Assistant** | Built-in app discovery assistant powered by Firebase AI Logic | Available |
 
 ---
 
 ## Project Structure
 
 ```text
-├── .github/workflows/android-build.yml   # CI build, test, APK artifacts & tagged releases
+├── .github/workflows/android-build.yml   # CI build, tests, APK signing & latest/versioned releases
 ├── app/
-│   ├── build.gradle.kts                  # App module dependencies & signing config
+│   ├── build.gradle.kts                  # App module dependencies, dynamic versioning & signing config
 │   ├── google-services.json              # Firebase project configuration
 │   └── src/
 │       ├── main/java/com/example/
 │       │   ├── MainActivity.kt           # Edge-to-edge host, nav dock/rail & deep links
 │       │   ├── branding/BrandConfig.kt   # ZENQ STORE identity constants
 │       │   ├── data/
-│       │   │   ├── download/             # DownloadEngine with resume, deduplication & SHA-256 check
+│       │   │   ├── download/             # DownloadEngine with HTTP Range resume, pause/cancel & SHA-256
 │       │   │   ├── local/                # Room database (v4), DAOs & DataStore preferences
 │       │   │   ├── network/              # ForgeReleaseResolver & CatalogueRepository
 │       │   │   ├── orion/                # OrionCatalogProcessor & search/filter scoring
@@ -60,7 +91,7 @@
 
 ### Prerequisites
 - **JDK 21** (Eclipse Temurin recommended)
-- **Android SDK** (compileSdk / targetSdk `37`, minSdk `24`)
+- **Android SDK** (`compileSdk` / `targetSdk 37`, `minSdk 24`)
 
 ### Commands
 
@@ -79,21 +110,31 @@
 - Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`
 - Test reports: `app/build/reports/tests/testDebugUnitTest/index.html`
 
-> **Note:** Local builds use a non-committed `debug.keystore` at the repository root (generated automatically by AI Studio or `keytool` in CI). Never commit `.env`, `local.properties`, `*.keystore`, or `*.jks` files.
+> **Note:** Local builds use a non-committed `debug.keystore` at the repository root. Never commit `.env`, `local.properties`, `*.keystore`, or `*.jks` files.
 
 ---
 
 ## GitHub Actions CI & Release Signing
 
-`.github/workflows/android-build.yml` runs on every push/PR to `main`/`master`, manual dispatch, and `v*` tags:
-1. Validates Gradle setup & compiles Debug Kotlin (`:app:compileDebugKotlin`)
-2. Runs full JVM & Robolectric test suites (`./gradlew test`, `./gradlew :app:testDebugUnitTest`)
-3. Generates an ephemeral CI `debug.keystore` (ignored by Git) and builds `app-debug.apk`
-4. Conditionally builds a signed Release APK (`:app:assembleRelease`) when all three repository secrets are configured:
-   - `RELEASE_KEYSTORE_BASE64`: Base64-encoded upload `.jks` keystore (`upload` alias)
-   - `STORE_PASSWORD`: Keystore password
-   - `KEY_PASSWORD`: Key alias password
-5. Uploads `ZENQ-STORE-latest.apk`, versioned APKs, and `SHA256SUMS.txt` both as workflow artifacts and directly into the repository's **Latest** GitHub Release on every push to `main`/`master`, `v*` tags, and manual dispatch.
+`.github/workflows/android-build.yml` runs on every push/PR to `main`, manual `workflow_dispatch`, and `v*` tags:
+
+1. Computes a strictly increasing monotonic `versionCode` (always greater than any previously published GitHub Release) and `versionName` (`1.0.<versionCode>`).
+2. Validates Gradle and compiles Debug Kotlin (`:app:compileDebugKotlin`).
+3. Runs all JVM unit and Robolectric tests (`./gradlew test`, `./gradlew :app:testDebugUnitTest`) — publishing is blocked if any check fails.
+4. Decodes your release keystore from GitHub Secrets (when configured) into a temporary file, assembles & signs the release APK (`:app:assembleRelease`), verifies the signature with `apksigner`, and immediately deletes the temporary keystore.
+5. Publishes:
+   - An immutable historical release (`v<version>`) preserved in [Releases](https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases).
+   - A rolling `latest` release marked **Latest** containing `Zenq-Store-latest.apk` so `releases/latest/download/Zenq-Store-latest.apk` always downloads the newest passing build.
+
+### Required GitHub Repository Secrets
+
+Configure these under **Settings → Secrets and variables → Actions** in GitHub:
+
+| Secret Name | Purpose |
+| :--- | :--- |
+| `RELEASE_KEYSTORE_BASE64` | Base64-encoded `.jks` release keystore containing the `upload` key alias |
+| `STORE_PASSWORD` | Password for the `.jks` keystore file |
+| `KEY_PASSWORD` | Password for the `upload` key alias inside the keystore |
 
 ---
 

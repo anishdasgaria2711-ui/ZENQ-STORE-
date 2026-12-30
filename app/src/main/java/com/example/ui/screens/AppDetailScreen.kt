@@ -61,6 +61,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -153,9 +154,15 @@ fun AppDetailScreen(
     var previewScreenshotIndex by remember(app.id) { mutableStateOf<Int?>(null) }
 
     val activeTaskForApp = remember(downloads, app.id, app.packageName) {
-        downloads.firstOrNull {
-            it.appId == app.id || (app.packageName.isNotBlank() && it.packageName == app.packageName)
+        val matching = downloads.filter {
+            it.status != DownloadStatus.CANCELLED &&
+                (it.appId == app.id || (app.packageName.isNotBlank() && it.packageName == app.packageName))
         }
+        matching.firstOrNull {
+            it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED
+        } ?: matching.firstOrNull {
+            it.status == DownloadStatus.PAUSED
+        } ?: matching.firstOrNull()
     }
 
     val missingRequiredDeps = remember(dependencies) {
@@ -350,7 +357,8 @@ fun AppDetailScreen(
             if (dependencies.isNotEmpty()) {
                 items(dependencies, key = { "dep_${it.rule.id}" }) { dep ->
                     val depTask = downloads.firstOrNull {
-                        it.appId == "dep_${dep.rule.id}" || it.packageName == dep.rule.packageName
+                        it.status != DownloadStatus.CANCELLED &&
+                            (it.appId == "dep_${dep.rule.id}" || it.packageName == dep.rule.packageName)
                     }
                     DependencyWarningCard(
                         dep = dep,
@@ -1182,13 +1190,25 @@ private fun InlineDownloadStatusPanel(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                FilledTonalButton(onClick = onPause, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                FilledTonalButton(
+                                    onClick = onPause,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("inline_pause_${task.appId}"),
+                                ) {
                                     Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("Pause")
                                 }
-                                IconButton(onClick = onCancel) {
+                                IconButton(
+                                    onClick = onCancel,
+                                    modifier = Modifier.testTag("inline_cancel_${task.appId}"),
+                                ) {
                                     Icon(Icons.Rounded.Cancel, contentDescription = "Cancel", tint = StatusDanger)
                                 }
                             }
@@ -1201,12 +1221,23 @@ private fun InlineDownloadStatusPanel(
                             color = if (status == DownloadStatus.FAILED) StatusDanger else StatusWarn,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = onResume, modifier = Modifier.weight(1f)) {
+                            Button(
+                                onClick = onResume,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("inline_resume_${task.appId}"),
+                            ) {
                                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(if (status == DownloadStatus.FAILED) "Retry" else "Resume")
                             }
-                            OutlinedButton(onClick = onCancel) {
+                            OutlinedButton(
+                                onClick = onCancel,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("inline_cancel_${task.appId}"),
+                            ) {
                                 Text("Cancel")
                             }
                         }

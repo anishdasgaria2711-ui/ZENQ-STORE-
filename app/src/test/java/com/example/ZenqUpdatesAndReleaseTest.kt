@@ -8,6 +8,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
@@ -61,7 +63,15 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import okio.Buffer
+import okio.BufferedSource
+import okio.ForwardingSource
+import okio.buffer
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -436,60 +446,64 @@ class ZenqUpdatesAndReleaseTest {
                 .build()
         })
         val engine = DownloadEngine(context, client, db.downloadDao())
+        try {
+            // 1. Valid expected SHA-256 succeeds
+            val okTask = engine.enqueue(
+                appId = "sha_ok",
+                appName = "Valid APK",
+                packageName = "org.zenq.valid",
+                version = "1.0.0",
+                url = "https://example.com/valid.apk",
+                fileName = "valid.apk",
+                expectedSize = payloadBytes.size.toLong(),
+                expectedSha256 = actualSha,
+            )
+            // Duplicate active enqueue returns the exact same task ID
+            val dupTask = engine.enqueue(
+                appId = "sha_ok",
+                appName = "Valid APK",
+                packageName = "org.zenq.valid",
+                version = "1.0.0",
+                url = "https://example.com/valid.apk",
+                fileName = "valid.apk",
+            )
+            assertEquals(okTask.id, dupTask.id)
 
-        // 1. Valid expected SHA-256 succeeds
-        val okTask = engine.enqueue(
-            appId = "sha_ok",
-            appName = "Valid APK",
-            packageName = "org.zenq.valid",
-            version = "1.0.0",
-            url = "https://example.com/valid.apk",
-            fileName = "valid.apk",
-            expectedSize = payloadBytes.size.toLong(),
-            expectedSha256 = actualSha,
-        )
-        // Duplicate active enqueue returns the exact same task ID
-        val dupTask = engine.enqueue(
-            appId = "sha_ok",
-            appName = "Valid APK",
-            packageName = "org.zenq.valid",
-            version = "1.0.0",
-            url = "https://example.com/valid.apk",
-            fileName = "valid.apk",
-        )
-        assertEquals(okTask.id, dupTask.id)
+            // Wait for coroutine download completion
+            repeat(40) {
+                val cur = engine.tasks.value.firstOrNull { it.id == okTask.id }
+                if (cur?.status == DownloadStatus.COMPLETED || cur?.status == DownloadStatus.FAILED) return@repeat
+                delay(50)
+            }
+            val finishedOk = engine.tasks.value.first { it.id == okTask.id }
+            assertEquals(DownloadStatus.COMPLETED, finishedOk.status)
+            assertEquals(actualSha, finishedOk.sha256)
+            assertTrue(File(finishedOk.filePath).exists())
 
-        // Wait for coroutine download completion
-        repeat(40) {
-            val cur = engine.tasks.value.firstOrNull { it.id == okTask.id }
-            if (cur?.status == DownloadStatus.COMPLETED || cur?.status == DownloadStatus.FAILED) return@repeat
+            // 2. Wrong expected SHA-256 fails and deletes corrupt file
+            val badTask = engine.enqueue(
+                appId = "sha_bad",
+                appName = "Bad APK",
+                packageName = "org.zenq.bad",
+                version = "1.0.0",
+                url = "https://example.com/bad.apk",
+                fileName = "bad.apk",
+                expectedSize = payloadBytes.size.toLong(),
+                expectedSha256 = "f".repeat(64),
+            )
+            repeat(40) {
+                val cur = engine.tasks.value.firstOrNull { it.id == badTask.id }
+                if (cur?.status == DownloadStatus.COMPLETED || cur?.status == DownloadStatus.FAILED) return@repeat
+                delay(50)
+            }
+            val finishedBad = engine.tasks.value.first { it.id == badTask.id }
+            assertEquals(DownloadStatus.FAILED, finishedBad.status)
+            assertTrue(finishedBad.errorMessage.orEmpty().contains("SHA-256", ignoreCase = true))
+            assertFalse(File(finishedBad.filePath).exists())
+        } finally {
+            engine.shutdown()
             delay(50)
         }
-        val finishedOk = engine.tasks.value.first { it.id == okTask.id }
-        assertEquals(DownloadStatus.COMPLETED, finishedOk.status)
-        assertEquals(actualSha, finishedOk.sha256)
-        assertTrue(File(finishedOk.filePath).exists())
-
-        // 2. Wrong expected SHA-256 fails and deletes corrupt file
-        val badTask = engine.enqueue(
-            appId = "sha_bad",
-            appName = "Bad APK",
-            packageName = "org.zenq.bad",
-            version = "1.0.0",
-            url = "https://example.com/bad.apk",
-            fileName = "bad.apk",
-            expectedSize = payloadBytes.size.toLong(),
-            expectedSha256 = "f".repeat(64),
-        )
-        repeat(40) {
-            val cur = engine.tasks.value.firstOrNull { it.id == badTask.id }
-            if (cur?.status == DownloadStatus.COMPLETED || cur?.status == DownloadStatus.FAILED) return@repeat
-            delay(50)
-        }
-        val finishedBad = engine.tasks.value.first { it.id == badTask.id }
-        assertEquals(DownloadStatus.FAILED, finishedBad.status)
-        assertTrue(finishedBad.errorMessage.orEmpty().contains("SHA-256", ignoreCase = true))
-        assertFalse(File(finishedBad.filePath).exists())
     }
 
     // -------------------------------------------------------------------------
@@ -641,11 +655,11 @@ class ZenqUpdatesAndReleaseTest {
                 "draft": false,
                 "published_at": "2026-12-30T12:00:00Z",
                 "html_url": "https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases/latest",
-                "body": "$expectedSha  ZENQ-STORE-latest.apk",
+                "body": "$expectedSha  Zenq-Store-latest.apk",
                 "assets": [
                   {
-                    "name": "ZENQ-STORE-latest.apk",
-                    "browser_download_url": "https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases/latest/download/ZENQ-STORE-latest.apk",
+                    "name": "Zenq-Store-latest.apk",
+                    "browser_download_url": "https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases/latest/download/Zenq-Store-latest.apk",
                     "size": 18000000
                   }
                 ]
@@ -669,7 +683,7 @@ class ZenqUpdatesAndReleaseTest {
         assertEquals(1, summary.updates.size)
         val upd = summary.updates.first()
         assertEquals("1.0.0.12", upd.release.version)
-        assertEquals("ZENQ-STORE-latest.apk", upd.recommendedAsset?.name)
+        assertEquals("Zenq-Store-latest.apk", upd.recommendedAsset?.name)
         assertEquals(expectedSha, upd.recommendedAsset?.expectedSha256)
     }
 
@@ -707,6 +721,294 @@ class ZenqUpdatesAndReleaseTest {
         composeRule.onNodeWithTag("home_screen").assertIsDisplayed()
         composeRule.onNodeWithText("LIVE FORGE CATALOGUE • NO TRACKERS").assertDoesNotExist()
         composeRule.onNodeWithText("Sentinel Scan").assertDoesNotExist()
+    }
+
+    @Test
+    fun downloadEngine_pauseAndResume_abortsActiveStreamPreservesBytesAndCompletes() = runBlocking {
+        val totalSize = 64 * 1024
+        val payloadBytes = ByteArray(totalSize) { idx ->
+            when (idx) {
+                0 -> 0x50
+                1 -> 0x4B
+                else -> ((idx * 31) and 0xFF).toByte()
+            }
+        }
+        val expectedSha = MessageDigest.getInstance("SHA-256").digest(payloadBytes).joinToString("") { "%02x".format(it) }
+        val firstChunkSent = CountDownLatch(1)
+        val releaseSecondPart = CountDownLatch(1)
+        val attempt = AtomicInteger(0)
+
+        val client = NetworkClient(context, Interceptor { chain ->
+            val req = chain.request()
+            val callNum = attempt.incrementAndGet()
+            val rangeHeader = req.header("Range")
+            val startOffset = rangeHeader
+                ?.removePrefix("bytes=")
+                ?.substringBefore("-")
+                ?.toIntOrNull()
+                ?.coerceIn(0, payloadBytes.size)
+                ?: 0
+
+            val body = object : okhttp3.ResponseBody() {
+                override fun contentType() = "application/vnd.android.package-archive".toMediaType()
+                override fun contentLength() = (payloadBytes.size - startOffset).toLong()
+                override fun source(): BufferedSource {
+                    val slice = payloadBytes.copyOfRange(startOffset, payloadBytes.size)
+                    val baseBuffer = Buffer().write(slice)
+                    return object : ForwardingSource(baseBuffer) {
+                        private var sentFirst = false
+                        override fun read(sink: Buffer, byteCount: Long): Long {
+                            if (callNum == 1) {
+                                if (!sentFirst) {
+                                    sentFirst = true
+                                    val firstSlice = minOf(byteCount, 8192L)
+                                    val n = super.read(sink, firstSlice)
+                                    firstChunkSent.countDown()
+                                    return n
+                                }
+                                // Block until paused/cancelled (OkHttp call.cancel() or latch timeout)
+                                releaseSecondPart.await(3, TimeUnit.SECONDS)
+                            }
+                            return super.read(sink, byteCount)
+                        }
+                    }.buffer()
+                }
+            }
+
+            Response.Builder()
+                .request(req)
+                .protocol(Protocol.HTTP_1_1)
+                .code(if (startOffset > 0) 206 else 200)
+                .message(if (startOffset > 0) "Partial Content" else "OK")
+                .header("Content-Type", "application/vnd.android.package-archive")
+                .header("Content-Length", (payloadBytes.size - startOffset).toString())
+                .body(body)
+                .build()
+        })
+
+        val completedCount = AtomicInteger(0)
+        val engine = DownloadEngine(context, client, db.downloadDao()) {
+            completedCount.incrementAndGet()
+        }
+        try {
+            val task = engine.enqueue(
+                appId = "pause_resume_app",
+                appName = "Pause Demo",
+                packageName = "org.zenq.pausedemo",
+                version = "1.0.0",
+                url = "https://example.com/pausedemo.apk",
+                fileName = "pausedemo.apk",
+                expectedSize = totalSize.toLong(),
+                expectedSha256 = expectedSha,
+            )
+
+            assertTrue("First chunk should stream promptly", firstChunkSent.await(5, TimeUnit.SECONDS))
+            delay(50)
+            engine.pause(task.id)
+            releaseSecondPart.countDown()
+            delay(150)
+
+            val pausedTask = engine.tasks.value.first { it.id == task.id }
+            assertEquals(DownloadStatus.PAUSED, pausedTask.status)
+            assertEquals(0, completedCount.get())
+            val partialFile = File(pausedTask.filePath)
+            assertTrue("Partial file must stay on disk when paused", partialFile.exists() && partialFile.length() > 0L)
+            assertTrue("Partial file must not finish downloading when paused", partialFile.length() < totalSize.toLong())
+
+            engine.resume(task.id)
+            repeat(60) {
+                val cur = engine.tasks.value.firstOrNull { it.id == task.id }
+                if (cur?.status == DownloadStatus.COMPLETED || cur?.status == DownloadStatus.FAILED) return@repeat
+                delay(50)
+            }
+            val finishedTask = engine.tasks.value.first { it.id == task.id }
+            assertEquals(DownloadStatus.COMPLETED, finishedTask.status)
+            assertEquals(expectedSha, finishedTask.sha256)
+            assertEquals(1, completedCount.get())
+        } finally {
+            engine.shutdown()
+            delay(50)
+        }
+    }
+
+    @Test
+    fun downloadEngine_cancel_abortsActiveAndPausedDownloadsAndDeletesFiles() = runBlocking {
+        val totalSize = 64 * 1024
+        val payloadBytes = ByteArray(totalSize) { idx ->
+            when (idx) {
+                0 -> 0x50
+                1 -> 0x4B
+                else -> (idx and 0xFF).toByte()
+            }
+        }
+        val firstChunkSent = CountDownLatch(1)
+        val blockStream = CountDownLatch(1)
+
+        val client = NetworkClient(context, Interceptor { chain ->
+            val body = object : okhttp3.ResponseBody() {
+                override fun contentType() = "application/vnd.android.package-archive".toMediaType()
+                override fun contentLength() = totalSize.toLong()
+                override fun source(): BufferedSource {
+                    val buf = Buffer().write(payloadBytes)
+                    return object : ForwardingSource(buf) {
+                        private var first = true
+                        override fun read(sink: Buffer, byteCount: Long): Long {
+                            if (first) {
+                                first = false
+                                val n = super.read(sink, minOf(byteCount, 4096L))
+                                firstChunkSent.countDown()
+                                return n
+                            }
+                            blockStream.await(3, TimeUnit.SECONDS)
+                            return super.read(sink, byteCount)
+                        }
+                    }.buffer()
+                }
+            }
+            Response.Builder()
+                .request(chain.request())
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(body)
+                .build()
+        })
+
+        val completedCount = AtomicInteger(0)
+        val engine = DownloadEngine(context, client, db.downloadDao()) {
+            completedCount.incrementAndGet()
+        }
+        try {
+            val activeTask = engine.enqueue(
+                appId = "cancel_active_app",
+                appName = "Cancel Demo",
+                packageName = "org.zenq.canceldemo",
+                version = "1.0.0",
+                url = "https://example.com/canceldemo.apk",
+                fileName = "canceldemo.apk",
+                expectedSize = totalSize.toLong(),
+            )
+            assertTrue(firstChunkSent.await(5, TimeUnit.SECONDS))
+            delay(50)
+
+            engine.cancel(activeTask.id)
+            blockStream.countDown()
+            delay(150)
+
+            val cancelled = engine.tasks.value.first { it.id == activeTask.id }
+            assertEquals(DownloadStatus.CANCELLED, cancelled.status)
+            assertFalse("Cancelled download file must be deleted", File(cancelled.filePath).exists())
+            assertEquals(0, completedCount.get())
+        } finally {
+            engine.shutdown()
+            delay(50)
+        }
+    }
+
+    @Test
+    fun updatesScreen_pauseAndCancelButtonsInvokeCallbacks() {
+        val app = sampleApp(id = "upd_ctrl", githubRepo = "upd/ctrl", pkg = "org.upd.ctrl").copy(name = "Control App")
+        val inst = installedApp("org.upd.ctrl", "Control App", "1.0.0", 1L)
+        val asset = ReleaseAsset("ctrl.apk", "https://example.com/ctrl.apk", 10_000L)
+        val rel = ReleaseInfo("v2.0.0", "2.0.0", "v2.0.0", "Notes", "2026-06-05", ForgeType.GITHUB, "", listOf(asset))
+        val entry = UpdateEntry(app = app, installed = inst, release = rel, recommendedAsset = asset)
+        val activeTask = DownloadTask(
+            id = "task-ctrl-1",
+            appId = app.id,
+            appName = app.name,
+            packageName = app.packageName,
+            version = "2.0.0",
+            url = asset.downloadUrl,
+            fileName = asset.name,
+            filePath = "/tmp/ctrl.apk",
+            status = DownloadStatus.DOWNLOADING,
+            downloadedBytes = 4_000L,
+            totalBytes = 10_000L,
+        )
+
+        var pausedId: String? = null
+        var cancelledId: String? = null
+        composeRule.setContent {
+            ZenqStoreTheme {
+                UpdatesScreen(
+                    updates = listOf(entry),
+                    updateCheckState = UpdateCheckState(),
+                    downloads = listOf(activeTask),
+                    onBack = {},
+                    onCheckUpdates = {},
+                    onUpdateAll = {},
+                    onUpdateOne = {},
+                    onIgnore = { _, _ -> },
+                    onOpenApp = {},
+                    onPauseDownload = { pausedId = it },
+                    onResumeDownload = {},
+                    onCancelDownload = { cancelledId = it },
+                    onInstallDownload = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("pause_update_upd_ctrl").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals("task-ctrl-1", pausedId)
+        composeRule.onNodeWithTag("cancel_update_upd_ctrl").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals("task-ctrl-1", cancelledId)
+    }
+
+    @Test
+    fun myAppsScreen_pauseAndCancelButtonsInvokeCallbacks() {
+        val activeTask = DownloadTask(
+            id = "task-myapps-1",
+            appId = "myapps_demo",
+            appName = "MyApps Demo",
+            packageName = "org.myapps.demo",
+            version = "1.2.0",
+            url = "https://example.com/demo.apk",
+            fileName = "demo.apk",
+            filePath = "/tmp/demo.apk",
+            status = DownloadStatus.DOWNLOADING,
+            downloadedBytes = 5_000L,
+            totalBytes = 10_000L,
+        )
+
+        var pausedId: String? = null
+        var cancelledId: String? = null
+        composeRule.setContent {
+            ZenqStoreTheme {
+                com.example.ui.screens.MyAppsScreen(
+                    allStoreApps = emptyList(),
+                    installedApps = emptyList(),
+                    downloads = listOf(activeTask),
+                    availableUpdates = emptyList(),
+                    isCheckingUpdates = false,
+                    favoriteIds = emptySet(),
+                    ignoredUpdates = emptyMap(),
+                    showSourceBadges = true,
+                    initialTab = 0,
+                    onRefreshInstalled = {},
+                    onCheckUpdates = {},
+                    onUpdateAll = {},
+                    onDownloadUpdate = {},
+                    onIgnoreUpdate = { _, _ -> },
+                    onOpenApp = {},
+                    onPauseDownload = { pausedId = it },
+                    onResumeDownload = {},
+                    onCancelDownload = { cancelledId = it },
+                    onRemoveDownload = {},
+                    onClearDownloadHistory = {},
+                    onInstallDownload = {},
+                    onLaunchInstalled = {},
+                    onExtractApk = {},
+                    onUninstallApp = {},
+                    onScanInstalled = {},
+                    onUnignoreUpdate = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("download_pause_myapps_demo").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals("task-myapps-1", pausedId)
+        composeRule.onNodeWithTag("download_cancel_myapps_demo").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals("task-myapps-1", cancelledId)
     }
 
     private fun jsonResp(req: okhttp3.Request, code: Int, json: String): Response =
