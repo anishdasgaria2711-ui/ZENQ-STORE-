@@ -308,7 +308,7 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                vm.refreshInstalledApps()
+                vm.refreshInstalledApps(checkForUpdates = settings.autoCheckUpdates)
                 vm.refreshEnvironmentStatus()
             }
         }
@@ -344,6 +344,10 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
             snackbarHostState.showSnackbar(it)
             vm.dismissBanner()
         }
+    }
+
+    LaunchedEffect(availableUpdates.size) {
+        if (availableUpdates.isNotEmpty()) requestNotifPermissionIfNeeded()
     }
 
     val activeDownloadCount = downloads.count {
@@ -396,6 +400,10 @@ private fun ZenqStoreApp(vm: ZenqViewModel = viewModel()) {
                                 onOpenDownloads = {
                                     myAppsInitialTab = 0
                                     vm.switchTab(AppTab.MY_APPS)
+                                },
+                                onDownloadLatest = { app ->
+                                    requestNotifPermissionIfNeeded()
+                                    vm.downloadLatestFromHome(app)
                                 },
                                 onOpenApp = { app ->
                                     vm.loadLockedVariant(app.id)
