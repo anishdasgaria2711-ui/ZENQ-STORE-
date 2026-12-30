@@ -1,0 +1,6 @@
+{
+  "name": "ZENQ STORE",
+  "description": "Native open-source Android app store with multi-source GitHub, GitLab, and Codeberg releases, downloads, PackageInstaller, Sentinel security scanning, Orbit tracking, Shizuku & Magisk catalogs, and Gemini AI discovery.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

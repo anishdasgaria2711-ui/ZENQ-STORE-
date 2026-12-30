@@ -1,0 +1,135 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.InstallerMethod
+import com.example.domain.PalettePreset
+import com.example.domain.ThemeMode
+import com.example.domain.ZenqSettings
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.zenqDataStore by preferencesDataStore(name = "zenq_preferences")
+
+class ZenqPreferences(private val context: Context) {
+    private object Keys {
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val PALETTE_PRESET = stringPreferencesKey("palette_preset")
+        val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+        val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
+        val GRID_VIEW = booleanPreferencesKey("grid_view")
+        val INSTALLER_METHOD = stringPreferencesKey("installer_method")
+        val CONCURRENT_DOWNLOADS = intPreferencesKey("concurrent_downloads")
+        val WIFI_ONLY = booleanPreferencesKey("wifi_only_downloads")
+        val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val SHOW_SOURCE_BADGES = booleanPreferencesKey("show_source_badges")
+        val PREFERRED_ABI = stringPreferencesKey("preferred_abi")
+        val VIRUSTOTAL_API_KEY = stringPreferencesKey("virustotal_api_key")
+        val LANGUAGE_LABEL = stringPreferencesKey("language_label")
+        val DEVELOPER_MODE = booleanPreferencesKey("developer_mode")
+        fun lockedVariant(appId: String) = stringPreferencesKey("locked_variant_$appId")
+        fun preferredForge(appId: String) = stringPreferencesKey("preferred_forge_$appId")
+    }
+
+    val settings: Flow<ZenqSettings> = context.zenqDataStore.data.map { prefs ->
+        ZenqSettings(
+            themeMode = runCatching {
+                ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: ThemeMode.DARK.name)
+            }.getOrDefault(ThemeMode.DARK),
+            palettePreset = runCatching {
+                PalettePreset.valueOf(prefs[Keys.PALETTE_PRESET] ?: PalettePreset.INDIGO.name)
+            }.getOrDefault(PalettePreset.INDIGO),
+            dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: false,
+            reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
+            isGridView = prefs[Keys.GRID_VIEW] ?: false,
+            installerMethod = runCatching {
+                InstallerMethod.valueOf(prefs[Keys.INSTALLER_METHOD] ?: InstallerMethod.STANDARD.name)
+            }.getOrDefault(InstallerMethod.STANDARD),
+            concurrentDownloads = (prefs[Keys.CONCURRENT_DOWNLOADS] ?: 2).coerceIn(1, 4),
+            wifiOnlyDownloads = prefs[Keys.WIFI_ONLY] ?: false,
+            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
+            showSourceBadges = prefs[Keys.SHOW_SOURCE_BADGES] ?: true,
+            preferredAbi = prefs[Keys.PREFERRED_ABI] ?: "auto",
+            virusTotalApiKey = prefs[Keys.VIRUSTOTAL_API_KEY] ?: "",
+            languageLabel = prefs[Keys.LANGUAGE_LABEL] ?: "System Default",
+            developerMode = prefs[Keys.DEVELOPER_MODE] ?: false,
+        )
+    }
+
+    suspend fun updateThemeMode(mode: ThemeMode) {
+        context.zenqDataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun updatePalettePreset(preset: PalettePreset) {
+        context.zenqDataStore.edit { it[Keys.PALETTE_PRESET] = preset.name }
+    }
+
+    suspend fun updateDynamicColor(enabled: Boolean) {
+        context.zenqDataStore.edit { it[Keys.DYNAMIC_COLOR] = enabled }
+    }
+
+    suspend fun updateReducedMotion(enabled: Boolean) {
+        context.zenqDataStore.edit { it[Keys.REDUCED_MOTION] = enabled }
+    }
+
+    suspend fun updateGridView(grid: Boolean) {
+        context.zenqDataStore.edit { it[Keys.GRID_VIEW] = grid }
+    }
+
+    suspend fun updateInstallerMethod(method: InstallerMethod) {
+        context.zenqDataStore.edit { it[Keys.INSTALLER_METHOD] = method.name }
+    }
+
+    suspend fun updateConcurrentDownloads(limit: Int) {
+        context.zenqDataStore.edit { it[Keys.CONCURRENT_DOWNLOADS] = limit.coerceIn(1, 4) }
+    }
+
+    suspend fun updateWifiOnly(enabled: Boolean) {
+        context.zenqDataStore.edit { it[Keys.WIFI_ONLY] = enabled }
+    }
+
+    suspend fun updateAutoCheckUpdates(enabled: Boolean) {
+        context.zenqDataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
+    }
+
+    suspend fun updateShowSourceBadges(enabled: Boolean) {
+        context.zenqDataStore.edit { it[Keys.SHOW_SOURCE_BADGES] = enabled }
+    }
+
+    suspend fun updatePreferredAbi(abi: String) {
+        context.zenqDataStore.edit { it[Keys.PREFERRED_ABI] = abi }
+    }
+
+    suspend fun updateVirusTotalApiKey(key: String) {
+        context.zenqDataStore.edit { it[Keys.VIRUSTOTAL_API_KEY] = key.trim() }
+    }
+
+    suspend fun updateLanguageLabel(label: String) {
+        context.zenqDataStore.edit { it[Keys.LANGUAGE_LABEL] = label }
+    }
+
+    suspend fun updateDeveloperMode(enabled: Boolean) {
+        context.zenqDataStore.edit { it[Keys.DEVELOPER_MODE] = enabled }
+    }
+
+    fun observeLockedVariant(appId: String): Flow<String?> =
+        context.zenqDataStore.data.map { it[Keys.lockedVariant(appId)]?.takeIf(String::isNotBlank) }
+
+    suspend fun setLockedVariant(appId: String, keyword: String?) {
+        context.zenqDataStore.edit {
+            if (keyword.isNullOrBlank()) it.remove(Keys.lockedVariant(appId))
+            else it[Keys.lockedVariant(appId)] = keyword
+        }
+    }
+
+    fun observePreferredForge(appId: String): Flow<String?> =
+        context.zenqDataStore.data.map { it[Keys.preferredForge(appId)]?.takeIf(String::isNotBlank) }
+
+    suspend fun setPreferredForge(appId: String, forgeName: String) {
+        context.zenqDataStore.edit { it[Keys.preferredForge(appId)] = forgeName }
+    }
+}

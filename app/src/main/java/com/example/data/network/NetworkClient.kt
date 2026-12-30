@@ -1,0 +1,110 @@
+package com.example.data.network
+
+import android.content.Context
+import com.example.branding.BrandConfig
+import com.example.domain.ForgeType
+import com.example.domain.RateLimitInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import okhttp3.Cache
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+class NetworkClient(context: Context) {
+    private val cacheDir = File(context.cacheDir, "zenq_http_cache")
+    private val cache = Cache(cacheDir, 24L * 1024L * 1024L)
+
+    val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .cache(cache)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .writeTimeout(25, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .addInterceptor { chain ->
+            val req = chain.request().newBuilder()
+                .header("User-Agent", BrandConfig.USER_AGENT)
+                .build()
+            chain.proceed(req)
+        }
+        .build()
+
+    // Dedicated client without HTTP caching for active APK streaming/Range resume
+    val downloadClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .addInterceptor { chain ->
+            val req = chain.request().newBuilder()
+                .header("User-Agent", BrandConfig.USER_AGENT)
+                .build()
+            chain.proceed(req)
+        }
+        .build()
+
+    private val _rateLimits = MutableStateFlow<Map<ForgeType, RateLimitInfo>>(emptyMap())
+    val rateLimits: StateFlow<Map<ForgeType, RateLimitInfo>> = _rateLimits.asStateFlow()
+
+    fun recordRateLimit(forge: ForgeType, response: Response) {
+        val remaining = response.header("X-RateLimit-Remaining")?.toIntOrNull()
+            ?: response.header("RateLimit-Remaining")?.toIntOrNull()
+        val limit = response.header("X-RateLimit-Limit")?.toIntOrNull()
+            ?: response.header("RateLimit-Limit")?.toIntOrNull()
+        val reset = response.header("X-RateLimit-Reset")?.toLongOrNull()
+            ?: response.header("RateLimit-Reset")?.toLongOrNull()
+        if (remaining != null || limit != null) {
+            _rateLimits.value = _rateLimits.value + (forge to RateLimitInfo(forge, remaining, limit, reset))
+        }
+    }
+
+    suspend fun getString(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        forge: ForgeType? = null,
+        maxRetries: Int = 2,
+    ): String = withContext(Dispatchers.IO) {
+        var lastException: Exception? = null
+        for (attempt in 0..maxRetries) {
+            try {
+                val builder = Request.Builder().url(url).get()
+                headers.forEach { (k, v) -> builder.header(k, v) }
+                httpClient.newCall(builder.build()).execute().use { response ->
+                    if (forge != null) recordRateLimit(forge, response)
+                    if (!response.isSuccessful) {
+                        val code = response.code
+                        if (code == 403 || code == 429) {
+                            val remain = response.header("X-RateLimit-Remaining")
+                            if (remain == "0" || code == 429) {
+                                throw IOException("API rate limit reached ($code) on ${forge?.label ?: url}. Try again later.")
+                            }
+                        }
+                        throw IOException("HTTP $code while fetching ${url.substringAfterLast('/')}")
+                    }
+                    return@withContext response.body?.string().orEmpty()
+                }
+            } catch (e: IOException) {
+                lastException = e
+                if (e.message?.contains("rate limit", ignoreCase = true) == true) throw e
+                if (attempt < maxRetries) {
+                    delay(450L * (attempt + 1))
+                }
+            }
+        }
+        throw lastException ?: IOException("Network request failed")
+    }
+
+    fun cacheSizeBytes(): Long = runCatching { cache.size() }.getOrDefault(0L)
+
+    fun clearCache() {
+        runCatching { cache.evictAll() }
+    }
+}

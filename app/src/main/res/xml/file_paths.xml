@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <external-files-path name="zenq_downloads" path="downloads/" />
+    <external-files-path name="zenq_exports" path="exports/" />
+    <files-path name="zenq_internal_downloads" path="downloads/" />
+    <cache-path name="zenq_cache" path="." />
+</paths>

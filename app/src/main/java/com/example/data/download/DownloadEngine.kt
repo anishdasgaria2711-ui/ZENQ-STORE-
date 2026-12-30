@@ -1,0 +1,408 @@
+package com.example.data.download
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import com.example.data.local.DownloadDao
+import com.example.data.local.DownloadRecordEntity
+import com.example.data.network.NetworkClient
+import com.example.domain.DownloadStatus
+import com.example.domain.DownloadTask
+import com.example.domain.VersionUtils
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import okhttp3.Request
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+class DownloadEngine(
+    private val context: Context,
+    private val networkClient: NetworkClient,
+    private val downloadDao: DownloadDao,
+    private val onDownloadCompleted: suspend (DownloadTask) -> Unit = {},
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val _tasks = MutableStateFlow<List<DownloadTask>>(emptyList())
+    val tasks: StateFlow<List<DownloadTask>> = _tasks.asStateFlow()
+
+    @Volatile
+    private var maxConcurrent = 2
+
+    @Volatile
+    private var wifiOnly = false
+
+    @Volatile
+    private var semaphore = Semaphore(2)
+
+    private val downloadDir: File by lazy {
+        val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "downloads")
+        if (!dir.exists()) dir.mkdirs()
+        dir
+    }
+
+    init {
+        scope.launch {
+            val saved = downloadDao.observeAll().first().map { it.toDomain() }
+            // Reset any previously interrupted DOWNLOADING/QUEUED tasks cleanly to PAUSED on restart
+            val restored = saved.map { task ->
+                if (task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.QUEUED) {
+                    val file = File(task.filePath)
+                    val fixed = task.copy(
+                        status = DownloadStatus.PAUSED,
+                        downloadedBytes = if (file.exists()) file.length() else task.downloadedBytes,
+                        speedBytesPerSec = 0L,
+                        errorMessage = "Paused after app restart. Tap resume to continue.",
+                    )
+                    downloadDao.upsert(fixed.toEntity())
+                    fixed
+                } else task
+            }
+            _tasks.value = restored
+        }
+    }
+
+    fun updateLimits(concurrentLimit: Int, wifiOnlyEnabled: Boolean) {
+        val safeLimit = concurrentLimit.coerceIn(1, 4)
+        if (safeLimit != maxConcurrent) {
+            maxConcurrent = safeLimit
+            semaphore = Semaphore(safeLimit)
+        }
+        wifiOnly = wifiOnlyEnabled
+    }
+
+    fun enqueue(
+        appId: String,
+        appName: String,
+        packageName: String,
+        version: String,
+        url: String,
+        fileName: String,
+        expectedSize: Long = 0L,
+        iconUrl: String = "",
+    ): DownloadTask {
+        // Prevent duplicate active downloads for the same URL
+        val existing = _tasks.value.firstOrNull {
+            it.url == url && (it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.DOWNLOADING)
+        }
+        if (existing != null) return existing
+
+        val safeFileName = fileName.replace(Regex("[^A-Za-z0-9._\\-]"), "_").ifBlank { "${appId}.apk" }
+        val targetFile = File(downloadDir, "${System.currentTimeMillis()}_$safeFileName")
+        val task = DownloadTask(
+            id = UUID.randomUUID().toString(),
+            appId = appId,
+            appName = appName,
+            packageName = packageName,
+            version = version,
+            url = url,
+            fileName = safeFileName,
+            filePath = targetFile.absolutePath,
+            status = DownloadStatus.QUEUED,
+            downloadedBytes = 0L,
+            totalBytes = expectedSize,
+            iconUrl = iconUrl,
+        )
+        upsertTask(task)
+        startJob(task.id)
+        return task
+    }
+
+    fun pause(taskId: String) {
+        activeJobs.remove(taskId)?.cancel()
+        val task = _tasks.value.firstOrNull { it.id == taskId } ?: return
+        if (task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.QUEUED) {
+            upsertTask(task.copy(status = DownloadStatus.PAUSED, speedBytesPerSec = 0L))
+            refreshNotification()
+        }
+    }
+
+    fun resume(taskId: String) {
+        val task = _tasks.value.firstOrNull { it.id == taskId } ?: return
+        if (task.status == DownloadStatus.PAUSED || task.status == DownloadStatus.FAILED || task.status == DownloadStatus.CANCELLED) {
+            upsertTask(task.copy(status = DownloadStatus.QUEUED, errorMessage = null, speedBytesPerSec = 0L))
+            startJob(taskId)
+        }
+    }
+
+    fun cancel(taskId: String) {
+        activeJobs.remove(taskId)?.cancel()
+        val task = _tasks.value.firstOrNull { it.id == taskId } ?: return
+        runCatching { File(task.filePath).delete() }
+        upsertTask(task.copy(status = DownloadStatus.CANCELLED, speedBytesPerSec = 0L, downloadedBytes = 0L))
+        refreshNotification()
+    }
+
+    fun remove(taskId: String) {
+        activeJobs.remove(taskId)?.cancel()
+        val task = _tasks.value.firstOrNull { it.id == taskId }
+        if (task != null) {
+            runCatching { File(task.filePath).delete() }
+        }
+        _tasks.value = _tasks.value.filterNot { it.id == taskId }
+        scope.launch { downloadDao.delete(taskId) }
+        refreshNotification()
+    }
+
+    fun clearHistory() {
+        val keep = _tasks.value.filter {
+            it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.PAUSED
+        }
+        _tasks.value = keep
+        scope.launch { downloadDao.clearHistory() }
+    }
+
+    fun totalDownloadedSizeBytes(): Long {
+        return downloadDir.listFiles()?.sumOf { it.length() } ?: 0L
+    }
+
+    fun clearDownloadedFiles() {
+        downloadDir.listFiles()?.forEach { f ->
+            val inUse = _tasks.value.any {
+                it.filePath == f.absolutePath && it.status == DownloadStatus.DOWNLOADING
+            }
+            if (!inUse) runCatching { f.delete() }
+        }
+        clearHistory()
+    }
+
+    private fun startJob(taskId: String) {
+        if (activeJobs.containsKey(taskId)) return
+        val job = scope.launch {
+            semaphore.withPermit {
+                val initial = _tasks.value.firstOrNull { it.id == taskId } ?: return@withPermit
+                if (wifiOnly && !isOnUnmeteredNetwork()) {
+                    upsertTask(
+                        initial.copy(
+                            status = DownloadStatus.PAUSED,
+                            errorMessage = "Waiting for Wi-Fi (enabled in Settings).",
+                            speedBytesPerSec = 0L,
+                        )
+                    )
+                    return@withPermit
+                }
+                executeDownload(initial)
+            }
+            activeJobs.remove(taskId)
+            refreshNotification()
+        }
+        activeJobs[taskId] = job
+        refreshNotification()
+    }
+
+    private suspend fun executeDownload(initial: DownloadTask) {
+        val file = File(initial.filePath)
+        file.parentFile?.mkdirs()
+        var existingBytes = if (file.exists()) file.length() else 0L
+
+        val reqBuilder = Request.Builder().url(initial.url).get()
+        if (existingBytes > 0L) {
+            reqBuilder.header("Range", "bytes=$existingBytes-")
+        }
+
+        upsertTask(initial.copy(status = DownloadStatus.DOWNLOADING, downloadedBytes = existingBytes, errorMessage = null))
+        refreshNotification()
+
+        try {
+            networkClient.downloadClient.newCall(reqBuilder.build()).execute().use { response ->
+                val code = response.code
+                val isResumeAccepted = code == 206 && existingBytes > 0L
+                if (!response.isSuccessful && code != 206) {
+                    throw IOException("Download failed with HTTP $code")
+                }
+                if (!isResumeAccepted && existingBytes > 0L) {
+                    // Server did not honor Range; restart cleanly from zero
+                    existingBytes = 0L
+                }
+
+                val body = response.body ?: throw IOException("Empty response body")
+                val contentLen = body.contentLength()
+                val totalBytes = when {
+                    isResumeAccepted && contentLen > 0 -> existingBytes + contentLen
+                    contentLen > 0 -> contentLen
+                    else -> initial.totalBytes
+                }
+
+                var downloaded = existingBytes
+                var lastEmitTime = System.currentTimeMillis()
+                var lastEmitBytes = downloaded
+
+                body.byteStream().use { input ->
+                    FileOutputStream(file, isResumeAccepted).use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                            downloaded += read
+
+                            val now = System.currentTimeMillis()
+                            if (now - lastEmitTime >= 350L) {
+                                val elapsed = (now - lastEmitTime).coerceAtLeast(1L)
+                                val speed = ((downloaded - lastEmitBytes) * 1000L) / elapsed
+                                lastEmitTime = now
+                                lastEmitBytes = downloaded
+                                val current = _tasks.value.firstOrNull { it.id == initial.id } ?: break
+                                upsertTask(
+                                    current.copy(
+                                        status = DownloadStatus.DOWNLOADING,
+                                        downloadedBytes = downloaded,
+                                        totalBytes = totalBytes,
+                                        speedBytesPerSec = speed,
+                                    ),
+                                    persistToDb = false,
+                                )
+                                refreshNotification()
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+
+                if (downloaded < 256L) {
+                    throw IOException("Downloaded file is unexpectedly tiny (${downloaded} B).")
+                }
+                if (!hasZipMagicBytes(file) && initial.fileName.lowercase().let {
+                        it.endsWith(".apk") || it.endsWith(".apks") || it.endsWith(".xapk") || it.endsWith(".apkm") || it.endsWith(".zip")
+                    }
+                ) {
+                    throw IOException("File failed integrity check (invalid APK/archive header).")
+                }
+
+                val sha256 = computeSha256(file)
+                val completed = (_tasks.value.firstOrNull { it.id == initial.id } ?: initial).copy(
+                    status = DownloadStatus.COMPLETED,
+                    downloadedBytes = file.length(),
+                    totalBytes = file.length(),
+                    speedBytesPerSec = 0L,
+                    sha256 = sha256,
+                    errorMessage = null,
+                )
+                upsertTask(completed)
+                onDownloadCompleted(completed)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val current = _tasks.value.firstOrNull { it.id == initial.id } ?: initial
+            upsertTask(
+                current.copy(
+                    status = DownloadStatus.FAILED,
+                    downloadedBytes = if (file.exists()) file.length() else current.downloadedBytes,
+                    speedBytesPerSec = 0L,
+                    errorMessage = e.localizedMessage ?: "Download interrupted",
+                )
+            )
+        }
+    }
+
+    private fun refreshNotification() {
+        val active = _tasks.value.filter { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED }
+        if (active.isEmpty()) {
+            DownloadForegroundService.stop(context)
+            return
+        }
+        val lead = active.first()
+        val pct = if (lead.totalBytes > 0L) (lead.progress * 100).toInt() else -1
+        val sub = buildString {
+            if (lead.totalBytes > 0L) {
+                append("${VersionUtils.formatBytes(lead.downloadedBytes)} / ${VersionUtils.formatBytes(lead.totalBytes)}")
+            } else {
+                append(VersionUtils.formatBytes(lead.downloadedBytes))
+            }
+            if (lead.speedBytesPerSec > 0L) {
+                append(" • ${VersionUtils.formatSpeed(lead.speedBytesPerSec)}")
+            }
+        }
+        DownloadForegroundService.updateNotification(context, lead.appName, sub, pct, active.size)
+    }
+
+    private fun hasZipMagicBytes(file: File): Boolean {
+        return runCatching {
+            file.inputStream().use { ins ->
+                val b = ByteArray(2)
+                ins.read(b) == 2 && b[0] == 0x50.toByte() && b[1] == 0x4B.toByte()
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun computeSha256(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { ins ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val n = ins.read(buf)
+                if (n <= 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun isOnUnmeteredNetwork(): Boolean {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return true
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
+
+    private fun upsertTask(task: DownloadTask, persistToDb: Boolean = true) {
+        val current = _tasks.value.toMutableList()
+        val idx = current.indexOfFirst { it.id == task.id }
+        if (idx >= 0) current[idx] = task else current.add(0, task)
+        _tasks.value = current
+        if (persistToDb) {
+            scope.launch { downloadDao.upsert(task.toEntity()) }
+        }
+    }
+
+    private fun DownloadTask.toEntity() = DownloadRecordEntity(
+        id = id,
+        appId = appId,
+        appName = appName,
+        packageName = packageName,
+        version = version,
+        url = url,
+        fileName = fileName,
+        filePath = filePath,
+        status = status.name,
+        downloadedBytes = downloadedBytes,
+        totalBytes = totalBytes,
+        sha256 = sha256,
+        errorMessage = errorMessage,
+        iconUrl = iconUrl,
+        timestamp = timestamp,
+    )
+
+    private fun DownloadRecordEntity.toDomain() = DownloadTask(
+        id = id,
+        appId = appId,
+        appName = appName,
+        packageName = packageName,
+        version = version,
+        url = url,
+        fileName = fileName,
+        filePath = filePath,
+        status = runCatching { DownloadStatus.valueOf(status) }.getOrDefault(DownloadStatus.FAILED),
+        downloadedBytes = downloadedBytes,
+        totalBytes = totalBytes,
+        sha256 = sha256,
+        errorMessage = errorMessage,
+        iconUrl = iconUrl,
+        timestamp = timestamp,
+    )
+}
