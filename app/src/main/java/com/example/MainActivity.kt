@@ -128,6 +128,7 @@ import com.example.ui.screens.MagiskModulesScreen
 import com.example.ui.screens.MyAppsScreen
 import com.example.ui.screens.OrbitScreen
 import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.PrivacyPolicyScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SentinelScreen
 import com.example.ui.screens.SettingsScreen
@@ -788,6 +789,10 @@ private fun ZenqStoreApp(
                             storeUpdateStatus = storeUpdateStatus,
                             onCheckStoreUpdate = { vm.checkStoreUpdate(force = true) },
                             onOpenStoreUpdates = { vm.navigateTo(ZenqRoute.StoreUpdates) },
+                        )
+
+                        ZenqRoute.Privacy -> PrivacyPolicyScreen(
+                            onBack = { vm.popBack() },
                         )
 
                         ZenqRoute.About -> AboutScreen(

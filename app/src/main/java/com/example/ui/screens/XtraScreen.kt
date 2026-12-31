@@ -227,6 +227,16 @@ fun XtraScreen(
         }
         item {
             XtraTile(
+                icon = Icons.Rounded.Shield,
+                title = "Privacy Policy & Data",
+                subtitle = "Transparency, permissions, data practices & creator branding",
+                accent = MaterialTheme.colorScheme.primary,
+                tag = "xtra_privacy",
+                onClick = { onNavigate(ZenqRoute.Privacy) },
+            )
+        }
+        item {
+            XtraTile(
                 icon = Icons.Rounded.Info,
                 title = "About & Attribution",
                 subtitle = "${BrandConfig.APP_NAME} v${BrandConfig.VERSION_NAME} • Upstream licenses & sources",

@@ -119,6 +119,7 @@ sealed interface ZenqRoute {
     data object Settings : ZenqRoute
     data object DinoRun : ZenqRoute
     data object Bundles : ZenqRoute
+    data object Privacy : ZenqRoute
     data object About : ZenqRoute
 }
 

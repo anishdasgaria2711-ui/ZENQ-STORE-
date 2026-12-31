@@ -201,6 +201,13 @@ fun HomeScreen(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "MADE WITH ❤️ BY ANISH",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
                 IconButton(
                     onClick = onOpenUpdates,
