@@ -104,6 +104,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import coil.Coil
 import coil.compose.AsyncImage
 import com.example.branding.BrandConfig
+import com.example.data.selfupdate.StoreDownloadState
 import com.example.data.selfupdate.StoreUpdateCheckStatus
 import com.example.data.selfupdate.StoreUpdateNotifier
 import com.example.data.updates.UpdateNotifier
@@ -419,6 +420,7 @@ private fun ZenqStoreApp(
             if (event == Lifecycle.Event.ON_RESUME) {
                 vm.refreshInstalledApps(force = false)
                 vm.refreshEnvironmentStatus()
+                vm.reconcileStoreUpdateOnResume()
                 vm.checkForUpdatesIfDue(force = false, notifyUser = true)
                 vm.checkStoreUpdate(force = false, notifyUser = true)
             }
@@ -1205,8 +1207,12 @@ private fun ZenqStoreApp(
             // Independent ZENQ STORE self-update dialog (shown only when a newer non-dismissed release is found
             // and the user isn't already viewing the dedicated ZENQ STORE tab inside Update Center).
             val pendingStoreUpdate = storeUpdateStatus as? StoreUpdateCheckStatus.UpdateAvailable
+            val suppressDialogForState = storeDownloadState is StoreDownloadState.InstallerOpened ||
+                storeDownloadState is StoreDownloadState.InstallationPending ||
+                storeDownloadState is StoreDownloadState.Installed
             if (pendingStoreUpdate != null &&
                 !pendingStoreUpdate.isDismissed &&
+                !suppressDialogForState &&
                 currentRoute != ZenqRoute.StoreUpdates &&
                 currentRoute != ZenqRoute.Updates &&
                 installState is InstallState.Idle &&

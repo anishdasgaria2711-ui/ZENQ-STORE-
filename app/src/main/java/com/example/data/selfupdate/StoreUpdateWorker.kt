@@ -29,8 +29,10 @@ class StoreUpdateWorker(
 
         return try {
             container.storeUpdateRepository.initialize()
-            when (container.storeUpdateRepository.checkForUpdate(notifyUser = true, bypassCache = false)) {
-                is StoreUpdateCheckStatus.Error -> Result.retry()
+            val result = container.storeUpdateRepository.checkForUpdate(notifyUser = true, bypassCache = false)
+            when {
+                result is StoreUpdateCheckStatus.Error && result.isRateLimited -> Result.success()
+                result is StoreUpdateCheckStatus.Error -> Result.retry()
                 else -> Result.success()
             }
         } catch (_: Exception) {

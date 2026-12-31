@@ -240,7 +240,7 @@ fun SettingsScreen(
                                     is com.example.data.selfupdate.StoreUpdateCheckStatus.Checking -> "Checking for updates…"
                                     is com.example.data.selfupdate.StoreUpdateCheckStatus.UpToDate -> "You are using the latest version."
                                     is com.example.data.selfupdate.StoreUpdateCheckStatus.UpdateAvailable -> "A new update is available (v${storeUpdateStatus.release.displayVersion})."
-                                    is com.example.data.selfupdate.StoreUpdateCheckStatus.Error -> "Unable to check for updates. Please try again."
+                                    is com.example.data.selfupdate.StoreUpdateCheckStatus.Error -> storeUpdateStatus.message
                                     is com.example.data.selfupdate.StoreUpdateCheckStatus.Idle -> "Installed: v${BrandConfig.VERSION_NAME} (${BrandConfig.VERSION_CODE})"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
@@ -248,6 +248,9 @@ fun SettingsScreen(
                             )
                         }
                         Spacer(Modifier.width(8.dp))
+                        val isRateLimitedNow = storeUpdateStatus is com.example.data.selfupdate.StoreUpdateCheckStatus.Error &&
+                            storeUpdateStatus.isRateLimited &&
+                            storeUpdateStatus.retryAtMs > System.currentTimeMillis()
                         OutlinedButton(
                             onClick = {
                                 if (storeUpdateStatus is com.example.data.selfupdate.StoreUpdateCheckStatus.UpdateAvailable) {
@@ -256,12 +259,15 @@ fun SettingsScreen(
                                     onCheckStoreUpdate()
                                 }
                             },
-                            enabled = storeUpdateStatus !is com.example.data.selfupdate.StoreUpdateCheckStatus.Checking,
+                            enabled = storeUpdateStatus !is com.example.data.selfupdate.StoreUpdateCheckStatus.Checking && !isRateLimitedNow,
                             modifier = Modifier.testTag("settings_check_store_update"),
                         ) {
                             Text(
-                                if (storeUpdateStatus is com.example.data.selfupdate.StoreUpdateCheckStatus.UpdateAvailable) "View"
-                                else "Check"
+                                when {
+                                    storeUpdateStatus is com.example.data.selfupdate.StoreUpdateCheckStatus.UpdateAvailable -> "View"
+                                    isRateLimitedNow -> "Cooldown"
+                                    else -> "Check"
+                                }
                             )
                         }
                     }
@@ -657,21 +663,27 @@ fun AboutScreen(
                                 is com.example.data.selfupdate.StoreUpdateCheckStatus.Checking -> "Checking GitHub Releases for updates…"
                                 is com.example.data.selfupdate.StoreUpdateCheckStatus.UpToDate -> "You are using the latest version."
                                 is com.example.data.selfupdate.StoreUpdateCheckStatus.UpdateAvailable -> "A new update is available: v${storeUpdateStatus.release.displayVersion}."
-                                is com.example.data.selfupdate.StoreUpdateCheckStatus.Error -> "Unable to check for updates. Please try again."
-                                is com.example.data.selfupdate.StoreUpdateCheckStatus.Idle -> "Check GitHub Releases for the latest ZENQ STORE APK."
+                                is com.example.data.selfupdate.StoreUpdateCheckStatus.Error -> storeUpdateStatus.message
+                                is com.example.data.selfupdate.StoreUpdateCheckStatus.Idle -> "Check release metadata for the latest ZENQ STORE APK."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                         )
+                        val isAboutRateLimited = storeUpdateStatus is com.example.data.selfupdate.StoreUpdateCheckStatus.Error &&
+                            storeUpdateStatus.isRateLimited &&
+                            storeUpdateStatus.retryAtMs > System.currentTimeMillis()
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = onCheckStoreUpdate,
-                                enabled = storeUpdateStatus !is com.example.data.selfupdate.StoreUpdateCheckStatus.Checking,
+                                enabled = storeUpdateStatus !is com.example.data.selfupdate.StoreUpdateCheckStatus.Checking && !isAboutRateLimited,
                                 modifier = Modifier.testTag("about_check_store_update"),
                             ) {
                                 Text(
-                                    if (storeUpdateStatus is com.example.data.selfupdate.StoreUpdateCheckStatus.Checking) "Checking…"
-                                    else "Check for Updates"
+                                    when {
+                                        storeUpdateStatus is com.example.data.selfupdate.StoreUpdateCheckStatus.Checking -> "Checking…"
+                                        isAboutRateLimited -> "Retry Later"
+                                        else -> "Check for Updates"
+                                    }
                                 )
                             }
                             if (storeUpdateStatus is com.example.data.selfupdate.StoreUpdateCheckStatus.UpdateAvailable) {

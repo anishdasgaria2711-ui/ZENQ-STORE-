@@ -82,6 +82,10 @@ sealed interface StoreUpdateCheckStatus {
     data class Error(
         val message: String,
         val checkedAt: Long,
+        val isRateLimited: Boolean = false,
+        val retryAtMs: Long = 0L,
+        val cachedRelease: StoreReleaseInfo? = null,
+        val lastSuccessfulCheckAt: Long = 0L,
     ) : StoreUpdateCheckStatus
 }
 

@@ -42,7 +42,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -85,6 +91,46 @@ fun StoreUpdateSectionContent(
     onOpenUnknownAppsSettings: () -> Unit,
 ) {
     val isChecking = status is StoreUpdateCheckStatus.Checking
+    val activeRetryAtMs = (status as? StoreUpdateCheckStatus.Error)
+        ?.takeIf { it.isRateLimited }
+        ?.retryAtMs ?: 0L
+    var nowMs by remember(activeRetryAtMs) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(activeRetryAtMs) {
+        if (activeRetryAtMs > System.currentTimeMillis()) {
+            while (System.currentTimeMillis() < activeRetryAtMs) {
+                nowMs = System.currentTimeMillis()
+                val remaining = activeRetryAtMs - nowMs
+                delay(remaining.coerceIn(1_000L, 15_000L))
+            }
+            nowMs = System.currentTimeMillis()
+        }
+    }
+    val isInRateLimitCooldown = activeRetryAtMs > nowMs
+    val remainingCooldownMin = if (isInRateLimitCooldown) {
+        (((activeRetryAtMs - nowMs) + 59_999L) / 60_000L).coerceAtLeast(1L)
+    } else 0L
+    val effectiveLastSuccessAt = when (status) {
+        is StoreUpdateCheckStatus.Error -> status.lastSuccessfulCheckAt.takeIf { it > 0L } ?: lastCheckedAt
+        else -> lastCheckedAt
+    }
+    val refreshStatusLabel = when (status) {
+        is StoreUpdateCheckStatus.Checking -> "Status: Checking for updates…"
+        is StoreUpdateCheckStatus.Error -> if (status.isRateLimited) {
+            if (isInRateLimitCooldown) "Status: Rate limited (retry in ${remainingCooldownMin}m)"
+            else "Status: Rate limit window expired — ready to retry"
+        } else {
+            "Status: Refresh failed"
+        }
+        is StoreUpdateCheckStatus.UpToDate -> if (status.isFromCache) "Status: Up to date (cached)" else "Status: Up to date"
+        is StoreUpdateCheckStatus.UpdateAvailable -> if (status.isFromCache) "Status: Update available (cached)" else "Status: Update available"
+        is StoreUpdateCheckStatus.Idle -> null
+    }
+    val latestKnownRelease = when (status) {
+        is StoreUpdateCheckStatus.UpdateAvailable -> status.release
+        is StoreUpdateCheckStatus.Error -> status.cachedRelease
+        else -> null
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -125,7 +171,10 @@ fun StoreUpdateSectionContent(
                                 .size(54.dp)
                                 .clip(RoundedCornerShape(14.dp)),
                         )
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
                             Text(
                                 text = BrandConfig.APP_NAME,
                                 style = MaterialTheme.typography.titleMedium,
@@ -137,16 +186,40 @@ fun StoreUpdateSectionContent(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
-                                text = "Last checked: ${formatLastChecked(lastCheckedAt)}",
+                                text = "Last successful check: ${formatLastChecked(effectiveLastSuccessAt)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.testTag("store_last_successful_check_text"),
                             )
+                            if (latestKnownRelease != null) {
+                                val knownVer = buildString {
+                                    append("v${latestKnownRelease.displayVersion}")
+                                    latestKnownRelease.versionCode?.let { append(" (build $it)") }
+                                }
+                                Text(
+                                    text = "Latest known: $knownVer",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("store_latest_known_version_text"),
+                                )
+                            }
+                            if (refreshStatusLabel != null) {
+                                Text(
+                                    text = refreshStatusLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (status is StoreUpdateCheckStatus.Error) StatusDanger else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("store_refresh_status_text"),
+                                )
+                            }
                         }
                     }
 
                     OutlinedButton(
                         onClick = onCheckNow,
-                        enabled = !isChecking && downloadState !is StoreDownloadState.Downloading,
+                        enabled = !isChecking &&
+                            !isInRateLimitCooldown &&
+                            downloadState !is StoreDownloadState.Downloading &&
+                            downloadState !is StoreDownloadState.Verifying,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
@@ -165,7 +238,13 @@ fun StoreUpdateSectionContent(
                             )
                         }
                         Spacer(Modifier.width(8.dp))
-                        Text(if (isChecking) "Checking GitHub Releases…" else "Check for Updates")
+                        Text(
+                            when {
+                                isChecking -> "Checking for updates…"
+                                isInRateLimitCooldown -> "Retry available in ${remainingCooldownMin}m"
+                                else -> "Check for Updates"
+                            }
+                        )
                     }
                 }
             }
@@ -178,7 +257,7 @@ fun StoreUpdateSectionContent(
                         icon = Icons.Rounded.SystemUpdate,
                         tint = MaterialTheme.colorScheme.primary,
                         title = "Ready to check for ZENQ STORE updates",
-                        body = "Updates are fetched directly from GitHub Releases and verified for package & signing compatibility.",
+                        body = "Updates use cached release metadata and verify package & signing compatibility.",
                     )
                 }
                 is StoreUpdateCheckStatus.Checking -> {
@@ -186,7 +265,7 @@ fun StoreUpdateSectionContent(
                         icon = Icons.Rounded.SystemUpdate,
                         tint = MaterialTheme.colorScheme.primary,
                         title = "Checking for updates…",
-                        body = "Contacting GitHub Releases for the newest signed ZENQ STORE build.",
+                        body = "Checking cached release metadata for the newest signed ZENQ STORE build.",
                     )
                 }
                 is StoreUpdateCheckStatus.UpToDate -> {
@@ -194,18 +273,54 @@ fun StoreUpdateSectionContent(
                         icon = Icons.Rounded.CheckCircle,
                         tint = StatusSafe,
                         title = "You are using the latest version",
-                        body = "ZENQ STORE v${status.installedVersionName} (build ${status.installedVersionCode}) is up to date.",
+                        body = "ZENQ STORE v${status.installedVersionName} (build ${status.installedVersionCode}) is up to date" +
+                            if (status.isFromCache) " (cached metadata)." else ".",
                     )
                 }
                 is StoreUpdateCheckStatus.Error -> {
-                    StatusBannerCard(
-                        icon = Icons.Rounded.Warning,
-                        tint = StatusDanger,
-                        title = "Unable to check for updates",
-                        body = status.message,
-                        actionLabel = "Retry",
-                        onAction = onCheckNow,
-                    )
+                    val retryClock = if (isInRateLimitCooldown) {
+                        runCatching {
+                            java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                                .format(java.util.Date(activeRetryAtMs))
+                        }.getOrDefault("")
+                    } else ""
+                    val bannerBody = buildString {
+                        append(status.message)
+                        if (isInRateLimitCooldown && retryClock.isNotBlank() && !status.message.contains(retryClock)) {
+                            append("\nNext check allowed around $retryClock.")
+                        }
+                        if (status.cachedRelease != null) {
+                            append("\nShowing cached release v${status.cachedRelease.displayVersion}.")
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        StatusBannerCard(
+                            icon = Icons.Rounded.Warning,
+                            tint = StatusDanger,
+                            title = if (status.isRateLimited) "Rate limit reached" else "Unable to check for updates",
+                            body = bannerBody,
+                            actionLabel = if (isInRateLimitCooldown) "Wait ${remainingCooldownMin}m" else "Retry",
+                            onAction = onCheckNow,
+                            actionEnabled = !isInRateLimitCooldown && !isChecking,
+                        )
+                        val cached = status.cachedRelease
+                        if (cached != null && com.example.data.selfupdate.StoreUpdateRepository.isNewerRelease(
+                                installedVersionName,
+                                installedVersionCode,
+                                cached,
+                            )
+                        ) {
+                            CachedUpdateAvailableCard(
+                                release = cached,
+                                installedVersionName = installedVersionName,
+                                downloadState = downloadState,
+                                onDownloadAndInstall = onDownloadAndInstall,
+                                onInstallReady = onInstallReady,
+                                onCancelDownload = onCancelDownload,
+                                onOpenUnknownAppsSettings = onOpenUnknownAppsSettings,
+                            )
+                        }
+                    }
                 }
                 is StoreUpdateCheckStatus.UpdateAvailable -> {
                     val release = status.release
@@ -322,6 +437,58 @@ fun StoreUpdateSectionContent(
 }
 
 @Composable
+private fun CachedUpdateAvailableCard(
+    release: StoreReleaseInfo,
+    installedVersionName: String,
+    downloadState: StoreDownloadState,
+    onDownloadAndInstall: (StoreReleaseInfo) -> Unit,
+    onInstallReady: (String) -> Unit,
+    onCancelDownload: () -> Unit,
+    onOpenUnknownAppsSettings: () -> Unit,
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize()
+            .testTag("store_cached_update_available_card"),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f),
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "Last known update (cached)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            val latestVersionLabel = buildString {
+                append("v${release.displayVersion}")
+                release.versionCode?.let { append(" (build $it)") }
+            }
+            Text(
+                text = "Installed: v$installedVersionName → Cached latest: $latestVersionLabel",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = StatusSafe,
+            )
+            StoreDownloadControls(
+                release = release,
+                downloadState = downloadState,
+                onDownloadAndInstall = { onDownloadAndInstall(release) },
+                onInstallReady = onInstallReady,
+                onCancelDownload = onCancelDownload,
+                onOpenUnknownAppsSettings = onOpenUnknownAppsSettings,
+            )
+        }
+    }
+}
+
+@Composable
 private fun StatusBannerCard(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     tint: androidx.compose.ui.graphics.Color,
@@ -329,6 +496,7 @@ private fun StatusBannerCard(
     body: String,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
+    actionEnabled: Boolean = true,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -351,6 +519,7 @@ private fun StatusBannerCard(
             if (actionLabel != null && onAction != null) {
                 OutlinedButton(
                     onClick = onAction,
+                    enabled = actionEnabled,
                     modifier = Modifier.minimumInteractiveComponentSize(),
                 ) {
                     Text(actionLabel)
@@ -450,10 +619,80 @@ private fun StoreDownloadControls(
                 Text("Install v${release.displayVersion}")
             }
         }
+        is StoreDownloadState.InstallerOpened -> {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Text(
+                    text = "Opening Android installer…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Button(
+                    onClick = {},
+                    enabled = false,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("store_installer_opened_button"),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Installer Open…")
+                }
+            }
+        }
+        is StoreDownloadState.InstallationPending -> {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = downloadState.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (downloadState.wasCancelled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                )
+                Button(
+                    onClick = { onInstallReady(downloadState.filePath) },
+                    colors = ButtonDefaults.buttonColors(containerColor = StatusSafe),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("store_retry_install_pending_button"),
+                ) {
+                    Icon(Icons.Rounded.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (downloadState.wasCancelled) "Install Update" else "Retry Install")
+                }
+            }
+        }
+        is StoreDownloadState.Installed -> {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+                    .testTag("store_update_installed_row"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                    tint = StatusSafe,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = "Installed v${downloadState.release.displayVersion}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = StatusSafe,
+                )
+            }
+        }
         is StoreDownloadState.Failed -> {
             val context = LocalContext.current
             val needsPerm = downloadState.message.contains("unknown apps", ignoreCase = true)
             val isCertMismatch = downloadState.message.contains("Signing certificate mismatch", ignoreCase = true)
+            val hasCachedApk = downloadState.cachedFilePath.isNotBlank()
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = downloadState.message,
@@ -481,10 +720,17 @@ private fun StoreDownloadControls(
                             Text("Open Settings")
                         }
                         OutlinedButton(
-                            onClick = onDownloadAndInstall,
+                            onClick = {
+                                if (hasCachedApk) {
+                                    onInstallReady(downloadState.cachedFilePath)
+                                } else {
+                                    onDownloadAndInstall()
+                                }
+                            },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp),
+                                .height(48.dp)
+                                .testTag("store_retry_install_button"),
                         ) {
                             Text("Retry Install")
                         }
@@ -507,12 +753,19 @@ private fun StoreDownloadControls(
                         }
                     } else if (downloadState.canRetry) {
                         Button(
-                            onClick = onDownloadAndInstall,
+                            onClick = {
+                                if (hasCachedApk) {
+                                    onInstallReady(downloadState.cachedFilePath)
+                                } else {
+                                    onDownloadAndInstall()
+                                }
+                            },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp),
+                                .height(48.dp)
+                                .testTag("store_retry_failed_button"),
                         ) {
-                            Text("Retry Download")
+                            Text(if (hasCachedApk) "Retry Install" else "Retry Download")
                         }
                     }
                 }
@@ -697,14 +950,35 @@ fun StoreUpdateDialog(
                         Text("Install Update")
                     }
                 }
+                is StoreDownloadState.InstallationPending -> {
+                    Button(
+                        onClick = { onInstallReady(downloadState.filePath) },
+                        colors = ButtonDefaults.buttonColors(containerColor = StatusSafe),
+                        modifier = Modifier.testTag("store_dialog_retry_install"),
+                    ) {
+                        Text(if (downloadState.wasCancelled) "Install Update" else "Retry Install")
+                    }
+                }
+                is StoreDownloadState.Installed -> {
+                    Button(onClick = onLater) {
+                        Text("Done")
+                    }
+                }
                 is StoreDownloadState.Failed -> {
                     val isCertMismatch = downloadState.message.contains("Signing certificate mismatch", ignoreCase = true)
                     if (downloadState.canRetry && !isCertMismatch) {
+                        val hasCachedApk = downloadState.cachedFilePath.isNotBlank()
                         Button(
-                            onClick = onDownloadAndInstall,
+                            onClick = {
+                                if (hasCachedApk) {
+                                    onInstallReady(downloadState.cachedFilePath)
+                                } else {
+                                    onDownloadAndInstall()
+                                }
+                            },
                             modifier = Modifier.testTag("store_dialog_retry_button"),
                         ) {
-                            Text("Retry Download")
+                            Text(if (hasCachedApk) "Retry Install" else "Retry Download")
                         }
                     }
                 }

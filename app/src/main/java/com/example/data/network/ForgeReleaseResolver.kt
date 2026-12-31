@@ -349,7 +349,7 @@ class ForgeReleaseResolver(private val networkClient: NetworkClient) {
             }
 
             if (listFetchError?.message?.contains("rate limit", ignoreCase = true) == true) {
-                return Result.failure(listFetchError!!)
+                return Result.failure(listFetchError)
             }
 
             val bodyResult = condResult as? NetworkClient.ConditionalGetResult.Body

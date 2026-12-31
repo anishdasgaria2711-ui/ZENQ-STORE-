@@ -18,6 +18,9 @@ import okhttp3.Request
 import okhttp3.Response
 import java.io.File
 import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 class NetworkClient(
@@ -140,13 +143,11 @@ class NetworkClient(
                         )
                     }
                     if (!response.isSuccessful) {
-                        val code = response.code
-                        if (code == 403 || code == 429) {
-                            val remain = response.header("X-RateLimit-Remaining")
-                            if (remain == "0" || code == 429) {
-                                throw IOException("API rate limit reached ($code) on ${forge?.label ?: url}. Try again later.")
-                            }
+                        val rateLimitErr = parseRateLimitException(response, forge?.label ?: url)
+                        if (rateLimitErr != null) {
+                            throw rateLimitErr
                         }
+                        val code = response.code
                         if ((code == 500 || code == 502 || code == 503 || code == 504) && attempt < maxRetries) {
                             throw IOException("HTTP $code while fetching ${url.substringAfterLast('/')}")
                         }
@@ -158,6 +159,8 @@ class NetworkClient(
                         lastModified = respLastMod,
                     )
                 }
+            } catch (e: RateLimitException) {
+                throw e
             } catch (e: NonRetryableHttpException) {
                 throw e
             } catch (e: IOException) {
@@ -185,17 +188,22 @@ class NetworkClient(
                 httpClient.newCall(builder.build()).execute().use { response ->
                     if (forge != null) recordRateLimit(forge, response)
                     if (!response.isSuccessful) {
+                        val rateLimitErr = parseRateLimitException(response, forge?.label ?: url)
+                        if (rateLimitErr != null) {
+                            throw rateLimitErr
+                        }
                         val code = response.code
-                        if (code == 403 || code == 429) {
-                            val remain = response.header("X-RateLimit-Remaining")
-                            if (remain == "0" || code == 429) {
-                                throw IOException("API rate limit reached ($code) on ${forge?.label ?: url}. Try again later.")
-                            }
+                        if (code == 400 || code == 401 || code == 403 || code == 404 || code == 410) {
+                            throw NonRetryableHttpException(code, "HTTP $code while fetching ${url.substringAfterLast('/')}")
                         }
                         throw IOException("HTTP $code while fetching ${url.substringAfterLast('/')}")
                     }
                     return@withContext response.body?.string().orEmpty()
                 }
+            } catch (e: RateLimitException) {
+                throw e
+            } catch (e: NonRetryableHttpException) {
+                throw e
             } catch (e: IOException) {
                 lastException = e
                 if (e.message?.contains("rate limit", ignoreCase = true) == true) throw e
@@ -213,5 +221,73 @@ class NetworkClient(
         runCatching { cache.evictAll() }
     }
 
-    private class NonRetryableHttpException(val code: Int, message: String) : IOException(message)
+    class RateLimitException(
+        val statusCode: Int,
+        val resetAtMs: Long?,
+        val retryAfterMs: Long?,
+        override val message: String,
+    ) : IOException(message)
+
+    class NonRetryableHttpException(
+        val code: Int,
+        override val message: String,
+    ) : IOException(message)
+
+    companion object {
+        fun parseRateLimitException(
+            response: Response,
+            label: String,
+            nowMs: Long = System.currentTimeMillis(),
+        ): RateLimitException? {
+            val code = response.code
+            if (code != 403 && code != 429) return null
+
+            val remaining = response.header("X-RateLimit-Remaining")?.trim()
+            val retryAfterHeader = response.header("Retry-After")?.trim()
+            val resetHeader = response.header("X-RateLimit-Reset")?.trim()?.toLongOrNull()
+
+            val bodyMentionsRateLimit = if (code == 403 && remaining != "0" && retryAfterHeader.isNullOrBlank()) {
+                runCatching {
+                    val snippet = response.peekBody(512L).string().lowercase(Locale.US)
+                    snippet.contains("rate limit") || snippet.contains("abuse detection")
+                }.getOrDefault(false)
+            } else {
+                false
+            }
+
+            val isRateLimited = code == 429 ||
+                remaining == "0" ||
+                !retryAfterHeader.isNullOrBlank() ||
+                bodyMentionsRateLimit
+            if (!isRateLimited) return null
+
+            val retryAfterMs = parseRetryAfterMs(retryAfterHeader, nowMs)
+            val resetAtMs = when {
+                retryAfterMs != null && retryAfterMs > 0L -> nowMs + retryAfterMs
+                resetHeader != null && resetHeader > 0L -> resetHeader * 1000L
+                else -> null
+            }
+
+            return RateLimitException(
+                statusCode = code,
+                resetAtMs = resetAtMs,
+                retryAfterMs = retryAfterMs,
+                message = "API rate limit reached ($code) on $label.",
+            )
+        }
+
+        internal fun parseRetryAfterMs(header: String?, nowMs: Long): Long? {
+            val raw = header?.trim().orEmpty()
+            if (raw.isEmpty()) return null
+            raw.toLongOrNull()?.let { seconds ->
+                return (seconds.coerceAtLeast(0L)) * 1000L
+            }
+            val parsedDate = runCatching {
+                SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("GMT")
+                }.parse(raw)?.time
+            }.getOrNull() ?: return null
+            return (parsedDate - nowMs).coerceAtLeast(0L)
+        }
+    }
 }

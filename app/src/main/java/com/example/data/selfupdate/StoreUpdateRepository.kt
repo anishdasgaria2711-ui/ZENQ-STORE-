@@ -65,7 +65,11 @@ class StoreUpdateRepository(
     },
     private val installerLauncher: ((File) -> Result<Unit>)? = null,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val releaseInfoEndpoints: List<String>? = null,
 ) {
+    private val effectiveReleaseInfoEndpoints: List<String> = releaseInfoEndpoints
+        ?: if (latestReleaseApiUrl == DEFAULT_LATEST_API_URL) DEFAULT_RELEASE_INFO_ENDPOINTS else emptyList()
+
     private val _status = MutableStateFlow<StoreUpdateCheckStatus>(StoreUpdateCheckStatus.Idle)
     val status: StateFlow<StoreUpdateCheckStatus> = _status.asStateFlow()
 
@@ -77,6 +81,15 @@ class StoreUpdateRepository(
 
     private val _updateStage = MutableStateFlow(StoreUpdateStage.IDLE)
     val updateStage: StateFlow<StoreUpdateStage> = _updateStage.asStateFlow()
+
+    private val _rateLimitUntilMs = MutableStateFlow(0L)
+    val rateLimitUntilMs: StateFlow<Long> = _rateLimitUntilMs.asStateFlow()
+
+    private val _lastAttemptAt = MutableStateFlow(0L)
+    val lastAttemptAt: StateFlow<Long> = _lastAttemptAt.asStateFlow()
+
+    private val _lastKnownRelease = MutableStateFlow<StoreReleaseInfo?>(null)
+    val lastKnownRelease: StateFlow<StoreReleaseInfo?> = _lastKnownRelease.asStateFlow()
 
     private val activeCall = AtomicReference<Call?>(null)
     private val cancelRequested = AtomicBoolean(false)
@@ -159,10 +172,22 @@ class StoreUpdateRepository(
 
             val savedRelease = decodeReleaseInfo(preferences.getCachedStoreReleaseJson())
             cachedRelease = savedRelease
+            _lastKnownRelease.value = savedRelease
             val savedVerified = decodeVerifiedApkMeta(preferences.getVerifiedStoreApkMetaJson())
             cachedVerifiedMeta = savedVerified
             val pending = decodePendingStoreInstall(preferences.getPendingStoreInstallJson())
             val lastAt = preferences.getLastStoreUpdateCheckAt()
+            val lastAttempt = preferences.getLastStoreUpdateAttemptAt()
+            _lastAttemptAt.value = lastAttempt
+            val savedRateLimitUntil = preferences.getStoreUpdateRateLimitUntilMs()
+            val savedRateLimitMsg = preferences.getStoreUpdateRateLimitMessage()
+            val now = clockMs()
+            if (savedRateLimitUntil > now) {
+                _rateLimitUntilMs.value = savedRateLimitUntil
+            } else if (savedRateLimitUntil > 0L) {
+                _rateLimitUntilMs.value = 0L
+                preferences.updateStoreUpdateRateLimit(0L, "")
+            }
             val dismissedKey = preferences.getDismissedStoreUpdateKey()
 
             var reconciledInstalled = false
@@ -247,6 +272,20 @@ class StoreUpdateRepository(
                 cachedVerifiedMeta = null
             }
 
+            if (_rateLimitUntilMs.value > now && _status.value !is StoreUpdateCheckStatus.Error) {
+                val msg = savedRateLimitMsg.ifBlank { formatRateLimitMessage(_rateLimitUntilMs.value, now) }
+                updateCheckStatus(
+                    StoreUpdateCheckStatus.Error(
+                        message = msg,
+                        checkedAt = lastAttempt.takeIf { it > 0L } ?: now,
+                        isRateLimited = true,
+                        retryAtMs = _rateLimitUntilMs.value,
+                        cachedRelease = savedRelease,
+                        lastSuccessfulCheckAt = lastAt,
+                    )
+                )
+            }
+
             initialized = true
         }
     }
@@ -315,59 +354,73 @@ class StoreUpdateRepository(
         val installedName = installedVersionNameOverride ?: provName
         val installedCode = installedVersionCodeOverride ?: provCode
 
+        val now = clockMs()
         val lastAt = preferences.getLastStoreUpdateCheckAt()
+        val lastAttempt = preferences.getLastStoreUpdateAttemptAt()
         val existingStatus = _status.value
         val existingCached = cachedRelease
 
-        if (!bypassCache &&
-            existingCached != null &&
-            existingStatus !is StoreUpdateCheckStatus.Idle &&
-            existingStatus !is StoreUpdateCheckStatus.Error &&
-            clockMs() - lastAt < AUTO_CHECK_COOLDOWN_MS
-        ) {
-            return existingStatus
+        // Strictly respect active GitHub rate-limit cooldown — never repeat requests before reset.
+        val savedRateLimitUntil = preferences.getStoreUpdateRateLimitUntilMs()
+        if (savedRateLimitUntil > now) {
+            _rateLimitUntilMs.value = savedRateLimitUntil
+            val msg = preferences.getStoreUpdateRateLimitMessage()
+                .ifBlank { formatRateLimitMessage(savedRateLimitUntil, now) }
+            val rateErr = StoreUpdateCheckStatus.Error(
+                message = msg,
+                checkedAt = lastAttempt.takeIf { it > 0L } ?: now,
+                isRateLimited = true,
+                retryAtMs = savedRateLimitUntil,
+                cachedRelease = existingCached,
+                lastSuccessfulCheckAt = lastAt,
+            )
+            updateCheckStatus(rateErr)
+            return rateErr
+        } else if (savedRateLimitUntil > 0L) {
+            _rateLimitUntilMs.value = 0L
+            preferences.updateStoreUpdateRateLimit(0L, "")
+        }
+
+        if (!bypassCache) {
+            if (existingCached != null &&
+                existingStatus !is StoreUpdateCheckStatus.Idle &&
+                existingStatus !is StoreUpdateCheckStatus.Error &&
+                now - lastAt < AUTO_CHECK_COOLDOWN_MS
+            ) {
+                return existingStatus
+            }
+            if (existingStatus is StoreUpdateCheckStatus.Error &&
+                !existingStatus.isRateLimited &&
+                lastAttempt > 0L &&
+                now - lastAttempt < ERROR_BACKOFF_MS
+            ) {
+                return existingStatus
+            }
         }
 
         setChecking(true)
         if (existingStatus is StoreUpdateCheckStatus.Idle || existingStatus is StoreUpdateCheckStatus.Error) {
             updateCheckStatus(StoreUpdateCheckStatus.Checking)
         }
-        val checkedAt = clockMs()
+        val checkedAt = now
+        _lastAttemptAt.value = checkedAt
+        preferences.updateLastStoreUpdateAttemptAt(checkedAt)
 
         return try {
             val fetchResult = runCatching {
-                val cond = networkClient.getConditional(
-                    url = latestReleaseApiUrl,
-                    accept = "application/vnd.github+json",
-                    etag = existingCached?.etag.orEmpty(),
-                    lastModified = existingCached?.lastModified.orEmpty(),
+                fetchLatestReleaseWithFallback(
+                    existingCached = existingCached,
                     bypassCache = bypassCache,
-                    forge = ForgeType.GITHUB,
-                    maxRetries = 1,
+                    nowMs = checkedAt,
                 )
-                when (cond) {
-                    is NetworkClient.ConditionalGetResult.NotModified -> {
-                        val base = existingCached
-                            ?: throw IllegalStateException("304 Not Modified received without cached release metadata.")
-                        base.copy(
-                            etag = cond.etag.ifBlank { base.etag },
-                            lastModified = cond.lastModified.ifBlank { base.lastModified },
-                        )
-                    }
-                    is NetworkClient.ConditionalGetResult.Body -> {
-                        val parsed = parseLatestRelease(cond.body)
-                            ?: throw IllegalStateException("No compatible Zenq-Store-latest.apk asset found in the latest GitHub release.")
-                        parsed.copy(
-                            etag = cond.etag,
-                            lastModified = cond.lastModified,
-                        )
-                    }
-                }
             }
 
             fetchResult.fold(
-                onSuccess = { release ->
+                onSuccess = { (release, wasNotModified) ->
+                    _rateLimitUntilMs.value = 0L
+                    preferences.updateStoreUpdateRateLimit(0L, "")
                     cachedRelease = release
+                    _lastKnownRelease.value = release
                     preferences.updateCachedStoreReleaseJson(encodeReleaseInfo(release))
                     preferences.updateLastStoreUpdateCheckAt(checkedAt)
 
@@ -380,7 +433,7 @@ class StoreUpdateRepository(
                             installedVersionCode = installedCode,
                             checkedAt = checkedAt,
                             isDismissed = isDismissed,
-                            isFromCache = false,
+                            isFromCache = wasNotModified,
                         )
                         updateCheckStatus(newStatus)
 
@@ -410,7 +463,7 @@ class StoreUpdateRepository(
                             installedVersionName = installedName,
                             installedVersionCode = installedCode,
                             checkedAt = checkedAt,
-                            isFromCache = false,
+                            isFromCache = wasNotModified,
                         )
                         updateCheckStatus(upToDate)
                         upToDate
@@ -418,26 +471,159 @@ class StoreUpdateRepository(
                 },
                 onFailure = { err ->
                     if (err is CancellationException) throw err
+                    if (err is NetworkClient.RateLimitException) {
+                        val rawUntil = when {
+                            err.retryAfterMs != null && err.retryAfterMs > 0L -> checkedAt + err.retryAfterMs
+                            err.resetAtMs != null && err.resetAtMs > checkedAt -> err.resetAtMs
+                            else -> checkedAt + DEFAULT_RATE_LIMIT_COOLDOWN_MS
+                        }
+                        val clampedUntil = rawUntil.coerceIn(
+                            checkedAt + MIN_RATE_LIMIT_COOLDOWN_MS,
+                            checkedAt + MAX_RATE_LIMIT_COOLDOWN_MS,
+                        )
+                        val msg = formatRateLimitMessage(clampedUntil, checkedAt)
+                        _rateLimitUntilMs.value = clampedUntil
+                        preferences.updateStoreUpdateRateLimit(clampedUntil, msg)
+                        val rateErr = StoreUpdateCheckStatus.Error(
+                            message = msg,
+                            checkedAt = checkedAt,
+                            isRateLimited = true,
+                            retryAtMs = clampedUntil,
+                            cachedRelease = existingCached,
+                            lastSuccessfulCheckAt = lastAt,
+                        )
+                        updateCheckStatus(rateErr)
+                        return rateErr
+                    }
                     // Offline/background graceful fallback: preserve valid cached release metadata when not explicitly forced
                     if (!bypassCache && existingCached != null &&
                         (existingStatus is StoreUpdateCheckStatus.UpdateAvailable || existingStatus is StoreUpdateCheckStatus.UpToDate)
                     ) {
-                        return existingStatus
+                        return when (existingStatus) {
+                            is StoreUpdateCheckStatus.UpdateAvailable -> existingStatus.copy(isFromCache = true)
+                            is StoreUpdateCheckStatus.UpToDate -> existingStatus.copy(isFromCache = true)
+                        }
                     }
                     val friendly = when {
                         err.message?.contains("404") == true ->
                             "No published GitHub release found yet. Check back after the first release build completes."
                         err.message?.contains("403") == true || err.message?.contains("429") == true ->
                             "GitHub API rate limit reached. Please try again in a few minutes."
+                        err is InvalidReleaseMetadataException ->
+                            "Latest release metadata is invalid. Please try again later."
                         else -> "Unable to check for updates. Please try again."
                     }
-                    val errStatus = StoreUpdateCheckStatus.Error(message = friendly, checkedAt = checkedAt)
+                    val errStatus = StoreUpdateCheckStatus.Error(
+                        message = friendly,
+                        checkedAt = checkedAt,
+                        isRateLimited = false,
+                        retryAtMs = 0L,
+                        cachedRelease = existingCached,
+                        lastSuccessfulCheckAt = lastAt,
+                    )
                     updateCheckStatus(errStatus)
                     errStatus
                 }
             )
         } finally {
             setChecking(false)
+        }
+    }
+
+    private suspend fun fetchLatestReleaseWithFallback(
+        existingCached: StoreReleaseInfo?,
+        bypassCache: Boolean,
+        nowMs: Long,
+    ): Pair<StoreReleaseInfo, Boolean> {
+        var lastError: Throwable? = null
+
+        for (metaUrl in effectiveReleaseInfoEndpoints) {
+            if (metaUrl == BrandConfig.ZENQ_RELEASE_INFO_RAW_URL) {
+                val missingUntil = preferences.getStoreMetadataBranchMissingUntilMs()
+                if (missingUntil > nowMs) continue
+            }
+            val metaOutcome = runCatching {
+                val cond = networkClient.getConditional(
+                    url = metaUrl,
+                    accept = "application/json",
+                    etag = existingCached?.etag.orEmpty(),
+                    lastModified = existingCached?.lastModified.orEmpty(),
+                    bypassCache = bypassCache,
+                    forge = null,
+                    maxRetries = 0,
+                )
+                when (cond) {
+                    is NetworkClient.ConditionalGetResult.NotModified -> {
+                        val base = existingCached
+                            ?: throw InvalidReleaseMetadataException("304 Not Modified received without cached release metadata.")
+                        base.copy(
+                            etag = cond.etag.ifBlank { base.etag },
+                            lastModified = cond.lastModified.ifBlank { base.lastModified },
+                        ) to true
+                    }
+                    is NetworkClient.ConditionalGetResult.Body -> {
+                        val parsed = parseReleaseInfoJson(cond.body)
+                            ?: throw InvalidReleaseMetadataException("Invalid release-info.json from $metaUrl")
+                        parsed.copy(
+                            etag = cond.etag,
+                            lastModified = cond.lastModified,
+                        ) to false
+                    }
+                }
+            }
+
+            metaOutcome.onSuccess { pair ->
+                if (metaUrl == BrandConfig.ZENQ_RELEASE_INFO_RAW_URL) {
+                    preferences.updateStoreMetadataBranchMissingUntilMs(0L)
+                }
+                return pair
+            }.onFailure { err ->
+                if (err is CancellationException || err is NetworkClient.RateLimitException) throw err
+                if (err is NetworkClient.NonRetryableHttpException &&
+                    err.code == 404 &&
+                    metaUrl == BrandConfig.ZENQ_RELEASE_INFO_RAW_URL
+                ) {
+                    preferences.updateStoreMetadataBranchMissingUntilMs(nowMs + METADATA_BRANCH_404_TTL_MS)
+                }
+                lastError = err
+            }
+        }
+
+        // Last-resort fallback: GitHub Releases API (never retried inside OkHttp loop to conserve quota).
+        val cond = try {
+            networkClient.getConditional(
+                url = latestReleaseApiUrl,
+                accept = "application/vnd.github+json",
+                etag = existingCached?.etag.orEmpty(),
+                lastModified = existingCached?.lastModified.orEmpty(),
+                bypassCache = bypassCache,
+                forge = ForgeType.GITHUB,
+                maxRetries = 0,
+            )
+        } catch (err: Throwable) {
+            if (err is CancellationException || err is NetworkClient.RateLimitException) throw err
+            throw err
+        }
+
+        return when (cond) {
+            is NetworkClient.ConditionalGetResult.NotModified -> {
+                val base = existingCached
+                    ?: throw InvalidReleaseMetadataException("304 Not Modified received without cached release metadata.")
+                base.copy(
+                    etag = cond.etag.ifBlank { base.etag },
+                    lastModified = cond.lastModified.ifBlank { base.lastModified },
+                ) to true
+            }
+            is NetworkClient.ConditionalGetResult.Body -> {
+                val parsed = parseLatestRelease(cond.body)
+                    ?: throw InvalidReleaseMetadataException(
+                        lastError?.message ?: "No compatible Zenq-Store-latest.apk asset found in the latest GitHub release."
+                    )
+                parsed.copy(
+                    etag = cond.etag,
+                    lastModified = cond.lastModified,
+                ) to false
+            }
         }
     }
 
@@ -1348,6 +1534,8 @@ class StoreUpdateRepository(
 
     private fun partMetaFile(): File = File(updateDir(), "$SAFE_APK_FILE_NAME.part.meta")
 
+    private class InvalidReleaseMetadataException(message: String) : IllegalStateException(message)
+
     private class RetryFromScratchException : Exception()
 
     private class TransientDownloadException(message: String) : IOException(message)
@@ -1357,7 +1545,81 @@ class StoreUpdateRepository(
         const val SAFE_APK_FILE_NAME = "Zenq-Store-latest.apk"
         const val DEFAULT_LATEST_API_URL =
             "https://api.github.com/repos/${BrandConfig.ZENQ_GITHUB_REPO}/releases/latest"
-        private const val AUTO_CHECK_COOLDOWN_MS = 5 * 60 * 1000L
+        val DEFAULT_RELEASE_INFO_ENDPOINTS: List<String> = listOf(
+            BrandConfig.ZENQ_RELEASE_INFO_RAW_URL,
+            BrandConfig.ZENQ_RELEASE_INFO_ASSET_URL,
+        )
+        const val AUTO_CHECK_COOLDOWN_MS = 30 * 60 * 1000L
+        const val ERROR_BACKOFF_MS = 2 * 60 * 1000L
+        private const val METADATA_BRANCH_404_TTL_MS = 6 * 60 * 60 * 1000L
+        private const val DEFAULT_RATE_LIMIT_COOLDOWN_MS = 15 * 60 * 1000L
+        private const val MIN_RATE_LIMIT_COOLDOWN_MS = 10 * 1000L
+        private const val MAX_RATE_LIMIT_COOLDOWN_MS = 2 * 60 * 60 * 1000L
+        private val SHA256_REGEX = Regex("^[0-9a-fA-F]{64}$")
+
+        fun formatRateLimitMessage(retryAtMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+            val remainingMs = (retryAtMs - nowMs).coerceAtLeast(0L)
+            if (remainingMs <= 0L) {
+                return "GitHub API rate limit reached. You can retry now."
+            }
+            val remainingMin = ((remainingMs + 59_999L) / 60_000L).coerceAtLeast(1L)
+            val clockText = runCatching {
+                java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date(retryAtMs))
+            }.getOrDefault("")
+            return if (clockText.isNotBlank()) {
+                "GitHub API rate limit reached. Retry available in ${remainingMin}m (around $clockText)."
+            } else {
+                "GitHub API rate limit reached. Retry available in ${remainingMin}m."
+            }
+        }
+
+        internal fun parseReleaseInfoJson(
+            rawJson: String,
+            enforceTrustedHosts: Boolean = true,
+        ): StoreReleaseInfo? {
+            if (rawJson.isBlank()) return null
+            val obj = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
+            val pkg = obj.optString("packageName").trim()
+            if (pkg.isNotBlank() && !pkg.equals(BrandConfig.APPLICATION_ID, ignoreCase = true)) {
+                return null
+            }
+            val downloadUrl = obj.optString("downloadUrl").trim()
+            if (downloadUrl.isBlank()) return null
+            if (enforceTrustedHosts && !isTrustedDownloadUrl(downloadUrl)) return null
+
+            val versionName = obj.optString("versionName").trim()
+            val versionCode = obj.takeIf { it.has("versionCode") && !it.isNull("versionCode") }
+                ?.optLong("versionCode", 0L)
+                ?.takeIf { it > 0L }
+            if (versionName.isBlank() && versionCode == null) return null
+
+            val sha256 = obj.optString("sha256").trim().lowercase(Locale.US)
+            if (sha256.isNotBlank() && !SHA256_REGEX.matches(sha256)) return null
+
+            val tag = obj.optString("tag").trim().ifBlank {
+                if (versionName.isNotBlank()) "v$versionName" else "latest"
+            }
+            val assetName = obj.optString("assetName").trim().ifBlank { EXPECTED_ASSET_NAME }
+            val name = obj.optString("name").trim().ifBlank { "${BrandConfig.APP_NAME} v$versionName" }
+            val sizeBytes = obj.optLong("sizeBytes", 0L).coerceAtLeast(0L)
+            val publishedAt = obj.optString("publishedAt").trim()
+            val notes = obj.optString("notes").trim().take(1200)
+            val htmlUrl = obj.optString("htmlUrl").trim().ifBlank { BrandConfig.ZENQ_LATEST_RELEASE_URL }
+
+            return StoreReleaseInfo(
+                tagName = tag,
+                versionName = versionName,
+                versionCode = versionCode,
+                releaseName = name,
+                releaseNotes = notes,
+                publishedAt = publishedAt,
+                assetName = assetName,
+                downloadUrl = downloadUrl,
+                sizeBytes = sizeBytes,
+                expectedSha256 = sha256,
+                htmlUrl = htmlUrl,
+            )
+        }
 
         /**
          * Primary comparison uses versionCode whenever provided by release metadata / body;

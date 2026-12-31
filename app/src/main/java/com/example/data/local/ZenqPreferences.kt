@@ -39,6 +39,10 @@ class ZenqPreferences(private val context: Context) {
         val RECENT_SEARCHES = stringPreferencesKey("recent_searches_joined")
         val LAST_UPDATE_CHECK_AT = longPreferencesKey("last_update_check_at")
         val LAST_STORE_UPDATE_CHECK_AT = longPreferencesKey("last_store_update_check_at")
+        val LAST_STORE_UPDATE_ATTEMPT_AT = longPreferencesKey("last_store_update_attempt_at")
+        val STORE_UPDATE_RATE_LIMIT_UNTIL_MS = longPreferencesKey("store_update_rate_limit_until_ms")
+        val STORE_UPDATE_RATE_LIMIT_MESSAGE = stringPreferencesKey("store_update_rate_limit_message")
+        val STORE_METADATA_BRANCH_MISSING_UNTIL_MS = longPreferencesKey("store_metadata_branch_missing_until_ms")
         val DISMISSED_STORE_UPDATE_KEY = stringPreferencesKey("dismissed_store_update_key")
         val LAST_NOTIFIED_STORE_UPDATE_KEY = stringPreferencesKey("last_notified_store_update_key")
         val CACHED_STORE_RELEASE_JSON = stringPreferencesKey("cached_store_release_json")
@@ -223,6 +227,41 @@ class ZenqPreferences(private val context: Context) {
 
     suspend fun updateLastStoreUpdateCheckAt(timestamp: Long) {
         context.zenqDataStore.edit { it[Keys.LAST_STORE_UPDATE_CHECK_AT] = timestamp }
+    }
+
+    suspend fun getLastStoreUpdateAttemptAt(): Long =
+        context.zenqDataStore.data.first()[Keys.LAST_STORE_UPDATE_ATTEMPT_AT] ?: 0L
+
+    suspend fun updateLastStoreUpdateAttemptAt(timestamp: Long) {
+        context.zenqDataStore.edit { it[Keys.LAST_STORE_UPDATE_ATTEMPT_AT] = timestamp }
+    }
+
+    suspend fun getStoreUpdateRateLimitUntilMs(): Long =
+        context.zenqDataStore.data.first()[Keys.STORE_UPDATE_RATE_LIMIT_UNTIL_MS] ?: 0L
+
+    suspend fun getStoreUpdateRateLimitMessage(): String =
+        context.zenqDataStore.data.first()[Keys.STORE_UPDATE_RATE_LIMIT_MESSAGE].orEmpty()
+
+    suspend fun updateStoreUpdateRateLimit(untilMs: Long, message: String) {
+        context.zenqDataStore.edit {
+            if (untilMs <= 0L) {
+                it.remove(Keys.STORE_UPDATE_RATE_LIMIT_UNTIL_MS)
+                it.remove(Keys.STORE_UPDATE_RATE_LIMIT_MESSAGE)
+            } else {
+                it[Keys.STORE_UPDATE_RATE_LIMIT_UNTIL_MS] = untilMs
+                it[Keys.STORE_UPDATE_RATE_LIMIT_MESSAGE] = message
+            }
+        }
+    }
+
+    suspend fun getStoreMetadataBranchMissingUntilMs(): Long =
+        context.zenqDataStore.data.first()[Keys.STORE_METADATA_BRANCH_MISSING_UNTIL_MS] ?: 0L
+
+    suspend fun updateStoreMetadataBranchMissingUntilMs(untilMs: Long) {
+        context.zenqDataStore.edit {
+            if (untilMs <= 0L) it.remove(Keys.STORE_METADATA_BRANCH_MISSING_UNTIL_MS)
+            else it[Keys.STORE_METADATA_BRANCH_MISSING_UNTIL_MS] = untilMs
+        }
     }
 
     suspend fun getDismissedStoreUpdateKey(): String =

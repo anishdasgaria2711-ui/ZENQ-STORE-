@@ -20,6 +20,8 @@ object BrandConfig {
     const val ZENQ_REPO_URL = "https://github.com/anishdasgaria2711-ui/ZENQ-STORE-"
     const val ZENQ_LATEST_RELEASE_URL = "https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases/latest"
     const val ZENQ_LATEST_APK_URL = "https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases/latest/download/Zenq-Store-latest.apk"
+    const val ZENQ_RELEASE_INFO_RAW_URL = "https://raw.githubusercontent.com/anishdasgaria2711-ui/ZENQ-STORE-/metadata/release-info.json"
+    const val ZENQ_RELEASE_INFO_ASSET_URL = "https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases/latest/download/release-info.json"
 
     // Brand visual tokens
     val BrandIndigo = Color(0xFF6366F1)

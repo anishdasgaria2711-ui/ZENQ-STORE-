@@ -130,7 +130,9 @@ fun UpdatesScreen(
                     is StoreUpdateCheckStatus.Checking -> "Checking ZENQ STORE releases…"
                     is StoreUpdateCheckStatus.UpdateAvailable -> "v${storeUpdateStatus.release.displayVersion} available"
                     is StoreUpdateCheckStatus.UpToDate -> "You are using the latest version"
-                    is StoreUpdateCheckStatus.Error -> "Could not check store releases"
+                    is StoreUpdateCheckStatus.Error ->
+                        if (storeUpdateStatus.isRateLimited) "Rate limited • retry after cooldown"
+                        else "Could not check store releases"
                     is StoreUpdateCheckStatus.Idle -> "ZENQ STORE v$installedStoreVersionName"
                 }
             },

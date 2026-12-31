@@ -19,6 +19,8 @@ import com.example.data.selfupdate.StoreApkValidator
 import com.example.data.selfupdate.StoreDownloadState
 import com.example.data.selfupdate.StoreReleaseInfo
 import com.example.data.selfupdate.StoreUpdateCheckStatus
+import com.example.data.selfupdate.StoreUpdateRepository
+import com.example.data.selfupdate.StoreUpdateStage
 import com.example.data.selfupdate.StoreUpdateWorker
 import com.example.data.updates.UpdateWorker
 import com.example.domain.Achievement
@@ -91,7 +93,7 @@ import java.util.concurrent.ConcurrentHashMap
 private const val TAG = "ZenqViewModel"
 
 class ZenqViewModel(application: Application) : AndroidViewModel(application) {
-    val container = AppContainer(application)
+    val container = AppContainer.getInstance(application)
 
     // Navigation state
     private val _currentTab = MutableStateFlow(AppTab.STORE)
@@ -179,6 +181,9 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     // Independent ZENQ STORE self-update state (completely separate from catalogue App Updates)
     val storeUpdateStatus: StateFlow<StoreUpdateCheckStatus> = container.storeUpdateRepository.status
     val storeDownloadState: StateFlow<StoreDownloadState> = container.storeUpdateRepository.downloadState
+    val isCheckingStoreUpdate: StateFlow<Boolean> = container.storeUpdateRepository.isChecking
+    val storeUpdateStage: StateFlow<StoreUpdateStage> = container.storeUpdateRepository.updateStage
+    val storeRateLimitUntilMs: StateFlow<Long> = container.storeUpdateRepository.rateLimitUntilMs
     val storeLastCheckAt: StateFlow<Long> = container.storeUpdateRepository.lastCheckAt
         .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
     val installedStoreVersionName: String = StoreApkValidator.getInstalledVersionName(application)
@@ -537,7 +542,7 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
             InstallStatusBus.state.collect { state ->
                 if (state is InstallState.Success) {
                     if (state.packageName.equals(BrandConfig.APPLICATION_ID, ignoreCase = true)) {
-                        container.storeUpdateRepository.resetDownloadState()
+                        container.storeUpdateRepository.reconcileAfterReturn()
                         return@collect
                     }
                     val fastInfo = container.installedAppsManager.loadInstalledPackageFast(state.packageName)
@@ -564,6 +569,11 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                             catalogApps = allApps.value,
                         )
                     }
+                } else if (state is InstallState.Failed &&
+                    state.packageName.equals(BrandConfig.APPLICATION_ID, ignoreCase = true) &&
+                    state.reason.contains("cancel", ignoreCase = true)
+                ) {
+                    container.storeUpdateRepository.notifyInstallCancelled()
                 }
             }
         }
@@ -577,7 +587,10 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
             container.updateRepository.syncTrackedWithDevice(freshInstalled)
             checkForUpdatesIfDue(force = false, notifyUser = false)
         }
-        checkStoreUpdate(force = false, notifyUser = false)
+        viewModelScope.launch {
+            container.storeUpdateRepository.initialize()
+            checkStoreUpdate(force = false, notifyUser = false)
+        }
         refreshEnvironmentStatus()
         refreshReleaseNotes()
     }
@@ -735,18 +748,35 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Independent ZENQ STORE self-update controls
-    fun checkStoreUpdateIfStale(maxAgeMs: Long = 30_000L) {
+    fun reconcileStoreUpdateOnResume() {
+        viewModelScope.launch {
+            container.storeUpdateRepository.reconcileAfterReturn()
+        }
+    }
+
+    fun checkStoreUpdateIfStale(maxAgeMs: Long = StoreUpdateRepository.AUTO_CHECK_COOLDOWN_MS) {
         viewModelScope.launch {
             if (!settings.value.autoCheckUpdates) return@launch
+            container.storeUpdateRepository.initialize()
+            val now = System.currentTimeMillis()
+            val rateLimitUntil = container.preferences.getStoreUpdateRateLimitUntilMs()
+            if (rateLimitUntil > now) return@launch
+
             val current = storeUpdateStatus.value
-            val lastAt = container.preferences.getLastStoreUpdateCheckAt()
-            val isStale = current is StoreUpdateCheckStatus.Idle ||
-                current is StoreUpdateCheckStatus.Error ||
-                System.currentTimeMillis() - lastAt >= maxAgeMs
-            if (isStale && current !is StoreUpdateCheckStatus.Checking) {
+            val lastSuccessAt = container.preferences.getLastStoreUpdateCheckAt()
+            val lastAttemptAt = container.preferences.getLastStoreUpdateAttemptAt()
+            val isStale = when (current) {
+                is StoreUpdateCheckStatus.Idle -> now - lastSuccessAt >= maxAgeMs
+                is StoreUpdateCheckStatus.Error -> !current.isRateLimited &&
+                    now - lastAttemptAt >= StoreUpdateRepository.ERROR_BACKOFF_MS
+                is StoreUpdateCheckStatus.Checking -> false
+                is StoreUpdateCheckStatus.UpToDate,
+                is StoreUpdateCheckStatus.UpdateAvailable -> now - lastSuccessAt >= maxAgeMs
+            }
+            if (isStale && !isCheckingStoreUpdate.value) {
                 container.storeUpdateRepository.checkForUpdate(
                     notifyUser = false,
-                    bypassCache = true,
+                    bypassCache = false,
                 )
             }
         }
@@ -755,16 +785,20 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     fun checkStoreUpdate(force: Boolean = true, notifyUser: Boolean = false) {
         viewModelScope.launch {
             if (!settings.value.autoCheckUpdates && !force) return@launch
+            container.storeUpdateRepository.initialize()
             val result = container.storeUpdateRepository.checkForUpdate(
                 notifyUser = notifyUser,
                 bypassCache = force,
             )
             val dl = storeDownloadState.value
-            if (result is StoreUpdateCheckStatus.UpdateAvailable &&
-                dl is StoreDownloadState.ReadyToInstall &&
-                dl.release.uniqueKey != result.release.uniqueKey
-            ) {
-                container.storeUpdateRepository.resetDownloadState()
+            if (result is StoreUpdateCheckStatus.UpdateAvailable) {
+                val differentReady = dl is StoreDownloadState.ReadyToInstall &&
+                    dl.release.uniqueKey != result.release.uniqueKey
+                val differentPending = dl is StoreDownloadState.InstallationPending &&
+                    dl.release.uniqueKey != result.release.uniqueKey
+                if (differentReady || differentPending) {
+                    container.storeUpdateRepository.resetDownloadState()
+                }
             }
             if (force) {
                 val msg = when (result) {
@@ -781,16 +815,25 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     fun downloadAndInstallStoreUpdate(release: StoreReleaseInfo) {
         viewModelScope.launch {
             val current = container.storeUpdateRepository.downloadState.value
-            if (current is StoreDownloadState.Downloading || current is StoreDownloadState.Verifying) {
+            if (current is StoreDownloadState.Downloading ||
+                current is StoreDownloadState.Verifying ||
+                current is StoreDownloadState.InstallerOpened
+            ) {
                 return@launch
             }
             val result = container.storeUpdateRepository.downloadAndVerify(release)
             when (result) {
                 is StoreDownloadState.ReadyToInstall -> {
-                    container.storeUpdateRepository.installUpdate(result.filePath)
-                        .onFailure { err ->
-                            showBanner(err.localizedMessage ?: "Unable to launch Android installer.")
-                        }
+                    container.storeUpdateRepository.installUpdate(
+                        filePath = result.filePath,
+                        forceRetry = true,
+                        targetRelease = result.release,
+                    ).onFailure { err ->
+                        showBanner(err.localizedMessage ?: "Unable to launch Android installer.")
+                    }
+                }
+                is StoreDownloadState.Installed -> {
+                    showBanner("You are already on v${result.release.displayVersion}.")
                 }
                 is StoreDownloadState.Failed -> showBanner(result.message)
                 else -> Unit
@@ -800,10 +843,12 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
 
     fun installReadyStoreUpdate(filePath: String) {
         viewModelScope.launch {
-            container.storeUpdateRepository.installUpdate(filePath)
-                .onFailure { err ->
-                    showBanner(err.localizedMessage ?: "Unable to launch Android installer.")
-                }
+            container.storeUpdateRepository.installUpdate(
+                filePath = filePath,
+                forceRetry = true,
+            ).onFailure { err ->
+                showBanner(err.localizedMessage ?: "Unable to launch Android installer.")
+            }
         }
     }
 
