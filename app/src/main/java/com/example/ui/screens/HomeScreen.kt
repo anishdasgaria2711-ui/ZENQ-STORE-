@@ -190,13 +190,6 @@ fun HomeScreen(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "Built with love in India by Anish Das ❤️",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
                         text = when (storeState) {
                             is LoadState.Success -> {
                                 val mode = if (storeState.isFromCache) "cached" else "live"

@@ -47,6 +47,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import coil.compose.AsyncImage
 import com.example.ui.theme.LocalAnimationMode
 import com.example.ui.theme.orionPaletteFor
 import com.example.branding.BrandConfig
@@ -348,6 +359,173 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                }
+            }
+
+            // About ZENQ STORE & Creator Branding at the very bottom of Settings
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateContentSize()
+                        .testTag("about_zenq_store_card"),
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        // Subtle India tricolour accent bar
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth(0.4f)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp)),
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Box(modifier = Modifier.weight(1f).background(Color(0xFFFF9933)))
+                            Box(modifier = Modifier.weight(1f).background(Color(0xFFFFFFFF)))
+                            Box(modifier = Modifier.weight(1f).background(Color(0xFF138808)))
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            val previewLogo = if (LocalInspectionMode.current) {
+                                painterResource(BrandConfig.LogoDrawableRes)
+                            } else null
+                            AsyncImage(
+                                model = BrandConfig.LogoDrawableRes,
+                                contentDescription = "${BrandConfig.APP_NAME} logo",
+                                placeholder = previewLogo,
+                                error = previewLogo,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(14.dp)),
+                                contentScale = ContentScale.Crop,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = BrandConfig.APP_NAME,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "v${BrandConfig.VERSION_NAME} (${BrandConfig.VERSION_CODE}) • ${BrandConfig.APPLICATION_ID}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                        )
+
+                        // Creator Branding
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = "Made with",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                val effectiveAnimMode = LocalAnimationMode.current
+                                if (effectiveAnimMode == AnimationMode.FULL) {
+                                    val infiniteTransition = rememberInfiniteTransition(label = "heart_pulse")
+                                    val scale by infiniteTransition.animateFloat(
+                                        initialValue = 1f,
+                                        targetValue = 1.28f,
+                                        animationSpec = infiniteRepeatable(
+                                            animation = tween(700, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                                            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+                                        ),
+                                        label = "heart_scale",
+                                    )
+                                    Text(
+                                        text = "❤️",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.graphicsLayer(scaleX = scale, scaleY = scale),
+                                    )
+                                } else {
+                                    Text(text = "❤️", style = MaterialTheme.typography.bodyMedium)
+                                }
+                                Text(
+                                    text = "in India",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                            Text(
+                                text = "by Anish Das",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+
+                        var expanded by remember { mutableStateOf(false) }
+                        OutlinedButton(
+                            onClick = { expanded = !expanded },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text(if (expanded) "Hide Privacy & Architecture Details" else "View Privacy & Architecture Details")
+                        }
+
+                        if (expanded) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        MaterialTheme.colorScheme.surfaceContainer,
+                                        RoundedCornerShape(14.dp),
+                                    )
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "Privacy & Data Transparency",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "ZENQ STORE is architected with a local-first design. We do not track, collect, or upload your personal data, search history, or installed application telemetry. All catalogue queries, updates, and APK downloads communicate directly via secure GitHub Releases API and official open-source endpoints without third-party analytics or trackers.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = "Open Source & Distribution",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "Distributed exclusively through GitHub Releases under GPL-3.0. Built with Kotlin and Jetpack Compose.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                 }
             }
