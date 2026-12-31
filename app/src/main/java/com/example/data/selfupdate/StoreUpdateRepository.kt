@@ -182,6 +182,31 @@ class StoreUpdateRepository(
         val dir = updateDir().apply { mkdirs() }
         val targetFile = File(dir, SAFE_APK_FILE_NAME)
         val partialFile = partFile()
+        val installedCode = installedVersionCodeOverride ?: StoreApkValidator.getInstalledVersionCode(context)
+
+        // Reuse an already-downloaded, verified APK matching this release so repeated taps install immediately.
+        if (targetFile.exists() && targetFile.length() > 0L) {
+            val sizeOk = release.sizeBytes <= 0L || targetFile.length() == release.sizeBytes
+            val shaOk = release.expectedSha256.isBlank() ||
+                computeSha256(targetFile).equals(release.expectedSha256, ignoreCase = true)
+            if (sizeOk && shaOk) {
+                val cachedValidation = validator.validate(
+                    apkFile = targetFile,
+                    expectedPackageName = expectedPackageName,
+                    installedVersionCode = installedCode,
+                    installedCertDigestsOverride = installedCertDigestsOverride,
+                )
+                if (cachedValidation is StoreApkValidationResult.Valid) {
+                    val versionOk = release.versionCode == null ||
+                        cachedValidation.versionCode == release.versionCode
+                    if (versionOk) {
+                        val ready = StoreDownloadState.ReadyToInstall(targetFile.absolutePath, release)
+                        _downloadState.value = ready
+                        return@withContext ready
+                    }
+                }
+            }
+        }
 
         // Ensure sufficient storage (at least expected size + 16 MB safety headroom, or 25 MB fallback).
         val requiredBytes = if (release.sizeBytes > 0L) release.sizeBytes + 16L * 1024L * 1024L else 25L * 1024L * 1024L
@@ -255,7 +280,10 @@ class StoreUpdateRepository(
                 }
 
                 var downloaded = existingBytes
-                val buffer = ByteArray(16 * 1024)
+                val buffer = ByteArray(64 * 1024)
+                val inlineDigest = if (!isResumed && release.expectedSha256.isNotBlank()) {
+                    MessageDigest.getInstance("SHA-256")
+                } else null
                 val startTime = System.currentTimeMillis()
                 var lastEmit = 0L
 
@@ -270,6 +298,7 @@ class StoreUpdateRepository(
                             val read = input.read(buffer)
                             if (read == -1) break
                             output.write(buffer, 0, read)
+                            inlineDigest?.update(buffer, 0, read)
                             downloaded += read
 
                             val now = System.currentTimeMillis()
@@ -295,32 +324,32 @@ class StoreUpdateRepository(
                         "Download ended early (${VersionUtils.formatBytes(downloaded)} of ${VersionUtils.formatBytes(totalBytes)}). Tap Retry to resume."
                     )
                 }
-            }
 
-            if (cancelRequested.get()) {
-                partialFile.delete()
-                _downloadState.value = StoreDownloadState.Idle
-                return@withContext StoreDownloadState.Idle
-            }
-
-            _downloadState.value = StoreDownloadState.Verifying
-
-            // Optional SHA-256 verification when published in release-info.json / release notes.
-            if (release.expectedSha256.isNotBlank()) {
-                val actualSha = computeSha256(partialFile)
-                if (!actualSha.equals(release.expectedSha256, ignoreCase = true)) {
+                if (cancelRequested.get()) {
                     partialFile.delete()
-                    val failed = StoreDownloadState.Failed(
-                        message = "SHA-256 verification failed. The downloaded APK may be corrupted or tampered with.",
-                        canRetry = true,
-                    )
-                    _downloadState.value = failed
-                    return@withContext failed
+                    _downloadState.value = StoreDownloadState.Idle
+                    return@withContext StoreDownloadState.Idle
+                }
+
+                _downloadState.value = StoreDownloadState.Verifying
+
+                // Optional SHA-256 verification when published in release-info.json / release notes.
+                if (release.expectedSha256.isNotBlank()) {
+                    val actualSha = inlineDigest?.digest()?.joinToString("") { "%02x".format(it) }
+                        ?: computeSha256(partialFile)
+                    if (!actualSha.equals(release.expectedSha256, ignoreCase = true)) {
+                        partialFile.delete()
+                        val failed = StoreDownloadState.Failed(
+                            message = "SHA-256 verification failed. The downloaded APK may be corrupted or tampered with.",
+                            canRetry = true,
+                        )
+                        _downloadState.value = failed
+                        return@withContext failed
+                    }
                 }
             }
 
             // Verify APK integrity, package name, versionCode, and signing cert compatibility.
-            val installedCode = installedVersionCodeOverride ?: StoreApkValidator.getInstalledVersionCode(context)
             when (val validation = validator.validate(
                 apkFile = partialFile,
                 expectedPackageName = expectedPackageName,
@@ -396,12 +425,14 @@ class StoreUpdateRepository(
     fun launchInstaller(filePath: String): Result<Unit> {
         val file = File(filePath)
         if (!file.exists() || file.length() <= 0L) {
-            return Result.failure(IllegalStateException("Update APK file not found on device. Please download again."))
+            val msg = "Update APK file not found on device. Please download again."
+            _downloadState.value = StoreDownloadState.Failed(message = msg, canRetry = true)
+            return Result.failure(IllegalStateException(msg))
         }
         if (!canRequestPackageInstalls()) {
-            return Result.failure(
-                IllegalStateException("Permission required: Enable \"Install unknown apps\" for ZENQ STORE, then tap Install again.")
-            )
+            val msg = "Permission required: Enable \"Install unknown apps\" for ZENQ STORE, then tap Retry Install."
+            _downloadState.value = StoreDownloadState.Failed(message = msg, canRetry = true)
+            return Result.failure(IllegalStateException(msg))
         }
         return runCatching {
             val uri = FileProvider.getUriForFile(
@@ -414,6 +445,10 @@ class StoreUpdateRepository(
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(intent)
+        }.onFailure { err ->
+            val msg = err.localizedMessage?.takeIf { it.isNotBlank() }
+                ?: "Unable to launch Android installer."
+            _downloadState.value = StoreDownloadState.Failed(message = msg, canRetry = true)
         }
     }
 
@@ -617,7 +652,7 @@ class StoreUpdateRepository(
         private fun computeSha256(file: File): String {
             val md = MessageDigest.getInstance("SHA-256")
             FileInputStream(file).use { input ->
-                val buf = ByteArray(16 * 1024)
+                val buf = ByteArray(256 * 1024)
                 while (true) {
                     val n = input.read(buf)
                     if (n == -1) break

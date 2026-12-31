@@ -454,15 +454,17 @@ class DownloadEngine(
                             var lastEmitTime = System.currentTimeMillis()
                             var lastEmitBytes = downloaded
                             var emittedFirstChunk = false
+                            val inlineDigest = if (!isResumeAccepted) MessageDigest.getInstance("SHA-256") else null
 
                             body.byteStream().use { input ->
                                 FileOutputStream(file, isResumeAccepted).use { output ->
-                                    val buffer = ByteArray(16 * 1024)
+                                    val buffer = ByteArray(64 * 1024)
                                     while (coroutineContext.isActive && controlActions[initial.id] == null) {
                                         val read = input.read(buffer)
                                         if (read == -1) break
                                         if (!coroutineContext.isActive || controlActions[initial.id] != null) break
                                         output.write(buffer, 0, read)
+                                        inlineDigest?.update(buffer, 0, read)
                                         downloaded += read
 
                                         val now = System.currentTimeMillis()
@@ -557,7 +559,8 @@ class DownloadEngine(
                                 }
                             }
 
-                            val sha256 = computeSha256(file)
+                            val sha256 = inlineDigest?.digest()?.joinToString("") { "%02x".format(it) }
+                                ?: computeSha256(file)
                             if (initial.expectedSha256.isNotBlank() && !sha256.equals(initial.expectedSha256, ignoreCase = true)) {
                                 runCatching { file.delete() }
                                 throw IOException(
@@ -737,7 +740,7 @@ class DownloadEngine(
     private fun computeSha256(file: File): String {
         val md = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { ins ->
-            val buf = ByteArray(16 * 1024)
+            val buf = ByteArray(256 * 1024)
             while (true) {
                 val n = ins.read(buf)
                 if (n <= 0) break

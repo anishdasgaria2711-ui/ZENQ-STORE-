@@ -480,6 +480,14 @@ private fun StoreDownloadControls(
                         ) {
                             Text("Open Settings")
                         }
+                        OutlinedButton(
+                            onClick = onDownloadAndInstall,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp),
+                        ) {
+                            Text("Retry Install")
+                        }
                     } else if (isCertMismatch) {
                         val releaseUrl = release.htmlUrl.ifBlank { BrandConfig.ZENQ_LATEST_RELEASE_URL }
                         Button(

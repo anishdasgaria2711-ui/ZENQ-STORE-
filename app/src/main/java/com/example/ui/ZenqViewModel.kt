@@ -1121,6 +1121,15 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
 
     fun installDownloadedTask(task: DownloadTask) {
         viewModelScope.launch {
+            val currentInstall = InstallStatusBus.state.value
+            val isStalledOrOther = (currentInstall is InstallState.PendingUserAction &&
+                currentInstall.packageName != task.packageName) ||
+                (currentInstall is InstallState.Installing &&
+                    (currentInstall.canTrySystemInstaller ||
+                        (currentInstall.filePath.isNotBlank() && currentInstall.filePath != task.filePath)))
+            if (isStalledOrOther) {
+                container.appInstaller.cancelActiveInstall()
+            }
             val matchedApp = allApps.value.firstOrNull {
                 it.id == task.appId || (task.packageName.isNotBlank() && it.packageName == task.packageName)
             }
@@ -1141,8 +1150,17 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         container.appInstaller.installViaSystemIntent(filePath, appName, packageName)
     }
 
+    fun cancelActiveInstall() = container.appInstaller.cancelActiveInstall()
+
     fun openInstallUnknownAppsSettings() = container.appInstaller.openInstallPermissionSettings()
-    fun dismissInstallState() = InstallStatusBus.reset()
+    fun dismissInstallState() {
+        val current = InstallStatusBus.state.value
+        if (current is InstallState.Installing || current is InstallState.PendingUserAction) {
+            container.appInstaller.cancelActiveInstall()
+        } else {
+            InstallStatusBus.reset()
+        }
+    }
 
     // Installed apps (off main thread)
     fun refreshInstalledApps() {

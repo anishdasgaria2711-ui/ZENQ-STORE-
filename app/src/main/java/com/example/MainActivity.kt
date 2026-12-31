@@ -914,10 +914,10 @@ private fun ZenqStoreApp(
                 }
             }
 
-            // Launch PackageInstaller confirmation from foreground Activity when OS requires user action
+            // Launch PackageInstaller confirmation from foreground Activity once when OS requires user action
             LaunchedEffect(installState) {
                 if (installState is InstallState.PendingUserAction) {
-                    val pending = InstallStatusBus.peekPendingConfirmIntent()
+                    val pending = InstallStatusBus.consumeAutoLaunchConfirmIntent()
                     if (pending != null) {
                         runCatching { context.startActivity(pending) }
                     }
@@ -928,6 +928,7 @@ private fun ZenqStoreApp(
             when (val state = installState) {
                 is InstallState.Installing -> {
                     val pct = if (state.progress in 0f..1f) (state.progress * 100f).toInt() else -1
+                    val showFallback = state.canTrySystemInstaller && state.filePath.isNotBlank()
                     AlertDialog(
                         onDismissRequest = { /* Keep visible while staging/installing */ },
                         title = {
@@ -979,16 +980,35 @@ private fun ZenqStoreApp(
                             }
                         },
                         confirmButton = {
-                            TextButton(onClick = vm::dismissInstallState) {
-                                Text("Hide")
+                            if (showFallback) {
+                                Button(onClick = {
+                                    val fp = state.filePath
+                                    val name = state.appName
+                                    val pkg = state.packageName
+                                    vm.cancelActiveInstall()
+                                    vm.installViaSystemInstaller(fp, name, pkg)
+                                }) {
+                                    Text("System Installer")
+                                }
+                            } else {
+                                TextButton(onClick = vm::cancelActiveInstall) {
+                                    Text("Cancel")
+                                }
                             }
                         },
+                        dismissButton = if (showFallback) {
+                            {
+                                TextButton(onClick = vm::cancelActiveInstall) {
+                                    Text("Cancel")
+                                }
+                            }
+                        } else null,
                     )
                 }
                 is InstallState.PendingUserAction -> {
                     val label = state.appName.ifBlank { state.packageName.ifBlank { "this app" } }
                     AlertDialog(
-                        onDismissRequest = vm::dismissInstallState,
+                        onDismissRequest = vm::cancelActiveInstall,
                         title = { Text("Confirm Installation") },
                         text = {
                             Text(
@@ -1001,15 +1021,15 @@ private fun ZenqStoreApp(
                                 if (pending != null) {
                                     runCatching { context.startActivity(pending) }
                                 } else {
-                                    vm.dismissInstallState()
+                                    vm.cancelActiveInstall()
                                 }
                             }) {
                                 Text("Open Prompt")
                             }
                         },
                         dismissButton = {
-                            TextButton(onClick = vm::dismissInstallState) {
-                                Text("Close")
+                            TextButton(onClick = vm::cancelActiveInstall) {
+                                Text("Cancel")
                             }
                         },
                     )

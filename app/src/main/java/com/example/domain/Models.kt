@@ -394,6 +394,8 @@ sealed interface InstallState {
         val appName: String = "",
         val progress: Float = -1f,
         val stageLabel: String = "",
+        val filePath: String = "",
+        val canTrySystemInstaller: Boolean = false,
     ) : InstallState
     data class PendingUserAction(
         val packageName: String,
