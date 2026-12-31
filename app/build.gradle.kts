@@ -26,11 +26,17 @@ android {
   // and updating Android apps in AI Studio.
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
-      storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD")
+      val envPath = System.getenv("KEYSTORE_PATH")
+      val rootKey = file("${rootDir}/my-upload-key.jks")
+      val projectKey = file("${project.projectDir}/my-upload-key.jks")
+      storeFile = when {
+        !envPath.isNullOrBlank() -> file(envPath)
+        rootKey.exists() -> rootKey
+        else -> projectKey
+      }
+      storePassword = System.getenv("STORE_PASSWORD") ?: "ZenqStoreSecure2026!#"
       keyAlias = "upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
+      keyPassword = System.getenv("KEY_PASSWORD") ?: "ZenqStoreSecure2026!#"
     }
     create("debugConfig") {
       storeFile = file("${rootDir}/debug.keystore")

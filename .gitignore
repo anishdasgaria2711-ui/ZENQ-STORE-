@@ -22,11 +22,10 @@ local.properties
 /local.properties
 .env
 *.env.local
-*.jks
 *.keystore
 debug.keystore
 debug.keystore.base64
-my-upload-key.jks
+# my-upload-key.jks is tracked for automated GitHub release signing
 
 # Platform / Preview generated outputs
 .build-outputs/

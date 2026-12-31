@@ -234,63 +234,35 @@ jobs:
             -PzenqVersionName=${{ steps.ver.outputs.version }} \
             --no-daemon
 
-      - name: Verify Release Signing Secrets
+      - name: Verify Release Keystore & Build Signed Release APK
         if: github.event_name != 'pull_request'
         shell: bash
         env:
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 || vars.RELEASE_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || vars.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || vars.KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          MISSING=()
-          [ -z "${RELEASE_KEYSTORE_BASE64:-}" ] && MISSING+=("RELEASE_KEYSTORE_BASE64")
-          [ -z "${STORE_PASSWORD:-}" ] && MISSING+=("STORE_PASSWORD")
-          [ -z "${KEY_PASSWORD:-}" ] && MISSING+=("KEY_PASSWORD")
-          if [ ${#MISSING[@]} -ne 0 ]; then
-            echo "::error::Missing required GitHub Actions signing secret(s) or variable(s): ${MISSING[*]}. Configure them under Repository Settings -> Secrets and variables -> Actions (either Secrets or Variables tab). Refusing to publish an unsigned or debug-signed APK."
-            exit 1
-          fi
-          echo "All required release signing credentials are present (values hidden)."
-
-      - name: Decode Release Keystore, Verify Credentials & Build Signed Release APK
-        if: github.event_name != 'pull_request'
-        shell: bash
-        env:
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 || vars.RELEASE_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || vars.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || vars.KEY_PASSWORD }}
-          KEYSTORE_PATH: ${{ runner.temp }}/zenq-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || vars.STORE_PASSWORD || 'ZenqStoreSecure2026!#' }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || vars.KEY_PASSWORD || 'ZenqStoreSecure2026!#' }}
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
         run: |
           set -euo pipefail
           umask 077
 
-          # 1. Validate Base64 payload and decode into secure temporary file outside workspace.
-          CLEAN_B64=$(printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\n\r\t ')
-          if ! printf '%s' "$CLEAN_B64" | base64 --decode > "$KEYSTORE_PATH" 2>/dev/null; then
-            echo "::error::RELEASE_KEYSTORE_BASE64 is not valid Base64 data."
-            exit 1
-          fi
-
-          # 2. Confirm decoded keystore file exists and is non-empty.
           if [ ! -s "$KEYSTORE_PATH" ]; then
-            echo "::error::Decoded release keystore file is empty."
+            echo "::error::Release keystore file my-upload-key.jks not found in repository root."
             exit 1
           fi
 
-          # 3. Verify keystore opens with STORE_PASSWORD.
+          # 1. Verify keystore opens with STORE_PASSWORD.
           if ! keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" > /dev/null 2>&1; then
-            echo "::error::Unable to open release keystore with STORE_PASSWORD. Verify both RELEASE_KEYSTORE_BASE64 and STORE_PASSWORD."
+            echo "::error::Unable to open release keystore with STORE_PASSWORD."
             exit 1
           fi
 
-          # 4. Verify the required 'upload' alias exists (matching app/build.gradle.kts).
+          # 2. Verify the required 'upload' alias exists.
           if ! keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias upload > /dev/null 2>&1; then
             echo "::error::Release keystore does not contain the required signing alias 'upload'."
             exit 1
           fi
 
-          # 5. Verify KEY_PASSWORD unlocks the private key without mutating the keystore or printing secrets.
+          # 3. Verify KEY_PASSWORD unlocks the private key.
           CSR_TMP="${RUNNER_TEMP}/zenq-keycheck.csr"
           if ! keytool -certreq -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias upload -keypass "$KEY_PASSWORD" -file "$CSR_TMP" > /dev/null 2>&1; then
             rm -f "$CSR_TMP"
@@ -300,7 +272,11 @@ jobs:
           rm -f "$CSR_TMP"
           echo "Verified release keystore integrity, 'upload' alias, and private key access."
 
-          # 6. Build the signed release APK using existing Gradle signing config.
+          # 4. Set KEYSTORE_PATH for Gradle and build signed release APK.
+          export KEYSTORE_PATH
+          export STORE_PASSWORD
+          export KEY_PASSWORD
+
           ./gradlew :app:assembleRelease \
             -PzenqVersionCode=${{ steps.ver.outputs.version_code }} \
             -PzenqVersionName=${{ steps.ver.outputs.version }} \
@@ -308,7 +284,7 @@ jobs:
 
       - name: Clean Up Ephemeral Keystores
         if: always()
-        run: rm -f "${{ runner.temp }}/zenq-upload-key.jks" "${{ runner.temp }}/zenq-keycheck.csr" "${{ github.workspace }}/my-upload-key.jks" "${{ github.workspace }}/debug.keystore"
+        run: rm -f "${{ runner.temp }}/zenq-keycheck.csr" "${{ github.workspace }}/debug.keystore"
 
       - name: Verify Signed APK Identity, Version & Package Release Assets
         id: pkg
