@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -342,6 +343,7 @@ private fun ZenqStoreApp(
     val context = LocalContext.current
     val settings by vm.settings.collectAsStateWithLifecycle()
     val currentTab by vm.currentTab.collectAsStateWithLifecycle()
+    val openedSearchFromHome by vm.openedSearchFromHome.collectAsStateWithLifecycle()
     val currentRoute by vm.currentRoute.collectAsStateWithLifecycle()
     val storeState by vm.storeState.collectAsStateWithLifecycle()
     val storeConfig by vm.storeConfig.collectAsStateWithLifecycle()
@@ -461,6 +463,14 @@ private fun ZenqStoreApp(
 
     val networkRetryEpoch = rememberNetworkRetryEpoch()
 
+    BackHandler(enabled = currentRoute == ZenqRoute.Main && currentTab != AppTab.STORE) {
+        if (currentTab == AppTab.SEARCH && openedSearchFromHome) {
+            vm.backFromSearchToStore()
+        } else {
+            vm.switchTab(AppTab.STORE)
+        }
+    }
+
     ZenqStoreTheme(
         themeMode = settings.themeMode,
         palettePreset = settings.palettePreset,
@@ -543,6 +553,8 @@ private fun ZenqStoreApp(
                                     vm.loadLockedVariant(app.id)
                                     vm.navigateTo(ZenqRoute.AppDetail(app.id))
                                 },
+                                showBackButton = openedSearchFromHome,
+                                onBack = vm::backFromSearchToStore,
                             )
                             AppTab.MY_APPS -> MyAppsScreen(
                                 allStoreApps = allApps,

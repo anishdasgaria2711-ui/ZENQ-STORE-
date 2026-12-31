@@ -97,6 +97,9 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     private val _currentTab = MutableStateFlow(AppTab.STORE)
     val currentTab: StateFlow<AppTab> = _currentTab.asStateFlow()
 
+    private val _openedSearchFromHome = MutableStateFlow(false)
+    val openedSearchFromHome: StateFlow<Boolean> = _openedSearchFromHome.asStateFlow()
+
     private val _backStack = MutableStateFlow<List<ZenqRoute>>(listOf(ZenqRoute.Main))
     val currentRoute: StateFlow<ZenqRoute> = _backStack
         .map { it.lastOrNull() ?: ZenqRoute.Main }
@@ -581,6 +584,9 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
 
     // Navigation actions
     fun switchTab(tab: AppTab) {
+        if (tab != AppTab.SEARCH) {
+            _openedSearchFromHome.value = false
+        }
         _currentTab.value = tab
         _backStack.value = listOf(ZenqRoute.Main)
     }
@@ -660,7 +666,14 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         _selectedForgeFilter.value = null
         _selectedCollection.value = col
         _sortOption.value = SortOption.RELEVANCE
+        _openedSearchFromHome.value = true
         switchTab(AppTab.SEARCH)
+    }
+
+    fun backFromSearchToStore() {
+        _selectedCollection.value = StoreCollectionFilter.ALL
+        _openedSearchFromHome.value = false
+        switchTab(AppTab.STORE)
     }
 
     // Dependency evaluation & companion installation

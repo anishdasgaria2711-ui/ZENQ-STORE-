@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
@@ -75,6 +76,7 @@ import com.example.domain.StoreApp
 import com.example.domain.StoreCollectionFilter
 import com.example.ui.components.AppListCard
 import com.example.ui.components.EmptyOrErrorState
+import com.example.ui.components.ZenqGlassCircleButton
 import com.example.ui.components.ZenqGlassFilterPill
 import com.example.ui.components.zenqLiquidGlass
 import com.example.ui.motion.ZenqFloatingOrbs
@@ -101,6 +103,8 @@ fun SearchScreen(
     onSelectSort: (SortOption) -> Unit,
     onOpenAi: () -> Unit,
     onOpenApp: (StoreApp) -> Unit,
+    showBackButton: Boolean = false,
+    onBack: () -> Unit = {},
 ) {
     val focusManager = LocalFocusManager.current
     val forges = listOf<ForgeType?>(null, ForgeType.GITHUB, ForgeType.GITLAB, ForgeType.CODEBERG)
@@ -135,15 +139,25 @@ fun SearchScreen(
         ) {
             // 1. Compact Liquid Glass Search Capsule (replaces bulky Search title + oversized box)
             item(key = "search_header") {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    if (showBackButton) {
+                        ZenqGlassCircleButton(
+                            onClick = onBack,
+                            contentDescription = "Back to Store",
+                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                            visualSize = 44.dp,
+                            modifier = Modifier.testTag("search_back_button"),
+                        )
+                    }
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .weight(1f)
                             .zenqLiquidGlass(shape = CircleShape),
                     ) {
                         TextField(

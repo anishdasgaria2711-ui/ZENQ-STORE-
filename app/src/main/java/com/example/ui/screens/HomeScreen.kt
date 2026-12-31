@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,13 +37,15 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ArrowDropDown
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Code
@@ -75,7 +79,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -138,6 +141,13 @@ import com.example.ui.theme.StatusSafe
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+private enum class HomeDrillSection(val title: String) {
+    RECOMMENDED("Recommended For You"),
+    NEW_AND_UPDATED("New & Updated"),
+    MOST_POPULAR("Most Popular"),
+    HIDDEN_GEMS("Hidden Gems"),
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -165,7 +175,7 @@ fun HomeScreen(
     onRefresh: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenCollection: (StoreCollectionFilter) -> Unit,
-    onOpenAi: () -> Unit,
+    onOpenAi: () -> Unit = {},
     onOpenUpdates: () -> Unit = {},
     storeUpdateStatus: com.example.data.selfupdate.StoreUpdateCheckStatus = com.example.data.selfupdate.StoreUpdateCheckStatus.Idle,
     onOpenStoreUpdates: () -> Unit = {},
@@ -178,12 +188,22 @@ fun HomeScreen(
     var showCollectionsMenu by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var selectedBundleForSheet by remember { mutableStateOf<Pair<CuratedBundle, List<StoreApp>>?>(null) }
+    var activeDrillSection by remember { mutableStateOf<HomeDrillSection?>(null) }
 
     val collectionChips = remember {
         StoreCollectionFilter.entries.filter { it != StoreCollectionFilter.ALL }
     }
-    val gridRows = remember(filteredApps, isGridView) {
-        if (isGridView) filteredApps.chunked(2) else emptyList()
+    val displayedApps = remember(activeDrillSection, homeSections.hiddenGems, filteredApps, selectedForge) {
+        if (activeDrillSection == HomeDrillSection.HIDDEN_GEMS) {
+            homeSections.hiddenGems.filter { app ->
+                selectedForge == null || app.primaryForge == selectedForge
+            }
+        } else {
+            filteredApps
+        }
+    }
+    val gridRows = remember(displayedApps, isGridView) {
+        if (isGridView) displayedApps.chunked(2) else emptyList()
     }
     val recommendedApps = remember(homeSections) {
         (homeSections.mostStarred.take(4) + homeSections.spotlight.drop(1).take(4) + homeSections.mostDownloaded.take(4))
@@ -194,6 +214,25 @@ fun HomeScreen(
     val coroutineScope = rememberCoroutineScope()
     val showScrollToTop by remember {
         derivedStateOf { listState.firstVisibleItemIndex >= 2 }
+    }
+    val isDrillDown = selectedCategory != "All" || activeDrillSection != null
+
+    val exitDrillDown: () -> Unit = {
+        activeDrillSection = null
+        if (selectedCategory != "All") onSelectCategory("All")
+        if (sortOption != SortOption.RELEVANCE) onSelectSort(SortOption.RELEVANCE)
+        coroutineScope.launch { listState.scrollToItem(0) }
+    }
+
+    val openDrillSection: (HomeDrillSection, SortOption) -> Unit = { section, targetSort ->
+        if (selectedCategory != "All") onSelectCategory("All")
+        onSelectSort(targetSort)
+        activeDrillSection = section
+        coroutineScope.launch { listState.scrollToItem(0) }
+    }
+
+    BackHandler(enabled = isDrillDown && selectedBundleForSheet == null && !showSortFilterDialog) {
+        exitDrillDown()
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -491,8 +530,12 @@ fun HomeScreen(
                     items(categories, key = { "cat_pill_$it" }) { cat ->
                         ZenqGlassFilterPill(
                             label = cat,
-                            selected = selectedCategory == cat,
-                            onClick = { onSelectCategory(cat) },
+                            selected = selectedCategory == cat && activeDrillSection == null,
+                            onClick = {
+                                activeDrillSection = null
+                                onSelectCategory(cat)
+                                coroutineScope.launch { listState.scrollToItem(0) }
+                            },
                             leadingIcon = if (cat == "All") Icons.Rounded.Home else null,
                             modifier = Modifier.testTag("category_chip_$cat"),
                         )
@@ -500,8 +543,8 @@ fun HomeScreen(
                 }
             }
 
-            // 3. Discovery Mode Sections (when catalogue loaded & "All" category active)
-            if (storeState is LoadState.Success && selectedCategory == "All") {
+            // 3. Discovery Mode Sections (when catalogue loaded & no category/section drill-down active)
+            if (storeState is LoadState.Success && !isDrillDown) {
                 // 3a. Hero Spotlight HorizontalPager with Tilted Screenshot Preview & Capsule Dot Indicator
                 val heroApps = homeSections.spotlight.ifEmpty { homeSections.mostStarred.take(5) }
                 if (heroApps.isNotEmpty()) {
@@ -521,7 +564,9 @@ fun HomeScreen(
                         ZenqGlassSectionHeader(
                             title = "Recommended For You",
                             actionIcon = Icons.AutoMirrored.Rounded.ArrowForward,
-                            onActionClick = { onSelectSort(SortOption.MOST_STARRED) },
+                            onActionClick = {
+                                openDrillSection(HomeDrillSection.RECOMMENDED, SortOption.MOST_STARRED)
+                            },
                         )
                     }
                     item(key = "sec_recommended_row") {
@@ -551,7 +596,9 @@ fun HomeScreen(
                         ZenqGlassSectionHeader(
                             title = "New & Updated",
                             actionIcon = Icons.AutoMirrored.Rounded.ArrowForward,
-                            onActionClick = { onSelectSort(SortOption.NEWEST) },
+                            onActionClick = {
+                                openDrillSection(HomeDrillSection.NEW_AND_UPDATED, SortOption.NEWEST)
+                            },
                         )
                     }
                     item(key = "sec_new_row") {
@@ -588,7 +635,11 @@ fun HomeScreen(
                                 BrowseCategoryCard(
                                     category = cat,
                                     count = count,
-                                    onClick = { onSelectCategory(cat) },
+                                    onClick = {
+                                        activeDrillSection = null
+                                        onSelectCategory(cat)
+                                        coroutineScope.launch { listState.scrollToItem(0) }
+                                    },
                                 )
                             }
                         }
@@ -601,7 +652,11 @@ fun HomeScreen(
                         ZenqGlassSectionHeader(
                             title = "Top in $categoryName",
                             actionIcon = Icons.AutoMirrored.Rounded.ArrowForward,
-                            onActionClick = { onSelectCategory(categoryName) },
+                            onActionClick = {
+                                activeDrillSection = null
+                                onSelectCategory(categoryName)
+                                coroutineScope.launch { listState.scrollToItem(0) }
+                            },
                         )
                     }
                     item(key = "sec_topcat_row_$categoryName") {
@@ -627,7 +682,9 @@ fun HomeScreen(
                             title = "Most Popular",
                             subtitle = "Top downloaded open-source picks",
                             actionIcon = Icons.AutoMirrored.Rounded.ArrowForward,
-                            onActionClick = { onSelectSort(SortOption.MOST_DOWNLOADED) },
+                            onActionClick = {
+                                openDrillSection(HomeDrillSection.MOST_POPULAR, SortOption.MOST_DOWNLOADED)
+                            },
                         )
                     }
                     item(key = "sec_popular_pager") {
@@ -651,6 +708,10 @@ fun HomeScreen(
                         ZenqGlassSectionHeader(
                             title = "Hidden Gems",
                             subtitle = "Smaller starred projects worth discovering",
+                            actionIcon = Icons.AutoMirrored.Rounded.ArrowForward,
+                            onActionClick = {
+                                openDrillSection(HomeDrillSection.HIDDEN_GEMS, SortOption.RELEVANCE)
+                            },
                         )
                     }
                     item(key = "sec_gems_pager") {
@@ -692,7 +753,7 @@ fun HomeScreen(
                 }
             }
 
-            // 4. All Apps / Filtered Catalogue Header
+            // 4. All Apps / Filtered Catalogue / Section Drill-Down Header
             item(key = "sec_catalogue_hdr") {
                 Row(
                     modifier = Modifier
@@ -700,14 +761,26 @@ fun HomeScreen(
                         .padding(horizontal = 16.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (isDrillDown) {
+                        ZenqGlassCircleButton(
+                            onClick = exitDrillDown,
+                            contentDescription = "Back to Store",
+                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                            visualSize = 40.dp,
+                            modifier = Modifier.testTag("home_drill_back_button"),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (selectedCategory == "All") "All Apps" else selectedCategory,
+                            text = activeDrillSection?.title ?: if (selectedCategory == "All") "All Apps" else selectedCategory,
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "${filteredApps.size} listings • ${sortOption.label}",
+                            text = "${displayedApps.size} listings • ${sortOption.label}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -751,13 +824,13 @@ fun HomeScreen(
                     }
                 }
                 is LoadState.Success -> {
-                    if (filteredApps.isEmpty()) {
+                    if (displayedApps.isEmpty()) {
                         item {
                             EmptyOrErrorState(
                                 title = "No matching apps",
                                 message = "Try another category or clear your filters.",
                                 actionLabel = "Show All",
-                                onAction = { onSelectCategory("All") },
+                                onAction = exitDrillDown,
                             )
                         }
                     } else if (isGridView) {
@@ -788,7 +861,7 @@ fun HomeScreen(
                             }
                         }
                     } else {
-                        itemsIndexed(filteredApps, key = { _, it -> it.id }) { idx, app ->
+                        itemsIndexed(displayedApps, key = { _, it -> it.id }) { idx, app ->
                             val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
                             val status = ZenqViewModel.computeCardActionStatus(
                                 app, installedByPackage, availableUpdates, downloads, resolvingAppIds, quickDownloadErrors,
@@ -811,14 +884,12 @@ fun HomeScreen(
             }
         }
 
-        // Floating Liquid Glass Action Orbs (Scroll-to-top + Gemini AI Sparkle)
-        Column(
+        // Scroll-to-top Liquid Glass Action Orb (only visible when scrolled down)
+        Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
                 .padding(end = 16.dp, bottom = 92.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             AnimatedVisibility(
                 visible = showScrollToTop,
@@ -835,34 +906,6 @@ fun HomeScreen(
                     modifier = Modifier.testTag("home_scroll_top_fab"),
                 )
             }
-
-            // Glowing Liquid Glass AI Sparkle Orb
-            val aiInteraction = remember { MutableInteractionSource() }
-            Box(
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .size(50.dp)
-                    .zenqPressScale(aiInteraction, pressedScale = 0.90f)
-                    .zenqLiquidGlass(
-                        shape = CircleShape,
-                        tint = MaterialTheme.colorScheme.primaryContainer,
-                        accentRim = MaterialTheme.colorScheme.primary,
-                    )
-                    .clickable(
-                        interactionSource = aiInteraction,
-                        indication = androidx.compose.material3.ripple(),
-                        onClick = onOpenAi,
-                    )
-                    .testTag("home_ai_button"),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = "Ask Gemini AI",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
         }
     }
 
@@ -876,6 +919,7 @@ fun HomeScreen(
             onSelectCategory = onSelectCategory,
             onSelectForge = onSelectForge,
             onReset = {
+                activeDrillSection = null
                 onSelectSort(SortOption.RELEVANCE)
                 onSelectCategory("All")
                 onSelectForge(null)
@@ -901,8 +945,15 @@ fun HomeScreen(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    ZenqGlassCircleButton(
+                        onClick = { selectedBundleForSheet = null },
+                        contentDescription = "Back",
+                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                        visualSize = 38.dp,
+                        modifier = Modifier.testTag("bundle_sheet_back_button"),
+                    )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = bundle.title,
@@ -931,23 +982,31 @@ fun HomeScreen(
                         }
                     }
                 }
-                bundleApps.forEach { app ->
-                    val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
-                    val status = ZenqViewModel.computeCardActionStatus(
-                        app, installedByPackage, availableUpdates, downloads, resolvingAppIds, quickDownloadErrors,
-                    )
-                    AppListCard(
-                        app = app,
-                        isInstalled = inst != null,
-                        installedVersion = inst?.versionName,
-                        showSourceBadge = showSourceBadges,
-                        actionStatus = status,
-                        onActionClick = { onAppAction(app) },
-                        onClick = {
-                            selectedBundleForSheet = null
-                            onOpenApp(app)
-                        },
-                    )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    bundleApps.forEach { app ->
+                        val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
+                        val status = ZenqViewModel.computeCardActionStatus(
+                            app, installedByPackage, availableUpdates, downloads, resolvingAppIds, quickDownloadErrors,
+                        )
+                        AppListCard(
+                            app = app,
+                            isInstalled = inst != null,
+                            installedVersion = inst?.versionName,
+                            showSourceBadge = showSourceBadges,
+                            actionStatus = status,
+                            onActionClick = { onAppAction(app) },
+                            onClick = {
+                                selectedBundleForSheet = null
+                                onOpenApp(app)
+                            },
+                        )
+                    }
                 }
             }
         }
