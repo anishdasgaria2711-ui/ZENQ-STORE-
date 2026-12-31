@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 48" width="360" height="48">
+  <defs>
+    <linearGradient id="histGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E293B" />
+      <stop offset="100%" stop-color="#0F172A" />
+    </linearGradient>
+  </defs>
+
+  <rect x="2" y="2" width="356" height="44" rx="12" fill="url(#histGrad)" stroke="#334155" stroke-width="1.2" />
+
+  <!-- Package / Archive Icon -->
+  <g transform="translate(24, 15)" stroke="#94A3B8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M10 2 L2 6 L10 10 L18 6 Z" />
+    <path d="M2 6 L2 14 L10 18 L18 14 L18 6" />
+    <path d="M10 10 L10 18" />
+  </g>
+
+  <!-- History Label -->
+  <text x="52" y="29" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Inter', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#E2E8F0">
+    Browse All Release History &amp; Versions
+  </text>
+
+  <!-- Chevron -->
+  <g transform="translate(332, 24)" stroke="#94A3B8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M-3 -4 L1 0 L-3 4" />
+  </g>
+</svg>

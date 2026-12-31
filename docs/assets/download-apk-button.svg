@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 76" width="400" height="76">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6366F1" />
+      <stop offset="100%" stop-color="#4338CA" />
+    </linearGradient>
+    <linearGradient id="badgeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#818CF8" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#4F46E5" stop-opacity="0.35" />
+    </linearGradient>
+    <filter id="shadow" x="-5%" y="-15%" width="110%" height="140%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#4F46E5" flood-opacity="0.35" />
+    </filter>
+  </defs>
+
+  <!-- Button Container -->
+  <rect x="4" y="4" width="392" height="68" rx="18" fill="url(#bgGrad)" stroke="#A5B4FC" stroke-width="1.5" stroke-opacity="0.5" filter="url(#shadow)" />
+
+  <!-- Left Icon Circle -->
+  <circle cx="44" cy="38" r="22" fill="url(#badgeGrad)" stroke="#FFFFFF" stroke-width="1.2" stroke-opacity="0.3" />
+
+  <!-- Android Robot + Download Arrow Icon -->
+  <g transform="translate(30, 24)" fill="#FFFFFF">
+    <!-- Download Arrow with Tray -->
+    <path d="M14 2 L14 15 M8 10 L14 16 L20 10" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M5 21 L23 21" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" fill="none" />
+  </g>
+
+  <!-- Main Label -->
+  <text x="82" y="35" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Inter', Roboto, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#FFFFFF" letter-spacing="0.2">
+    Download Latest APK
+  </text>
+
+  <!-- Subtitle Label -->
+  <text x="82" y="54" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Inter', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#E0E7FF" opacity="0.92">
+    Zenq-Store-latest.apk &#8226; Always Newest Release
+  </text>
+
+  <!-- Right Arrow Indicator -->
+  <g transform="translate(362, 38)" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity="0.85">
+    <path d="M-4 -6 L2 0 L-4 6" />
+  </g>
+</svg>
