@@ -28,6 +28,7 @@ jobs:
       apk_size_human: ${{ steps.pkg.outputs.apk_size_human }}
       apk_size_bytes: ${{ steps.pkg.outputs.apk_size_bytes }}
       apk_sha256: ${{ steps.pkg.outputs.apk_sha256 }}
+      signing_cert_sha256: ${{ steps.pkg.outputs.signing_cert_sha256 }}
 
     steps:
       - name: Checkout Repository
@@ -153,8 +154,21 @@ jobs:
         run: |
           set -euo pipefail
           HIGHEST_CODE=0
+
+          # 1. Check machine-readable release-info.json on the rolling 'latest' release if it exists.
+          LATEST_INFO_TMP="${RUNNER_TEMP}/zenq-latest-release-info.json"
+          rm -f "$LATEST_INFO_TMP"
+          if gh release download latest --repo "${{ github.repository }}" --pattern "release-info.json" --output "$LATEST_INFO_TMP" 2>/dev/null; then
+            META_CODE=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(int(d.get("versionCode") or 0))' "$LATEST_INFO_TMP" 2>/dev/null || echo 0)
+            if [ "${META_CODE:-0}" -gt "$HIGHEST_CODE" ]; then
+              HIGHEST_CODE="$META_CODE"
+            fi
+          fi
+          rm -f "$LATEST_INFO_TMP"
+
+          # 2. Scan all published release bodies (both Markdown table rows and plain text formats).
           PUBLISHED_CODES=$(gh api --paginate "repos/${{ github.repository }}/releases?per_page=100" --jq '.[].body' 2>/dev/null \
-            | grep -oE 'Version Code:\*\* [0-9]+|Version Code: [0-9]+' \
+            | grep -oE '\|\s*\*\*Version Code\*\*\s*\|\s*[0-9]+|Version Code:\*\*\s*[0-9]+|Version Code:\s*[0-9]+' \
             | grep -oE '[0-9]+' \
             | sort -n \
             | tail -n 1 || true)
@@ -167,6 +181,11 @@ jobs:
             NEXT_CODE=$((HIGHEST_CODE + 1))
           else
             NEXT_CODE="$RUN_CODE"
+          fi
+
+          if [ "$NEXT_CODE" -le "$HIGHEST_CODE" ]; then
+            echo "::error::Computed versionCode (${NEXT_CODE}) is not greater than highest published versionCode (${HIGHEST_CODE})."
+            exit 1
           fi
 
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
@@ -229,7 +248,7 @@ jobs:
           [ -z "${STORE_PASSWORD:-}" ] && MISSING+=("STORE_PASSWORD")
           [ -z "${KEY_PASSWORD:-}" ] && MISSING+=("KEY_PASSWORD")
           if [ ${#MISSING[@]} -ne 0 ]; then
-            echo "::error::Missing required GitHub Actions signing secret(s): ${MISSING[*]}. Configure them under Repository Settings -> Secrets and variables -> Actions. Refusing to publish an unsigned or debug-signed APK."
+            echo "::error::Missing required GitHub Actions signing secret(s): ${MISSING[*]}. Configure them under Repository Settings -> Secrets and variables -> Actions (or run scripts/setup-github-signing.sh locally once). Refusing to publish an unsigned or debug-signed APK."
             exit 1
           fi
           echo "All required release signing secrets are present (values hidden)."
@@ -322,15 +341,28 @@ jobs:
             exit 1
           fi
 
-          # Verify signature & reject Android Debug certificates.
+          # Verify signature, reject Android Debug certificates, and optionally pin certificate SHA-256.
           SIGN_INFO=$("$APKSIGNER" verify --print-certs "$RELEASE_APK")
           if grep -qi "Android Debug" <<< "$SIGN_INFO"; then
             echo "::error::Release APK is signed with the Android Debug certificate. Refusing to publish."
             exit 1
           fi
+          CERT_SHA256=$(grep -iE 'certificate SHA-256 digest:' <<< "$SIGN_INFO" | head -n 1 | awk '{print tolower($NF)}' || true)
+          if [ -z "$CERT_SHA256" ]; then
+            echo "::error::Unable to extract public signing certificate SHA-256 digest via apksigner."
+            exit 1
+          fi
+          EXPECTED_CERT=$(printf '%s' "${{ vars.EXPECTED_SIGNING_CERT_SHA256 }}" | tr -d ': ' | tr '[:upper:]' '[:lower:]')
+          if [ -n "$EXPECTED_CERT" ] && [ "$CERT_SHA256" != "$EXPECTED_CERT" ]; then
+            echo "::error::Signing certificate mismatch! Expected public SHA-256 ${EXPECTED_CERT}, got ${CERT_SHA256}. Refusing to publish."
+            exit 1
+          fi
+          echo "Verified public signing cert SHA-256: ${CERT_SHA256}"
 
           # Verify package name, versionCode, and versionName embedded in the APK manifest.
-          BADGING=$("$AAPT2" dump badging "$RELEASE_APK" | head -n 1)
+          # Capture full output first so grep -m1 cannot trigger SIGPIPE (exit 141) under pipefail.
+          BADGING_ALL=$("$AAPT2" dump badging "$RELEASE_APK")
+          BADGING=$(grep -m1 '^package:' <<< "$BADGING_ALL" || true)
           echo "APK manifest header: $BADGING"
           if ! grep -q "name='com.zenq.store'" <<< "$BADGING"; then
             echo "::error::Unexpected package name in APK (expected com.zenq.store): $BADGING"
@@ -354,6 +386,7 @@ jobs:
           echo "apk_size_bytes=${SIZE_BYTES}" >> "$GITHUB_OUTPUT"
           echo "apk_size_human=${SIZE_HUMAN}" >> "$GITHUB_OUTPUT"
           echo "apk_sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "signing_cert_sha256=${CERT_SHA256}" >> "$GITHUB_OUTPUT"
           echo "Verified signed APK: com.zenq.store v${EXPECTED_VER} (code ${EXPECTED_CODE}, ${SIZE_HUMAN}, SHA-256: ${APK_SHA256})"
 
       - name: Upload Test Reports
@@ -418,6 +451,7 @@ jobs:
           APK_SIZE_BYTES: ${{ needs.build-and-test.outputs.apk_size_bytes }}
           APK_SIZE_HUMAN: ${{ needs.build-and-test.outputs.apk_size_human }}
           APK_SHA256: ${{ needs.build-and-test.outputs.apk_sha256 }}
+          SIGNING_CERT_SHA256: ${{ needs.build-and-test.outputs.signing_cert_sha256 }}
         run: |
           set -euo pipefail
           COMMIT_MSG=$(git log -1 --pretty=%s 2>/dev/null || echo "Release v${REL_VER}")
@@ -432,6 +466,7 @@ jobs:
           rel_code = int(os.environ["REL_CODE"])
           size_bytes = int(os.environ["APK_SIZE_BYTES"])
           sha256 = os.environ["APK_SHA256"]
+          cert_sha256 = os.environ.get("SIGNING_CERT_SHA256", "")
           commit_sha = os.environ["COMMIT_SHA"]
           published_at = os.environ["PUBLISHED_AT_ISO"]
           commit_msg = os.environ.get("COMMIT_MSG", "").strip()
@@ -451,6 +486,7 @@ jobs:
               "downloadUrl": latest_url,
               "sizeBytes": size_bytes,
               "sha256": sha256,
+              "signingCertSha256": cert_sha256,
               "notes": notes,
           }
           with open("release-apks/release-info.json", "w", encoding="utf-8") as f:
@@ -472,6 +508,7 @@ jobs:
             echo "| **Release Date** | ${BUILD_DATE} |"
             echo "| **APK Size** | ${APK_SIZE_HUMAN} |"
             echo "| **Signing** | Release Keystore (Verified via \`apksigner\`) |"
+            echo "| **Signing Cert SHA-256** | \`${SIGNING_CERT_SHA256}\` |"
             echo ""
             echo "### Downloads"
             echo "- **Latest Stable Link:** [\`Zenq-Store-latest.apk\`](https://github.com/${REPO}/releases/latest/download/Zenq-Store-latest.apk)"
@@ -563,5 +600,6 @@ jobs:
             echo "- **Version:** \`v${{ needs.build-and-test.outputs.release_version }}\` (code \`${{ needs.build-and-test.outputs.version_code }}\`)"
             echo "- **Size:** ${{ needs.build-and-test.outputs.apk_size_human }} (\`${EXPECTED_SIZE}\` bytes)"
             echo "- **SHA-256:** \`${{ needs.build-and-test.outputs.apk_sha256 }}\`"
+            echo "- **Signing Cert SHA-256:** \`${{ needs.build-and-test.outputs.signing_cert_sha256 }}\`"
             echo "- **Latest APK URL:** ${LATEST_URL}"
           } >> "$GITHUB_STEP_SUMMARY"
