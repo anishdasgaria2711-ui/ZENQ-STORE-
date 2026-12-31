@@ -8,6 +8,8 @@ import com.example.data.local.ZenqPreferences
 import com.example.data.network.CatalogueRepository
 import com.example.data.network.ForgeReleaseResolver
 import com.example.data.network.NetworkClient
+import com.example.data.selfupdate.StoreUpdateNotifier
+import com.example.data.selfupdate.StoreUpdateRepository
 import com.example.data.updates.UpdateChecker
 import com.example.data.updates.UpdateNotifier
 import com.example.data.updates.UpdateRepository
@@ -55,6 +57,19 @@ class AppContainer(context: Context) {
             forgeResolver = forgeResolver,
             updateNotifier = updateNotifier,
             preferences = preferences,
+        )
+    }
+
+    val storeUpdateNotifier: StoreUpdateNotifier by lazy {
+        StoreUpdateNotifier(appContext)
+    }
+
+    val storeUpdateRepository: StoreUpdateRepository by lazy {
+        StoreUpdateRepository(
+            context = appContext,
+            networkClient = networkClient,
+            preferences = preferences,
+            notifier = storeUpdateNotifier,
         )
     }
 

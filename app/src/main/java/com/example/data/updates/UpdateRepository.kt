@@ -70,14 +70,15 @@ class UpdateRepository(
             val instByPkg = installedList.associateBy { it.packageName }
 
             cached.mapNotNull { row ->
+                // Strictly isolate ZENQ STORE self-updates from catalogue App Updates.
+                if (row.packageName.equals(BrandConfig.APPLICATION_ID, ignoreCase = true)) {
+                    return@mapNotNull null
+                }
                 val inst = instByPkg[row.packageName] ?: return@mapNotNull null
                 if (ignored[row.packageName] == row.latestVersion) return@mapNotNull null
                 if (!VersionUtils.isUpdateAvailable(inst.versionName, row.latestVersion)) return@mapNotNull null
                 val storeApp = (appById[row.appId] ?: appByPkg[row.packageName])?.toDomain()
-                    ?: if (row.packageName.equals(BrandConfig.APPLICATION_ID, ignoreCase = true)) {
-                        selfStoreApp().copy(latestVersion = row.latestVersion)
-                    } else {
-                        StoreApp(
+                    ?: StoreApp(
                             id = row.appId.ifBlank { row.packageName },
                             name = inst.appName,
                             description = "",
@@ -96,7 +97,6 @@ class UpdateRepository(
                             platform = "Android",
                             latestVersion = row.latestVersion,
                         )
-                    }
                 val forge = runCatching { ForgeType.valueOf(row.forge) }.getOrDefault(storeApp.primaryForge)
                 val asset = if (row.assetUrl.isNotBlank()) {
                     ReleaseAsset(
@@ -272,14 +272,12 @@ class UpdateRepository(
             }
         }
 
-        // Always track ZENQ STORE itself from its official GitHub repository when installed
+        // ZENQ STORE self-updates are handled exclusively by StoreUpdateRepository.
         val selfPkg = BrandConfig.APPLICATION_ID
-        val selfInstalled = instByPkg[selfPkg]
-        if (selfInstalled != null && selfPkg !in seenPkg) {
-            seenPkg.add(selfPkg)
-            result.add(Triple(selfStoreApp(), selfInstalled, true))
+        return result.filterNot { (app, inst, _) ->
+            app.packageName.equals(selfPkg, ignoreCase = true) ||
+                inst.packageName.equals(selfPkg, ignoreCase = true)
         }
-        return result
     }
 
     suspend fun saveCheckResults(

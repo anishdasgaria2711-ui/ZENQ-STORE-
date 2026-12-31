@@ -29,6 +29,8 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -38,17 +40,26 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.branding.BrandConfig
+import com.example.data.selfupdate.StoreDownloadState
+import com.example.data.selfupdate.StoreReleaseInfo
+import com.example.data.selfupdate.StoreUpdateCheckStatus
 import com.example.domain.DownloadStatus
 import com.example.domain.DownloadTask
 import com.example.domain.StoreApp
@@ -56,6 +67,7 @@ import com.example.domain.UpdateCheckState
 import com.example.domain.UpdateEntry
 import com.example.domain.VersionUtils
 import com.example.ui.components.EmptyOrErrorState
+import com.example.ui.components.StoreUpdateSectionContent
 import com.example.ui.components.SubScreenTopBar
 import com.example.ui.components.ZenqAppIcon
 import com.example.ui.motion.ZenqAnimatedProgressBar
@@ -83,8 +95,21 @@ fun UpdatesScreen(
     onResumeDownload: (String) -> Unit,
     onCancelDownload: (String) -> Unit,
     onInstallDownload: (DownloadTask) -> Unit,
+    initialSection: Int = 0,
+    storeUpdateStatus: StoreUpdateCheckStatus = StoreUpdateCheckStatus.Idle,
+    storeDownloadState: StoreDownloadState = StoreDownloadState.Idle,
+    storeLastCheckedAt: Long = 0L,
+    installedStoreVersionName: String = BrandConfig.VERSION_NAME,
+    installedStoreVersionCode: Long = BrandConfig.VERSION_CODE.toLong(),
+    onCheckStoreUpdate: () -> Unit = {},
+    onDownloadStoreUpdate: (StoreReleaseInfo) -> Unit = {},
+    onInstallStoreUpdate: (String) -> Unit = {},
+    onCancelStoreUpdate: () -> Unit = {},
+    onOpenUnknownAppsSettings: () -> Unit = {},
 ) {
     BackHandler { onBack() }
+    var selectedSection by remember(initialSection) { mutableIntStateOf(initialSection.coerceIn(0, 1)) }
+    val hasStoreUpdate = storeUpdateStatus is StoreUpdateCheckStatus.UpdateAvailable
 
     Column(
         modifier = Modifier
@@ -93,30 +118,93 @@ fun UpdatesScreen(
             .testTag("updates_screen"),
     ) {
         SubScreenTopBar(
-            title = "Updates",
-            subtitle = when {
-                updateCheckState.isChecking -> "Checking GitHub, GitLab & Codeberg…"
-                updates.isEmpty() -> "All tracked apps checked"
-                else -> "${updates.size} verified update${if (updates.size == 1) "" else "s"} ready"
+            title = "Update Center",
+            subtitle = if (selectedSection == 0) {
+                when {
+                    updateCheckState.isChecking -> "Checking app release sources…"
+                    updates.isEmpty() -> "Installed apps up to date"
+                    else -> "${updates.size} app update${if (updates.size == 1) "" else "s"} ready"
+                }
+            } else {
+                when (storeUpdateStatus) {
+                    is StoreUpdateCheckStatus.Checking -> "Checking ZENQ STORE releases…"
+                    is StoreUpdateCheckStatus.UpdateAvailable -> "v${storeUpdateStatus.release.displayVersion} available"
+                    is StoreUpdateCheckStatus.UpToDate -> "You are using the latest version"
+                    is StoreUpdateCheckStatus.Error -> "Could not check store releases"
+                    is StoreUpdateCheckStatus.Idle -> "ZENQ STORE v$installedStoreVersionName"
+                }
             },
             onBack = onBack,
         )
 
-        UpdatesListContent(
-            updates = updates,
-            updateCheckState = updateCheckState,
-            downloads = downloads,
-            onCheckUpdates = onCheckUpdates,
-            onUpdateAll = onUpdateAll,
-            onUpdateOne = onUpdateOne,
-            onIgnore = onIgnore,
-            onOpenApp = onOpenApp,
-            onPauseDownload = onPauseDownload,
-            onResumeDownload = onResumeDownload,
-            onCancelDownload = onCancelDownload,
-            onInstallDownload = onInstallDownload,
-            listTestTag = "updates_screen_list",
-        )
+        PrimaryTabRow(
+            selectedTabIndex = selectedSection,
+            modifier = Modifier.testTag("update_center_tabs"),
+        ) {
+            Tab(
+                selected = selectedSection == 0,
+                onClick = { selectedSection = 0 },
+                modifier = Modifier.testTag("tab_app_updates"),
+                text = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text("App Updates", maxLines = 1)
+                        if (updates.isNotEmpty()) {
+                            Badge { Text("${updates.size}") }
+                        }
+                    }
+                },
+            )
+            Tab(
+                selected = selectedSection == 1,
+                onClick = { selectedSection = 1 },
+                modifier = Modifier.testTag("tab_store_updates"),
+                text = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text("ZENQ STORE", maxLines = 1)
+                        if (hasStoreUpdate) {
+                            Badge { Text("1") }
+                        }
+                    }
+                },
+            )
+        }
+
+        if (selectedSection == 0) {
+            UpdatesListContent(
+                updates = updates,
+                updateCheckState = updateCheckState,
+                downloads = downloads,
+                onCheckUpdates = onCheckUpdates,
+                onUpdateAll = onUpdateAll,
+                onUpdateOne = onUpdateOne,
+                onIgnore = onIgnore,
+                onOpenApp = onOpenApp,
+                onPauseDownload = onPauseDownload,
+                onResumeDownload = onResumeDownload,
+                onCancelDownload = onCancelDownload,
+                onInstallDownload = onInstallDownload,
+                listTestTag = "updates_screen_list",
+            )
+        } else {
+            StoreUpdateSectionContent(
+                status = storeUpdateStatus,
+                downloadState = storeDownloadState,
+                lastCheckedAt = storeLastCheckedAt,
+                installedVersionName = installedStoreVersionName,
+                installedVersionCode = installedStoreVersionCode,
+                onCheckNow = onCheckStoreUpdate,
+                onDownloadAndInstall = onDownloadStoreUpdate,
+                onInstallReady = onInstallStoreUpdate,
+                onCancelDownload = onCancelStoreUpdate,
+                onOpenUnknownAppsSettings = onOpenUnknownAppsSettings,
+            )
+        }
     }
 }
 

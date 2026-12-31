@@ -85,6 +85,9 @@ class UpdateNotificationReceiver : BroadcastReceiver() {
                         val updates = container.database.cachedUpdateDao().getAllOnce()
                         val cachedApps = container.updateRepository.getAllCachedAppsOnce().associateBy { it.id }
                         updates.forEach { row ->
+                            if (row.packageName.equals(com.example.branding.BrandConfig.APPLICATION_ID, ignoreCase = true)) {
+                                return@forEach
+                            }
                             if (row.assetUrl.isNotBlank()) {
                                 val storeApp = cachedApps[row.appId]
                                 container.updateRepository.recordPendingInstall(

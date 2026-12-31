@@ -108,6 +108,7 @@ enum class AppTab(val label: String) {
 sealed interface ZenqRoute {
     data object Main : ZenqRoute
     data object Updates : ZenqRoute
+    data object StoreUpdates : ZenqRoute
     data class AppDetail(val appId: String, val sourceHint: String = "store") : ZenqRoute
     data object Sentinel : ZenqRoute
     data object ShizukuCatalog : ZenqRoute

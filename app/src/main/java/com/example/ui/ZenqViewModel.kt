@@ -14,6 +14,11 @@ import com.example.data.local.OrbitSourceEntity
 import com.example.data.local.UserProgressEntity
 import com.example.data.network.ForgeReleaseResolver
 import com.example.data.orion.OrionCatalogProcessor
+import com.example.data.selfupdate.StoreApkValidator
+import com.example.data.selfupdate.StoreDownloadState
+import com.example.data.selfupdate.StoreReleaseInfo
+import com.example.data.selfupdate.StoreUpdateCheckStatus
+import com.example.data.selfupdate.StoreUpdateWorker
 import com.example.data.updates.UpdateWorker
 import com.example.domain.Achievement
 import com.example.domain.AnimationMode
@@ -161,6 +166,14 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     val isCheckingUpdates: StateFlow<Boolean> = _updateCheckState
         .map { it.isChecking }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    // Independent ZENQ STORE self-update state (completely separate from catalogue App Updates)
+    val storeUpdateStatus: StateFlow<StoreUpdateCheckStatus> = container.storeUpdateRepository.status
+    val storeDownloadState: StateFlow<StoreDownloadState> = container.storeUpdateRepository.downloadState
+    val storeLastCheckAt: StateFlow<Long> = container.storeUpdateRepository.lastCheckAt
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
+    val installedStoreVersionName: String = StoreApkValidator.getInstalledVersionName(application)
+    val installedStoreVersionCode: Long = StoreApkValidator.getInstalledVersionCode(application)
 
     private val _resolvingCompanionId = MutableStateFlow<String?>(null)
     val resolvingCompanionId: StateFlow<String?> = _resolvingCompanionId.asStateFlow()
@@ -466,6 +479,7 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         container.updateNotifier.ensureChannel()
+        container.storeUpdateNotifier.ensureChannel()
         container.onDownloadCompleteCallback = { task ->
             incrementProgress(xpDelta = 30, downloadsDelta = 1)
             if (autoInstallTaskIds.remove(task.id)) {
@@ -477,8 +491,10 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                 container.downloadEngine.updateLimits(s.concurrentDownloads, s.wifiOnlyDownloads)
                 if (s.autoCheckUpdates) {
                     UpdateWorker.schedulePeriodicUpdates(getApplication())
+                    StoreUpdateWorker.schedulePeriodicChecks(getApplication())
                 } else {
                     UpdateWorker.cancelPeriodicUpdates(getApplication())
+                    StoreUpdateWorker.cancelPeriodicChecks(getApplication())
                 }
             }
         }
@@ -521,6 +537,7 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
             container.updateRepository.syncTrackedWithDevice(freshInstalled)
             checkForUpdatesIfDue(force = false, notifyUser = false)
         }
+        checkStoreUpdate(force = false, notifyUser = false)
         refreshEnvironmentStatus()
         refreshReleaseNotes()
     }
@@ -656,6 +673,65 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         if (openRoute == com.example.data.updates.UpdateNotifier.ROUTE_UPDATES) {
             navigateTo(ZenqRoute.Updates)
         }
+    }
+
+    fun handleStoreUpdateNotification() {
+        if (currentRoute.value != ZenqRoute.StoreUpdates) {
+            navigateTo(ZenqRoute.StoreUpdates)
+        }
+    }
+
+    // Independent ZENQ STORE self-update controls
+    fun checkStoreUpdate(force: Boolean = true, notifyUser: Boolean = false) {
+        viewModelScope.launch {
+            if (!settings.value.autoCheckUpdates && !force) return@launch
+            val result = container.storeUpdateRepository.checkForUpdate(
+                notifyUser = notifyUser,
+                bypassCache = force,
+            )
+            if (force) {
+                val msg = when (result) {
+                    is StoreUpdateCheckStatus.UpToDate -> "You are using the latest version."
+                    is StoreUpdateCheckStatus.UpdateAvailable -> "A new update is available: v${result.release.displayVersion}."
+                    is StoreUpdateCheckStatus.Error -> result.message
+                    else -> null
+                }
+                msg?.let(::showBanner)
+            }
+        }
+    }
+
+    fun downloadAndInstallStoreUpdate(release: StoreReleaseInfo) {
+        viewModelScope.launch {
+            val result = container.storeUpdateRepository.downloadAndVerify(release)
+            when (result) {
+                is StoreDownloadState.ReadyToInstall -> installReadyStoreUpdate(result.filePath)
+                is StoreDownloadState.Failed -> showBanner(result.message)
+                else -> Unit
+            }
+        }
+    }
+
+    fun installReadyStoreUpdate(filePath: String) {
+        container.storeUpdateRepository.launchInstaller(filePath)
+            .onFailure { err ->
+                showBanner(err.localizedMessage ?: "Unable to launch Android installer.")
+            }
+    }
+
+    fun cancelStoreUpdateDownload() {
+        container.storeUpdateRepository.cancelDownload()
+        showBanner("Store update download cancelled.")
+    }
+
+    fun dismissStoreUpdate(release: StoreReleaseInfo) {
+        viewModelScope.launch {
+            container.storeUpdateRepository.dismissUpdate(release)
+        }
+    }
+
+    fun openUnknownAppsSettings() {
+        container.storeUpdateRepository.openUnknownAppsSettings()
     }
 
     // Update Centre batch checker (foreground launch, resume with cooldown, or manual check)
@@ -1415,8 +1491,10 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         container.preferences.updateAutoCheckUpdates(enabled)
         if (enabled) {
             UpdateWorker.schedulePeriodicUpdates(getApplication())
+            StoreUpdateWorker.schedulePeriodicChecks(getApplication())
         } else {
             UpdateWorker.cancelPeriodicUpdates(getApplication())
+            StoreUpdateWorker.cancelPeriodicChecks(getApplication())
         }
     }
     fun setAutoInstallUpdates(enabled: Boolean) = viewModelScope.launch {

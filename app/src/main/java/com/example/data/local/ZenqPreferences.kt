@@ -38,6 +38,9 @@ class ZenqPreferences(private val context: Context) {
         val DEVELOPER_MODE = booleanPreferencesKey("developer_mode")
         val RECENT_SEARCHES = stringPreferencesKey("recent_searches_joined")
         val LAST_UPDATE_CHECK_AT = longPreferencesKey("last_update_check_at")
+        val LAST_STORE_UPDATE_CHECK_AT = longPreferencesKey("last_store_update_check_at")
+        val DISMISSED_STORE_UPDATE_KEY = stringPreferencesKey("dismissed_store_update_key")
+        val LAST_NOTIFIED_STORE_UPDATE_KEY = stringPreferencesKey("last_notified_store_update_key")
         fun lockedVariant(appId: String) = stringPreferencesKey("locked_variant_$appId")
         fun preferredForge(appId: String) = stringPreferencesKey("preferred_forge_$appId")
     }
@@ -192,6 +195,30 @@ class ZenqPreferences(private val context: Context) {
 
     suspend fun updateLastUpdateCheckAt(timestamp: Long) {
         context.zenqDataStore.edit { it[Keys.LAST_UPDATE_CHECK_AT] = timestamp }
+    }
+
+    val lastStoreUpdateCheckAt: Flow<Long> = context.zenqDataStore.data.map {
+        it[Keys.LAST_STORE_UPDATE_CHECK_AT] ?: 0L
+    }
+
+    suspend fun getLastStoreUpdateCheckAt(): Long = lastStoreUpdateCheckAt.first()
+
+    suspend fun updateLastStoreUpdateCheckAt(timestamp: Long) {
+        context.zenqDataStore.edit { it[Keys.LAST_STORE_UPDATE_CHECK_AT] = timestamp }
+    }
+
+    suspend fun getDismissedStoreUpdateKey(): String =
+        context.zenqDataStore.data.first()[Keys.DISMISSED_STORE_UPDATE_KEY].orEmpty()
+
+    suspend fun updateDismissedStoreUpdateKey(key: String) {
+        context.zenqDataStore.edit { it[Keys.DISMISSED_STORE_UPDATE_KEY] = key }
+    }
+
+    suspend fun getLastNotifiedStoreUpdateKey(): String =
+        context.zenqDataStore.data.first()[Keys.LAST_NOTIFIED_STORE_UPDATE_KEY].orEmpty()
+
+    suspend fun updateLastNotifiedStoreUpdateKey(key: String) {
+        context.zenqDataStore.edit { it[Keys.LAST_NOTIFIED_STORE_UPDATE_KEY] = key }
     }
 
     companion object {

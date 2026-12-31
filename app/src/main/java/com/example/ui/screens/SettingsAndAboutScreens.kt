@@ -86,6 +86,9 @@ fun SettingsScreen(
     onDeveloperMode: (Boolean) -> Unit,
     onClearCache: () -> Unit,
     onClearDownloads: () -> Unit,
+    storeUpdateStatus: com.example.data.selfupdate.StoreUpdateCheckStatus = com.example.data.selfupdate.StoreUpdateCheckStatus.Idle,
+    onCheckStoreUpdate: () -> Unit = {},
+    onOpenStoreUpdates: () -> Unit = {},
 ) {
     BackHandler { onBack() }
     var showVtDialog by remember { mutableStateOf(false) }
@@ -212,6 +215,42 @@ fun SettingsScreen(
                                 selected = settings.preferredAbi == abi,
                                 onClick = { onPreferredAbi(abi) },
                                 label = { Text(abi) },
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("ZENQ STORE Updates", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = when (storeUpdateStatus) {
+                                    is com.example.data.selfupdate.StoreUpdateCheckStatus.Checking -> "Checking for updates…"
+                                    is com.example.data.selfupdate.StoreUpdateCheckStatus.UpToDate -> "You are using the latest version."
+                                    is com.example.data.selfupdate.StoreUpdateCheckStatus.UpdateAvailable -> "A new update is available (v${storeUpdateStatus.release.displayVersion})."
+                                    is com.example.data.selfupdate.StoreUpdateCheckStatus.Error -> "Unable to check for updates. Please try again."
+                                    is com.example.data.selfupdate.StoreUpdateCheckStatus.Idle -> "Installed: v${BrandConfig.VERSION_NAME} (${BrandConfig.VERSION_CODE})"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                if (storeUpdateStatus is com.example.data.selfupdate.StoreUpdateCheckStatus.UpdateAvailable) {
+                                    onOpenStoreUpdates()
+                                } else {
+                                    onCheckStoreUpdate()
+                                }
+                            },
+                            enabled = storeUpdateStatus !is com.example.data.selfupdate.StoreUpdateCheckStatus.Checking,
+                            modifier = Modifier.testTag("settings_check_store_update"),
+                        ) {
+                            Text(
+                                if (storeUpdateStatus is com.example.data.selfupdate.StoreUpdateCheckStatus.UpdateAvailable) "View"
+                                else "Check"
                             )
                         }
                     }
@@ -400,6 +439,9 @@ private fun SettingsSwitchRow(
 fun AboutScreen(
     releaseNotes: List<ReleaseNoteEntry>,
     onBack: () -> Unit,
+    storeUpdateStatus: com.example.data.selfupdate.StoreUpdateCheckStatus = com.example.data.selfupdate.StoreUpdateCheckStatus.Idle,
+    onCheckStoreUpdate: () -> Unit = {},
+    onOpenStoreUpdates: () -> Unit = {},
 ) {
     BackHandler { onBack() }
     val context = LocalContext.current
@@ -420,7 +462,7 @@ fun AboutScreen(
                     shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                 ) {
-                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(BrandConfig.APP_NAME, style = MaterialTheme.typography.headlineSmall)
                         Text(
                             "Version ${BrandConfig.VERSION_NAME} (${BrandConfig.VERSION_CODE}) • ${BrandConfig.APPLICATION_ID}",
@@ -431,6 +473,35 @@ fun AboutScreen(
                             BrandConfig.TAGLINE,
                             style = MaterialTheme.typography.bodyMedium,
                         )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = when (storeUpdateStatus) {
+                                is com.example.data.selfupdate.StoreUpdateCheckStatus.Checking -> "Checking GitHub Releases for updates…"
+                                is com.example.data.selfupdate.StoreUpdateCheckStatus.UpToDate -> "You are using the latest version."
+                                is com.example.data.selfupdate.StoreUpdateCheckStatus.UpdateAvailable -> "A new update is available: v${storeUpdateStatus.release.displayVersion}."
+                                is com.example.data.selfupdate.StoreUpdateCheckStatus.Error -> "Unable to check for updates. Please try again."
+                                is com.example.data.selfupdate.StoreUpdateCheckStatus.Idle -> "Check GitHub Releases for the latest ZENQ STORE APK."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = onCheckStoreUpdate,
+                                enabled = storeUpdateStatus !is com.example.data.selfupdate.StoreUpdateCheckStatus.Checking,
+                                modifier = Modifier.testTag("about_check_store_update"),
+                            ) {
+                                Text(
+                                    if (storeUpdateStatus is com.example.data.selfupdate.StoreUpdateCheckStatus.Checking) "Checking…"
+                                    else "Check for Updates"
+                                )
+                            }
+                            if (storeUpdateStatus is com.example.data.selfupdate.StoreUpdateCheckStatus.UpdateAvailable) {
+                                OutlinedButton(onClick = onOpenStoreUpdates) {
+                                    Text("Download v${storeUpdateStatus.release.displayVersion}")
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -627,7 +627,7 @@ class ZenqUpdatesAndReleaseTest {
     }
 
     @Test
-    fun updateRepository_and_forgeResolver_detectSelfUpdateFromGitHubWithSha256() = runBlocking {
+    fun updateRepository_and_updateChecker_excludeZenqStoreFromAppUpdates() = runBlocking {
         val repo = UpdateRepository(
             trackedInstallDao = db.trackedInstallDao(),
             cachedUpdateDao = db.cachedUpdateDao(),
@@ -636,42 +636,24 @@ class ZenqUpdatesAndReleaseTest {
             preferences = prefs,
         )
         val selfInstalled = installedApp("com.zenq.store", "ZENQ STORE", "1.0.0", 1L)
-        val candidates = repo.collectCheckCandidates(
-            installedApps = listOf(selfInstalled),
-            catalogApps = emptyList(),
-        )
-        assertEquals(1, candidates.size)
-        val (selfApp, _, isTracked) = candidates.first()
-        assertTrue(isTracked)
-        assertEquals(com.example.branding.BrandConfig.ZENQ_GITHUB_REPO, selfApp.githubRepo)
+        val otherApp = sampleApp(id = "other_app", githubRepo = "org/other", pkg = "org.other.app")
+        val otherInstalled = installedApp("org.other.app", "Other App", "1.0.0", 10L)
 
-        val expectedSha = "b".repeat(64)
-        val selfReleaseJson = """
-            [
-              {
-                "tag_name": "latest",
-                "name": "ZENQ STORE v1.0.0.12",
-                "prerelease": false,
-                "draft": false,
-                "published_at": "2026-12-30T12:00:00Z",
-                "html_url": "https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases/latest",
-                "body": "$expectedSha  Zenq-Store-latest.apk",
-                "assets": [
-                  {
-                    "name": "Zenq-Store-latest.apk",
-                    "browser_download_url": "https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases/latest/download/Zenq-Store-latest.apk",
-                    "size": 18000000
-                  }
-                ]
-              }
-            ]
-        """.trimIndent()
+        val candidates = repo.collectCheckCandidates(
+            installedApps = listOf(selfInstalled, otherInstalled),
+            catalogApps = listOf(otherApp),
+        )
+        assertTrue(candidates.none { (app, _, _) -> app.packageName == com.example.branding.BrandConfig.APPLICATION_ID })
+        assertEquals(1, candidates.size)
+        assertEquals("org.other.app", candidates.first().first.packageName)
+
+        var hitZenqRepo = false
         val client = NetworkClient(context, Interceptor { chain ->
-            if ("api.github.com/repos/anishdasgaria2711-ui/ZENQ-STORE-/releases" in chain.request().url.toString()) {
-                jsonResp(chain.request(), 200, selfReleaseJson)
-            } else {
-                jsonResp(chain.request(), 404, "{}")
+            val url = chain.request().url.toString()
+            if ("anishdasgaria2711-ui/ZENQ-STORE-" in url) {
+                hitZenqRepo = true
             }
+            jsonResp(chain.request(), 404, "{}")
         })
         val checker = UpdateChecker(InstalledAppsManager(context), repo, ForgeReleaseResolver(client), UpdateNotifier(context, repo), prefs)
         val summary = checker.checkForUpdates(
@@ -680,11 +662,8 @@ class ZenqUpdatesAndReleaseTest {
             notifyUser = false,
             bypassCache = true,
         )
-        assertEquals(1, summary.updates.size)
-        val upd = summary.updates.first()
-        assertEquals("1.0.0.12", upd.release.version)
-        assertEquals("Zenq-Store-latest.apk", upd.recommendedAsset?.name)
-        assertEquals(expectedSha, upd.recommendedAsset?.expectedSha256)
+        assertFalse(hitZenqRepo)
+        assertTrue(summary.updates.isEmpty())
     }
 
     @Test

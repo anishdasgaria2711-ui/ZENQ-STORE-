@@ -97,6 +97,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import coil.Coil
 import coil.compose.AsyncImage
 import com.example.branding.BrandConfig
+import com.example.data.selfupdate.StoreUpdateCheckStatus
+import com.example.data.selfupdate.StoreUpdateNotifier
 import com.example.data.updates.UpdateNotifier
 import com.example.domain.AnimationMode
 import com.example.domain.AppTab
@@ -106,6 +108,7 @@ import com.example.domain.ZenqRoute
 import com.example.platform.InstallStatusBus
 import com.example.platform.configureAppCheck
 import com.example.ui.ZenqViewModel
+import com.example.ui.components.StoreUpdateDialog
 import com.example.ui.icons.LocalNetworkRetryEpoch
 import com.example.ui.icons.ZenqImageLoaderFactory
 import com.example.ui.icons.rememberNetworkRetryEpoch
@@ -138,6 +141,7 @@ import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     private val pendingNavTarget = mutableStateOf<Triple<String?, String?, Long>?>(null)
+    private val pendingOpenStoreUpdates = mutableStateOf<Long?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -155,6 +159,8 @@ class MainActivity : ComponentActivity() {
             ZenqStoreApp(
                 pendingNavTarget = pendingNavTarget.value,
                 onConsumedNavTarget = { pendingNavTarget.value = null },
+                pendingOpenStoreUpdates = pendingOpenStoreUpdates.value,
+                onConsumedStoreUpdates = { pendingOpenStoreUpdates.value = null },
             )
         }
     }
@@ -166,6 +172,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun captureNotificationExtras(intent: Intent?) {
+        if (intent?.getBooleanExtra(StoreUpdateNotifier.EXTRA_OPEN_STORE_UPDATES, false) == true) {
+            pendingOpenStoreUpdates.value = System.nanoTime()
+            return
+        }
         val openRoute = intent?.getStringExtra(UpdateNotifier.EXTRA_OPEN_ROUTE)
         val openAppId = intent?.getStringExtra(UpdateNotifier.EXTRA_OPEN_APP_ID)
         if (!openRoute.isNullOrBlank() || !openAppId.isNullOrBlank()) {
@@ -281,6 +291,8 @@ private fun ZenqFloatingNavDock(
 private fun ZenqStoreApp(
     pendingNavTarget: Triple<String?, String?, Long>? = null,
     onConsumedNavTarget: () -> Unit = {},
+    pendingOpenStoreUpdates: Long? = null,
+    onConsumedStoreUpdates: () -> Unit = {},
     vm: ZenqViewModel = viewModel(),
 ) {
     val context = LocalContext.current
@@ -312,6 +324,9 @@ private fun ZenqStoreApp(
     val availableUpdates by vm.availableUpdates.collectAsStateWithLifecycle()
     val updateCheckState by vm.updateCheckState.collectAsStateWithLifecycle()
     val isCheckingUpdates by vm.isCheckingUpdates.collectAsStateWithLifecycle()
+    val storeUpdateStatus by vm.storeUpdateStatus.collectAsStateWithLifecycle()
+    val storeDownloadState by vm.storeDownloadState.collectAsStateWithLifecycle()
+    val storeLastCheckAt by vm.storeLastCheckAt.collectAsStateWithLifecycle()
     val resolvingCompanionId by vm.resolvingCompanionId.collectAsStateWithLifecycle()
     val resolvingAppIds by vm.resolvingAppIds.collectAsStateWithLifecycle()
     val quickDownloadErrors by vm.quickDownloadErrors.collectAsStateWithLifecycle()
@@ -345,6 +360,13 @@ private fun ZenqStoreApp(
         }
     }
 
+    LaunchedEffect(pendingOpenStoreUpdates) {
+        pendingOpenStoreUpdates?.let {
+            vm.handleStoreUpdateNotification()
+            onConsumedStoreUpdates()
+        }
+    }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -352,6 +374,7 @@ private fun ZenqStoreApp(
                 vm.refreshInstalledApps()
                 vm.refreshEnvironmentStatus()
                 vm.checkForUpdatesIfDue(force = false, notifyUser = true)
+                vm.checkStoreUpdate(force = false, notifyUser = true)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -440,6 +463,9 @@ private fun ZenqStoreApp(
                                 onOpenCollection = vm::openCollectionFromHome,
                                 onOpenAi = { vm.navigateTo(ZenqRoute.AiAssistant) },
                                 onOpenUpdates = { vm.navigateTo(ZenqRoute.Updates) },
+                                storeUpdateStatus = storeUpdateStatus,
+                                onOpenStoreUpdates = { vm.navigateTo(ZenqRoute.StoreUpdates) },
+                                onDismissStoreUpdate = vm::dismissStoreUpdate,
                                 onOpenApp = { app ->
                                     vm.loadLockedVariant(app.id)
                                     vm.navigateTo(ZenqRoute.AppDetail(app.id))
@@ -552,7 +578,8 @@ private fun ZenqStoreApp(
                             )
                         }
 
-                        ZenqRoute.Updates -> UpdatesScreen(
+                        ZenqRoute.Updates,
+                        ZenqRoute.StoreUpdates -> UpdatesScreen(
                             updates = availableUpdates,
                             updateCheckState = updateCheckState,
                             downloads = downloads,
@@ -584,6 +611,20 @@ private fun ZenqStoreApp(
                             },
                             onCancelDownload = vm::cancelDownload,
                             onInstallDownload = vm::installDownloadedTask,
+                            initialSection = if (route == ZenqRoute.StoreUpdates) 1 else 0,
+                            storeUpdateStatus = storeUpdateStatus,
+                            storeDownloadState = storeDownloadState,
+                            storeLastCheckedAt = storeLastCheckAt,
+                            installedStoreVersionName = vm.installedStoreVersionName,
+                            installedStoreVersionCode = vm.installedStoreVersionCode,
+                            onCheckStoreUpdate = { vm.checkStoreUpdate(force = true) },
+                            onDownloadStoreUpdate = { release ->
+                                requestNotifPermissionIfNeeded()
+                                vm.downloadAndInstallStoreUpdate(release)
+                            },
+                            onInstallStoreUpdate = vm::installReadyStoreUpdate,
+                            onCancelStoreUpdate = vm::cancelStoreUpdateDownload,
+                            onOpenUnknownAppsSettings = vm::openUnknownAppsSettings,
                         )
 
                         is ZenqRoute.AppDetail -> {
@@ -744,11 +785,17 @@ private fun ZenqStoreApp(
                             onDeveloperMode = vm::setDeveloperMode,
                             onClearCache = vm::clearHttpCache,
                             onClearDownloads = vm::clearAllDownloads,
+                            storeUpdateStatus = storeUpdateStatus,
+                            onCheckStoreUpdate = { vm.checkStoreUpdate(force = true) },
+                            onOpenStoreUpdates = { vm.navigateTo(ZenqRoute.StoreUpdates) },
                         )
 
                         ZenqRoute.About -> AboutScreen(
                             releaseNotes = releaseNotes,
                             onBack = { vm.popBack() },
+                            storeUpdateStatus = storeUpdateStatus,
+                            onCheckStoreUpdate = { vm.checkStoreUpdate(force = true) },
+                            onOpenStoreUpdates = { vm.navigateTo(ZenqRoute.StoreUpdates) },
                         )
                     }
                 }
@@ -1077,6 +1124,28 @@ private fun ZenqStoreApp(
                             }
                         }
                     },
+                )
+            }
+            // Independent ZENQ STORE self-update dialog (shown only when a newer non-dismissed release is found
+            // and the user isn't already viewing the dedicated ZENQ STORE tab inside Update Center).
+            val pendingStoreUpdate = storeUpdateStatus as? StoreUpdateCheckStatus.UpdateAvailable
+            if (pendingStoreUpdate != null &&
+                !pendingStoreUpdate.isDismissed &&
+                currentRoute != ZenqRoute.StoreUpdates &&
+                currentRoute != ZenqRoute.Updates &&
+                !showSplash
+            ) {
+                StoreUpdateDialog(
+                    update = pendingStoreUpdate,
+                    downloadState = storeDownloadState,
+                    onDownloadAndInstall = {
+                        requestNotifPermissionIfNeeded()
+                        vm.downloadAndInstallStoreUpdate(pendingStoreUpdate.release)
+                    },
+                    onInstallReady = vm::installReadyStoreUpdate,
+                    onCancelDownload = vm::cancelStoreUpdateDownload,
+                    onOpenUnknownAppsSettings = vm::openUnknownAppsSettings,
+                    onLater = { vm.dismissStoreUpdate(pendingStoreUpdate.release) },
                 )
             }
         }

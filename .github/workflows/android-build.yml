@@ -24,6 +24,7 @@ jobs:
       release_version: ${{ steps.ver.outputs.version }}
       version_code: ${{ steps.ver.outputs.version_code }}
       build_date: ${{ steps.ver.outputs.build_date }}
+      published_at_iso: ${{ steps.ver.outputs.published_at_iso }}
       apk_size_human: ${{ steps.pkg.outputs.apk_size_human }}
       apk_size_bytes: ${{ steps.pkg.outputs.apk_size_bytes }}
       apk_sha256: ${{ steps.pkg.outputs.apk_sha256 }}
@@ -72,7 +73,6 @@ jobs:
           echo "Using sdkmanager at: $SDKMANAGER"
           "$SDKMANAGER" --version
 
-          # Accept SDK licenses without failing on SIGPIPE from `yes`.
           set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null
           LIC_RC=${PIPESTATUS[1]}
@@ -85,7 +85,6 @@ jobs:
           AVAILABLE_PKGS=$("$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null || true)
           PACKAGES=("platform-tools")
 
-          # Match app/build.gradle.kts compileSdk 37.0 / targetSdk 37
           if [ -d "$SDK_ROOT/platforms/android-37.0" ] || [ -d "$SDK_ROOT/platforms/android-37" ]; then
             echo "Android 37 platform already installed."
           elif grep -qE '^\s*platforms;android-37\.0(\s|$)' <<< "$AVAILABLE_PKGS"; then
@@ -97,7 +96,6 @@ jobs:
             exit 1
           fi
 
-          # Prefer Build-Tools 37.0.0; fall back to 36.x if 37.0.0 is not yet published in the channel.
           if [ -d "$SDK_ROOT/build-tools/37.0.0" ]; then
             echo "Build-Tools 37.0.0 already installed."
           elif grep -qE '^\s*build-tools;37\.0\.0(\s|$)' <<< "$AVAILABLE_PKGS"; then
@@ -133,11 +131,13 @@ jobs:
             exit 1
           fi
           APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name "apksigner" 2>/dev/null | sort -V | tail -n 1 || true)
-          if [ -z "$APKSIGNER" ]; then
-            echo "::error::apksigner not found in ${ANDROID_HOME}/build-tools."
+          AAPT2=$(find "${ANDROID_HOME}/build-tools" -name "aapt2" 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "$APKSIGNER" ] || [ -z "$AAPT2" ]; then
+            echo "::error::apksigner or aapt2 not found in ${ANDROID_HOME}/build-tools."
             exit 1
           fi
           echo "Verified apksigner: $APKSIGNER"
+          echo "Verified aapt2: $AAPT2"
 
       - name: Ensure Gradle Wrapper Executable
         run: chmod +x ./gradlew
@@ -177,11 +177,13 @@ jobs:
             TAG="v${VER}"
           fi
           BUILD_DATE=$(date -u +"%Y-%m-%d %H:%M UTC")
+          PUBLISHED_AT_ISO=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
           echo "version_code=${NEXT_CODE}" >> "$GITHUB_OUTPUT"
           echo "build_date=${BUILD_DATE}" >> "$GITHUB_OUTPUT"
+          echo "published_at_iso=${PUBLISHED_AT_ISO}" >> "$GITHUB_OUTPUT"
           echo "Resolved release version=${VER} versionCode=${NEXT_CODE} tag=${TAG}"
 
       - name: Validate Gradle Wrapper & Compile Kotlin
@@ -217,22 +219,22 @@ jobs:
         if: github.event_name != 'pull_request'
         shell: bash
         env:
-          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          STORE_PW: ${{ secrets.STORE_PASSWORD }}
-          KEY_PW: ${{ secrets.KEY_PASSWORD }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
           MISSING=()
-          [ -z "$KEYSTORE_B64" ] && MISSING+=("RELEASE_KEYSTORE_BASE64")
-          [ -z "$STORE_PW" ] && MISSING+=("STORE_PASSWORD")
-          [ -z "$KEY_PW" ] && MISSING+=("KEY_PASSWORD")
+          [ -z "${RELEASE_KEYSTORE_BASE64:-}" ] && MISSING+=("RELEASE_KEYSTORE_BASE64")
+          [ -z "${STORE_PASSWORD:-}" ] && MISSING+=("STORE_PASSWORD")
+          [ -z "${KEY_PASSWORD:-}" ] && MISSING+=("KEY_PASSWORD")
           if [ ${#MISSING[@]} -ne 0 ]; then
-            echo "::error::Missing required GitHub Actions signing secret(s): ${MISSING[*]}. Configure them under Settings -> Secrets and variables -> Actions. Refusing to publish an unsigned or debug-signed APK."
+            echo "::error::Missing required GitHub Actions signing secret(s): ${MISSING[*]}. Configure them under Repository Settings -> Secrets and variables -> Actions. Refusing to publish an unsigned or debug-signed APK."
             exit 1
           fi
-          echo "All required release signing secrets are present."
+          echo "All required release signing secrets are present (values hidden)."
 
-      - name: Decode Release Keystore & Build Signed Release APK
+      - name: Decode Release Keystore, Verify Credentials & Build Signed Release APK
         if: github.event_name != 'pull_request'
         shell: bash
         env:
@@ -242,18 +244,44 @@ jobs:
           KEYSTORE_PATH: ${{ runner.temp }}/zenq-upload-key.jks
         run: |
           set -euo pipefail
-          printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "$KEYSTORE_PATH"
+          umask 077
+
+          # 1. Validate Base64 payload and decode into secure temporary file outside workspace.
+          CLEAN_B64=$(printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\n\r\t ')
+          if ! printf '%s' "$CLEAN_B64" | base64 --decode > "$KEYSTORE_PATH" 2>/dev/null; then
+            echo "::error::RELEASE_KEYSTORE_BASE64 is not valid Base64 data."
+            exit 1
+          fi
+
+          # 2. Confirm decoded keystore file exists and is non-empty.
           if [ ! -s "$KEYSTORE_PATH" ]; then
-            echo "::error::Decoded release keystore is empty. Verify RELEASE_KEYSTORE_BASE64."
+            echo "::error::Decoded release keystore file is empty."
             exit 1
           fi
 
-          # Confirm the keystore opens and contains the `upload` alias expected by app/build.gradle.kts.
+          # 3. Verify keystore opens with STORE_PASSWORD.
+          if ! keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" > /dev/null 2>&1; then
+            echo "::error::Unable to open release keystore with STORE_PASSWORD. Verify both RELEASE_KEYSTORE_BASE64 and STORE_PASSWORD."
+            exit 1
+          fi
+
+          # 4. Verify the required 'upload' alias exists (matching app/build.gradle.kts).
           if ! keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias upload > /dev/null 2>&1; then
-            echo "::error::Failed to verify alias 'upload' in release keystore. Check STORE_PASSWORD and confirm the keystore contains the 'upload' alias."
+            echo "::error::Release keystore does not contain the required signing alias 'upload'."
             exit 1
           fi
 
+          # 5. Verify KEY_PASSWORD unlocks the private key without mutating the keystore or printing secrets.
+          CSR_TMP="${RUNNER_TEMP}/zenq-keycheck.csr"
+          if ! keytool -certreq -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias upload -keypass "$KEY_PASSWORD" -file "$CSR_TMP" > /dev/null 2>&1; then
+            rm -f "$CSR_TMP"
+            echo "::error::KEY_PASSWORD could not unlock private key alias 'upload'."
+            exit 1
+          fi
+          rm -f "$CSR_TMP"
+          echo "Verified release keystore integrity, 'upload' alias, and private key access."
+
+          # 6. Build the signed release APK using existing Gradle signing config.
           ./gradlew :app:assembleRelease \
             -PzenqVersionCode=${{ steps.ver.outputs.version_code }} \
             -PzenqVersionName=${{ steps.ver.outputs.version }} \
@@ -261,9 +289,9 @@ jobs:
 
       - name: Clean Up Ephemeral Keystores
         if: always()
-        run: rm -f "${{ runner.temp }}/zenq-upload-key.jks" "${{ github.workspace }}/my-upload-key.jks" "${{ github.workspace }}/debug.keystore"
+        run: rm -f "${{ runner.temp }}/zenq-upload-key.jks" "${{ runner.temp }}/zenq-keycheck.csr" "${{ github.workspace }}/my-upload-key.jks" "${{ github.workspace }}/debug.keystore"
 
-      - name: Verify Signed APK & Package Release Assets
+      - name: Verify Signed APK Identity, Version & Package Release Assets
         id: pkg
         if: github.event_name != 'pull_request'
         shell: bash
@@ -271,6 +299,8 @@ jobs:
           set -euo pipefail
           mkdir -p release-apks
           TAG="${{ steps.ver.outputs.tag }}"
+          EXPECTED_VER="${{ steps.ver.outputs.version }}"
+          EXPECTED_CODE="${{ steps.ver.outputs.version_code }}"
 
           RELEASE_APK=$(find app/build/outputs/apk/release -maxdepth 1 -type f -name "*.apk" ! -name "*unsigned*" | head -n 1 || true)
           if [ -z "$RELEASE_APK" ] || [ ! -s "$RELEASE_APK" ]; then
@@ -286,14 +316,32 @@ jobs:
           SIZE_HUMAN=$(awk -v b="$SIZE_BYTES" 'BEGIN { printf "%.2f MB", b / 1048576 }')
 
           APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name "apksigner" 2>/dev/null | sort -V | tail -n 1 || true)
-          if [ -z "$APKSIGNER" ]; then
-            echo "::error::apksigner is required to verify release APK signature."
+          AAPT2=$(find "${ANDROID_HOME}/build-tools" -name "aapt2" 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "$APKSIGNER" ] || [ -z "$AAPT2" ]; then
+            echo "::error::apksigner and aapt2 are required to verify the release APK."
             exit 1
           fi
 
+          # Verify signature & reject Android Debug certificates.
           SIGN_INFO=$("$APKSIGNER" verify --print-certs "$RELEASE_APK")
           if grep -qi "Android Debug" <<< "$SIGN_INFO"; then
             echo "::error::Release APK is signed with the Android Debug certificate. Refusing to publish."
+            exit 1
+          fi
+
+          # Verify package name, versionCode, and versionName embedded in the APK manifest.
+          BADGING=$("$AAPT2" dump badging "$RELEASE_APK" | head -n 1)
+          echo "APK manifest header: $BADGING"
+          if ! grep -q "name='com.zenq.store'" <<< "$BADGING"; then
+            echo "::error::Unexpected package name in APK (expected com.zenq.store): $BADGING"
+            exit 1
+          fi
+          if ! grep -q "versionCode='${EXPECTED_CODE}'" <<< "$BADGING"; then
+            echo "::error::Unexpected versionCode in APK (expected ${EXPECTED_CODE}): $BADGING"
+            exit 1
+          fi
+          if ! grep -q "versionName='${EXPECTED_VER}'" <<< "$BADGING"; then
+            echo "::error::Unexpected versionName in APK (expected ${EXPECTED_VER}): $BADGING"
             exit 1
           fi
 
@@ -306,7 +354,7 @@ jobs:
           echo "apk_size_bytes=${SIZE_BYTES}" >> "$GITHUB_OUTPUT"
           echo "apk_size_human=${SIZE_HUMAN}" >> "$GITHUB_OUTPUT"
           echo "apk_sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
-          echo "Verified signed APK: Zenq-Store-latest.apk (${SIZE_HUMAN}, SHA-256: ${APK_SHA256})"
+          echo "Verified signed APK: com.zenq.store v${EXPECTED_VER} (code ${EXPECTED_CODE}, ${SIZE_HUMAN}, SHA-256: ${APK_SHA256})"
 
       - name: Upload Test Reports
         if: always()
@@ -336,6 +384,11 @@ jobs:
       cancel-in-progress: false
 
     steps:
+      - name: Checkout Commit Summary Metadata
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
       - name: Download Verified Release APKs
         uses: actions/download-artifact@v4
         with:
@@ -352,25 +405,78 @@ jobs:
           test -s "release-apks/SHA256SUMS.txt"
           (cd release-apks && sha256sum -c SHA256SUMS.txt)
 
-      - name: Prepare Release Notes
+      - name: Prepare Release Notes & Machine-Readable release-info.json
         shell: bash
+        env:
+          REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+          REL_TAG: ${{ needs.build-and-test.outputs.release_tag }}
+          REL_VER: ${{ needs.build-and-test.outputs.release_version }}
+          REL_CODE: ${{ needs.build-and-test.outputs.version_code }}
+          BUILD_DATE: ${{ needs.build-and-test.outputs.build_date }}
+          PUBLISHED_AT_ISO: ${{ needs.build-and-test.outputs.published_at_iso }}
+          APK_SIZE_BYTES: ${{ needs.build-and-test.outputs.apk_size_bytes }}
+          APK_SIZE_HUMAN: ${{ needs.build-and-test.outputs.apk_size_human }}
+          APK_SHA256: ${{ needs.build-and-test.outputs.apk_sha256 }}
         run: |
           set -euo pipefail
+          COMMIT_MSG=$(git log -1 --pretty=%s 2>/dev/null || echo "Release v${REL_VER}")
+          export COMMIT_MSG
+
+          python3 - <<'PY'
+          import json, os
+
+          repo = os.environ["REPO"]
+          rel_tag = os.environ["REL_TAG"]
+          rel_ver = os.environ["REL_VER"]
+          rel_code = int(os.environ["REL_CODE"])
+          size_bytes = int(os.environ["APK_SIZE_BYTES"])
+          sha256 = os.environ["APK_SHA256"]
+          commit_sha = os.environ["COMMIT_SHA"]
+          published_at = os.environ["PUBLISHED_AT_ISO"]
+          commit_msg = os.environ.get("COMMIT_MSG", "").strip()
+          latest_url = f"https://github.com/{repo}/releases/latest/download/Zenq-Store-latest.apk"
+          notes = commit_msg if commit_msg else f"ZENQ STORE v{rel_ver} automated release build."
+
+          metadata = {
+              "schemaVersion": 1,
+              "packageName": "com.zenq.store",
+              "versionName": rel_ver,
+              "versionCode": rel_code,
+              "tag": rel_tag,
+              "name": f"ZENQ STORE v{rel_ver}",
+              "publishedAt": published_at,
+              "commitSha": commit_sha,
+              "assetName": "Zenq-Store-latest.apk",
+              "downloadUrl": latest_url,
+              "sizeBytes": size_bytes,
+              "sha256": sha256,
+              "notes": notes,
+          }
+          with open("release-apks/release-info.json", "w", encoding="utf-8") as f:
+              json.dump(metadata, f, indent=2)
+          PY
+
+          cat release-apks/release-info.json
+
           {
-            echo "## ZENQ STORE v${{ needs.build-and-test.outputs.release_version }}"
+            echo "## ZENQ STORE v${REL_VER}"
+            echo ""
+            echo "${COMMIT_MSG}"
             echo ""
             echo "| Field | Value |"
             echo "| :--- | :--- |"
-            echo "| **Version Name** | \`v${{ needs.build-and-test.outputs.release_version }}\` |"
-            echo "| **Version Code** | ${{ needs.build-and-test.outputs.version_code }} |"
-            echo "| **Commit SHA** | \`${{ github.sha }}\` |"
-            echo "| **Release Date** | ${{ needs.build-and-test.outputs.build_date }} |"
-            echo "| **APK Size** | ${{ needs.build-and-test.outputs.apk_size_human }} |"
+            echo "| **Version Name** | \`v${REL_VER}\` |"
+            echo "| **Version Code** | ${REL_CODE} |"
+            echo "| **Commit SHA** | \`${COMMIT_SHA}\` |"
+            echo "| **Release Date** | ${BUILD_DATE} |"
+            echo "| **APK Size** | ${APK_SIZE_HUMAN} |"
             echo "| **Signing** | Release Keystore (Verified via \`apksigner\`) |"
             echo ""
             echo "### Downloads"
-            echo "- **Latest Stable Link:** [\`Zenq-Store-latest.apk\`](https://github.com/${{ github.repository }}/releases/latest/download/Zenq-Store-latest.apk)"
-            echo "- **Versioned Archive:** \`Zenq-Store-${{ needs.build-and-test.outputs.release_tag }}.apk\`"
+            echo "- **Latest Stable Link:** [\`Zenq-Store-latest.apk\`](https://github.com/${REPO}/releases/latest/download/Zenq-Store-latest.apk)"
+            echo "- **Versioned Archive:** \`Zenq-Store-${REL_TAG}.apk\`"
+            echo "- **Release Metadata:** \`release-info.json\`"
             echo ""
             echo "### SHA-256 Checksums"
             echo '```text'
@@ -391,6 +497,7 @@ jobs:
           files: |
             release-apks/Zenq-Store-${{ needs.build-and-test.outputs.release_tag }}.apk
             release-apks/SHA256SUMS.txt
+            release-apks/release-info.json
 
       - name: Create or Update Rolling Latest Release
         uses: softprops/action-gh-release@v2
@@ -404,6 +511,7 @@ jobs:
           files: |
             release-apks/Zenq-Store-latest.apk
             release-apks/SHA256SUMS.txt
+            release-apks/release-info.json
 
       - name: Clean Legacy Duplicate Assets & Verify Latest Release
         shell: bash
@@ -415,10 +523,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Ensure GitHub marks the rolling `latest` release as Latest.
           gh release edit latest --repo "$REPO" --latest --target "${{ github.sha }}"
 
-          # Remove any stale versioned APKs previously attached to `latest` AFTER the new upload succeeded.
           STALE_ASSETS=$(gh release view latest --repo "$REPO" --json assets --jq '.assets[].name' | grep -E '^Zenq-Store-v.*\.apk$' || true)
           if [ -n "$STALE_ASSETS" ]; then
             while IFS= read -r asset; do
@@ -426,14 +532,18 @@ jobs:
             done <<< "$STALE_ASSETS"
           fi
 
-          # Confirm `Zenq-Store-latest.apk` exists on the latest release with the exact expected byte size.
           ACTUAL_SIZE=$(gh release view latest --repo "$REPO" --json assets --jq '.assets[] | select(.name == "Zenq-Store-latest.apk") | .size')
           if [ -z "$ACTUAL_SIZE" ] || [ "$ACTUAL_SIZE" != "$EXPECTED_SIZE" ]; then
             echo "::error::Uploaded asset size mismatch (expected=${EXPECTED_SIZE}, actual=${ACTUAL_SIZE:-missing})."
             exit 1
           fi
 
-          # Verify the public latest-download URL resolves cleanly (retrying briefly for CDN propagation).
+          METADATA_OK=$(gh release view latest --repo "$REPO" --json assets --jq '.assets[] | select(.name == "release-info.json") | .name')
+          if [ "$METADATA_OK" != "release-info.json" ]; then
+            echo "::error::release-info.json asset missing from latest release."
+            exit 1
+          fi
+
           OK=false
           for attempt in 1 2 3 4 5; do
             if curl -fsIL --max-redirs 5 "$LATEST_URL" > /dev/null; then

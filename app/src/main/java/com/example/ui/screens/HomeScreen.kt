@@ -139,6 +139,9 @@ fun HomeScreen(
     onOpenCollection: (StoreCollectionFilter) -> Unit,
     onOpenAi: () -> Unit,
     onOpenUpdates: () -> Unit = {},
+    storeUpdateStatus: com.example.data.selfupdate.StoreUpdateCheckStatus = com.example.data.selfupdate.StoreUpdateCheckStatus.Idle,
+    onOpenStoreUpdates: () -> Unit = {},
+    onDismissStoreUpdate: (com.example.data.selfupdate.StoreReleaseInfo) -> Unit = {},
     onOpenApp: (StoreApp) -> Unit,
     onAppAction: (StoreApp) -> Unit = {},
 ) {
@@ -233,6 +236,21 @@ fun HomeScreen(
                 ) {
                     Icon(Icons.Rounded.Refresh, contentDescription = "Refresh catalogue")
                 }
+            }
+        }
+
+        // Separate ZENQ STORE self-update banner (never combined with App Updates)
+        if (storeUpdateStatus is com.example.data.selfupdate.StoreUpdateCheckStatus.UpdateAvailable &&
+            !storeUpdateStatus.isDismissed
+        ) {
+            item(key = "home_store_update_banner_item") {
+                com.example.ui.components.HomeStoreUpdateBanner(
+                    release = storeUpdateStatus.release,
+                    installedVersionName = storeUpdateStatus.installedVersionName,
+                    onOpenStoreUpdate = onOpenStoreUpdates,
+                    onDismiss = { onDismissStoreUpdate(storeUpdateStatus.release) },
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
             }
         }
 
