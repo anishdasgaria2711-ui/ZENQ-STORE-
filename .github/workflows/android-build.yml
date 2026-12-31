@@ -569,34 +569,136 @@ jobs:
             echo '```'
           } > release-body.md
 
-      - name: Publish Preserved Versioned Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.build-and-test.outputs.release_tag }}
-          target_commitish: ${{ github.sha }}
-          name: "ZENQ STORE ${{ needs.build-and-test.outputs.release_tag }}"
-          body_path: release-body.md
-          generate_release_notes: true
-          prerelease: false
-          make_latest: false
-          files: |
-            release-apks/Zenq-Store-${{ needs.build-and-test.outputs.release_tag }}.apk
-            release-apks/SHA256SUMS.txt
-            release-apks/release-info.json
+      - name: Publish Preserved Versioned Release (with Retry)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+          REL_TAG: ${{ needs.build-and-test.outputs.release_tag }}
+          EXPECTED_SIZE: ${{ needs.build-and-test.outputs.apk_size_bytes }}
+        run: |
+          set -euo pipefail
 
-      - name: Create or Update Rolling Latest Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest
-          target_commitish: ${{ github.sha }}
-          name: "ZENQ STORE Latest (v${{ needs.build-and-test.outputs.release_version }})"
-          body_path: release-body.md
-          prerelease: false
-          make_latest: true
-          files: |
-            release-apks/Zenq-Store-latest.apk
-            release-apks/SHA256SUMS.txt
-            release-apks/release-info.json
+          upload_with_retry() {
+            local tag="$1"
+            local file="$2"
+            local asset_name
+            asset_name="$(basename "$file")"
+            local expected_bytes
+            expected_bytes="$(stat -c%s "$file")"
+
+            for attempt in 1 2 3 4 5; do
+              echo "Uploading ${asset_name} to release '${tag}' (attempt ${attempt}/5, ${expected_bytes} bytes)..."
+              if gh release upload "$tag" "$file" --repo "$REPO" --clobber; then
+                local remote_bytes
+                remote_bytes=$(gh release view "$tag" --repo "$REPO" --json assets \
+                  --jq ".assets[] | select(.name == \"${asset_name}\") | .size" 2>/dev/null | head -n 1 || true)
+                if [ -n "$remote_bytes" ] && [ "$remote_bytes" = "$expected_bytes" ]; then
+                  echo "Verified ${asset_name} on '${tag}' (${remote_bytes} bytes)."
+                  return 0
+                fi
+                echo "::warning::Size mismatch after upload of ${asset_name} on '${tag}' (expected=${expected_bytes}, actual=${remote_bytes:-missing}). Retrying..."
+              else
+                echo "::warning::Upload of ${asset_name} to '${tag}' failed on attempt ${attempt}/5. Retrying..."
+              fi
+              sleep $((attempt * 4))
+            done
+
+            echo "::error::Failed to upload and verify ${asset_name} on release '${tag}' after 5 attempts."
+            exit 1
+          }
+
+          if gh release view "$REL_TAG" --repo "$REPO" > /dev/null 2>&1; then
+            echo "Updating existing versioned release ${REL_TAG}..."
+            gh release edit "$REL_TAG" \
+              --repo "$REPO" \
+              --target "$COMMIT_SHA" \
+              --title "ZENQ STORE ${REL_TAG}" \
+              --notes-file release-body.md \
+              --prerelease=false \
+              --latest=false
+          else
+            echo "Creating versioned release ${REL_TAG}..."
+            gh release create "$REL_TAG" \
+              --repo "$REPO" \
+              --target "$COMMIT_SHA" \
+              --title "ZENQ STORE ${REL_TAG}" \
+              --notes-file release-body.md \
+              --prerelease=false \
+              --latest=false
+          fi
+
+          # Upload APK first, then checksums, then metadata last.
+          upload_with_retry "$REL_TAG" "release-apks/Zenq-Store-${REL_TAG}.apk"
+          upload_with_retry "$REL_TAG" "release-apks/SHA256SUMS.txt"
+          upload_with_retry "$REL_TAG" "release-apks/release-info.json"
+
+      - name: Create or Update Rolling Latest Release (with Retry)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+          REL_VER: ${{ needs.build-and-test.outputs.release_version }}
+          EXPECTED_SIZE: ${{ needs.build-and-test.outputs.apk_size_bytes }}
+        run: |
+          set -euo pipefail
+
+          upload_with_retry() {
+            local tag="$1"
+            local file="$2"
+            local asset_name
+            asset_name="$(basename "$file")"
+            local expected_bytes
+            expected_bytes="$(stat -c%s "$file")"
+
+            for attempt in 1 2 3 4 5; do
+              echo "Uploading ${asset_name} to release '${tag}' (attempt ${attempt}/5, ${expected_bytes} bytes)..."
+              if gh release upload "$tag" "$file" --repo "$REPO" --clobber; then
+                local remote_bytes
+                remote_bytes=$(gh release view "$tag" --repo "$REPO" --json assets \
+                  --jq ".assets[] | select(.name == \"${asset_name}\") | .size" 2>/dev/null | head -n 1 || true)
+                if [ -n "$remote_bytes" ] && [ "$remote_bytes" = "$expected_bytes" ]; then
+                  echo "Verified ${asset_name} on '${tag}' (${remote_bytes} bytes)."
+                  return 0
+                fi
+                echo "::warning::Size mismatch after upload of ${asset_name} on '${tag}' (expected=${expected_bytes}, actual=${remote_bytes:-missing}). Retrying..."
+              else
+                echo "::warning::Upload of ${asset_name} to '${tag}' failed on attempt ${attempt}/5. Retrying..."
+              fi
+              sleep $((attempt * 4))
+            done
+
+            echo "::error::Failed to upload and verify ${asset_name} on release '${tag}' after 5 attempts."
+            exit 1
+          }
+
+          if gh release view latest --repo "$REPO" > /dev/null 2>&1; then
+            echo "Updating existing rolling 'latest' release..."
+            gh release edit latest \
+              --repo "$REPO" \
+              --target "$COMMIT_SHA" \
+              --title "ZENQ STORE Latest (v${REL_VER})" \
+              --notes-file release-body.md \
+              --prerelease=false \
+              --latest
+          else
+            echo "Creating rolling 'latest' release..."
+            gh release create latest \
+              --repo "$REPO" \
+              --target "$COMMIT_SHA" \
+              --title "ZENQ STORE Latest (v${REL_VER})" \
+              --notes-file release-body.md \
+              --prerelease=false \
+              --latest
+          fi
+
+          # CRITICAL: Upload Zenq-Store-latest.apk FIRST with --clobber (never delete all assets upfront),
+          # and upload release-info.json LAST so clients never observe metadata before the APK is live.
+          upload_with_retry latest "release-apks/Zenq-Store-latest.apk"
+          upload_with_retry latest "release-apks/SHA256SUMS.txt"
+          upload_with_retry latest "release-apks/release-info.json"
 
       - name: Clean Legacy Duplicate Assets & Verify Latest Release
         shell: bash
@@ -607,8 +709,6 @@ jobs:
           LATEST_URL: https://github.com/${{ github.repository }}/releases/latest/download/Zenq-Store-latest.apk
         run: |
           set -euo pipefail
-
-          gh release edit latest --repo "$REPO" --latest --target "${{ github.sha }}"
 
           STALE_ASSETS=$(gh release view latest --repo "$REPO" --json assets --jq '.assets[].name' | grep -E '^Zenq-Store-v.*\.apk$' || true)
           if [ -n "$STALE_ASSETS" ]; then
@@ -623,11 +723,13 @@ jobs:
             exit 1
           fi
 
-          METADATA_OK=$(gh release view latest --repo "$REPO" --json assets --jq '.assets[] | select(.name == "release-info.json") | .name')
-          if [ "$METADATA_OK" != "release-info.json" ]; then
-            echo "::error::release-info.json asset missing from latest release."
-            exit 1
-          fi
+          for req_asset in "SHA256SUMS.txt" "release-info.json"; do
+            FOUND=$(gh release view latest --repo "$REPO" --json assets --jq ".assets[] | select(.name == \"${req_asset}\") | .name")
+            if [ "$FOUND" != "$req_asset" ]; then
+              echo "::error::${req_asset} asset missing from latest release."
+              exit 1
+            fi
+          done
 
           OK=false
           for attempt in 1 2 3 4 5; do
