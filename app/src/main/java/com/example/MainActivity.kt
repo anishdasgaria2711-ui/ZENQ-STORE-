@@ -82,18 +82,24 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.togetherWith
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import coil.Coil
 import coil.compose.AsyncImage
 import com.example.branding.BrandConfig
@@ -186,8 +192,8 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * Premium floating pill navigation dock with smooth animated active capsule,
- * layered translucent surface, crisp hairline border, and system nav-bar safe insets.
+ * Sleek centered Liquid Glass floating pill navigation dock with a spring-animated sliding capsule,
+ * translucent frosted fill, specular rim highlight, and system navigation bar insets.
  */
 @Composable
 private fun ZenqFloatingNavDock(
@@ -196,90 +202,127 @@ private fun ZenqFloatingNavDock(
     onSelectTab: (AppTab) -> Unit,
 ) {
     val mode = LocalAnimationMode.current
+    val tabs = AppTab.entries
+    val selectedIdx = tabs.indexOf(currentTab).coerceAtLeast(0)
+    val isLight = (0.299f * MaterialTheme.colorScheme.background.red +
+        0.587f * MaterialTheme.colorScheme.background.green +
+        0.114f * MaterialTheme.colorScheme.background.blue) > 0.5f
+
+    val glassBrush = Brush.verticalGradient(
+        colors = listOf(
+            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isLight) 0.90f else 0.80f),
+            MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (isLight) 0.82f else 0.72f),
+        )
+    )
+    val rimBrush = Brush.linearGradient(
+        colors = listOf(
+            Color.White.copy(alpha = if (isLight) 0.85f else 0.28f),
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+        )
+    )
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 18.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
             modifier = Modifier
+                .widthIn(max = 380.dp)
                 .fillMaxWidth()
                 .testTag("bottom_nav_bar"),
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
-            tonalElevation = 6.dp,
-            shadowElevation = 10.dp,
-            border = BorderStroke(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-            ),
+            shape = CircleShape,
+            color = Color.Transparent,
+            shadowElevation = 14.dp,
+            border = BorderStroke(width = 1.dp, brush = rimBrush),
         ) {
-            Row(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
+                    .background(glassBrush, CircleShape)
+                    .padding(5.dp),
             ) {
-                AppTab.entries.forEach { tab ->
-                    val selected = currentTab == tab
-                    val interaction = remember { MutableInteractionSource() }
-                    val capsuleColor by animateColorAsState(
-                        targetValue = if (selected) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
-                        } else {
-                            androidx.compose.ui.graphics.Color.Transparent
-                        },
-                        animationSpec = if (mode == AnimationMode.OFF) tween(0) else ZenqMotionTokens.smoothTween(200),
-                        label = "dock_capsule",
-                    )
-                    val contentColor by animateColorAsState(
-                        targetValue = if (selected) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        animationSpec = if (mode == AnimationMode.OFF) tween(0) else ZenqMotionTokens.smoothTween(180),
-                        label = "dock_content",
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(capsuleColor)
-                            .zenqPressScale(interaction, pressedScale = 0.93f)
-                            .clickable(
-                                interactionSource = interaction,
-                                indication = androidx.compose.material3.ripple(bounded = true),
-                                onClick = { onSelectTab(tab) },
+                val tabWidth = maxWidth / tabs.size
+                val pillOffset by animateDpAsState(
+                    targetValue = tabWidth * selectedIdx,
+                    animationSpec = if (mode == AnimationMode.OFF) tween(0) else ZenqMotionTokens.spatialSpring(),
+                    label = "dock_sliding_pill",
+                )
+
+                // Sliding Liquid Glass active capsule
+                Box(
+                    modifier = Modifier
+                        .offset(x = pillOffset)
+                        .width(tabWidth)
+                        .height(50.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.95f),
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                                )
                             )
-                            .padding(vertical = 8.dp)
-                            .testTag("nav_tab_${tab.name.lowercase()}"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        )
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f))
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    tabs.forEach { tab ->
+                        val selected = currentTab == tab
+                        val interaction = remember { MutableInteractionSource() }
+                        val contentColor by animateColorAsState(
+                            targetValue = if (selected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            animationSpec = if (mode == AnimationMode.OFF) tween(0) else ZenqMotionTokens.smoothTween(160),
+                            label = "dock_content_${tab.name}",
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp)
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .zenqPressScale(interaction, pressedScale = 0.92f)
+                                .clickable(
+                                    interactionSource = interaction,
+                                    indication = null,
+                                    onClick = { onSelectTab(tab) },
+                                )
+                                .testTag("nav_tab_${tab.name.lowercase()}"),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            androidx.compose.runtime.CompositionLocalProvider(
-                                androidx.compose.material3.LocalContentColor provides contentColor,
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(1.dp),
                             ) {
-                                TabIconWithBadge(
-                                    tab = tab,
-                                    selected = selected,
-                                    activeDownloads = if (tab == AppTab.MY_APPS) activeDownloadCount else 0,
+                                CompositionLocalProvider(
+                                    androidx.compose.material3.LocalContentColor provides contentColor,
+                                ) {
+                                    TabIconWithBadge(
+                                        tab = tab,
+                                        selected = selected,
+                                        activeDownloads = if (tab == AppTab.MY_APPS) activeDownloadCount else 0,
+                                    )
+                                }
+                                Text(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = contentColor,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Clip,
                                 )
                             }
-                            Text(
-                                text = tab.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = contentColor,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                            )
                         }
                     }
                 }

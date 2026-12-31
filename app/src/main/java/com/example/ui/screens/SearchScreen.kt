@@ -27,11 +27,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -39,18 +42,17 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Sort
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +60,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -72,6 +75,9 @@ import com.example.domain.StoreApp
 import com.example.domain.StoreCollectionFilter
 import com.example.ui.components.AppListCard
 import com.example.ui.components.EmptyOrErrorState
+import com.example.ui.components.ZenqGlassFilterPill
+import com.example.ui.components.zenqLiquidGlass
+import com.example.ui.motion.ZenqFloatingOrbs
 
 @Composable
 fun SearchScreen(
@@ -100,60 +106,276 @@ fun SearchScreen(
     val forges = listOf<ForgeType?>(null, ForgeType.GITHUB, ForgeType.GITLAB, ForgeType.CODEBERG)
     var expandDescMatches by remember(query) { mutableStateOf(false) }
     var showSortFilterDialog by remember { mutableStateOf(false) }
+
+    var showSortMenu by remember { mutableStateOf(false) }
+    var showCollectionMenu by remember { mutableStateOf(false) }
+    var showCategoryMenu by remember { mutableStateOf(false) }
+    var showForgeMenu by remember { mutableStateOf(false) }
+
     val hasActiveFilters = selectedCategory != "All" || selectedForge != null ||
         selectedCollection != StoreCollectionFilter.ALL || sortOption != SortOption.RELEVANCE
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .imePadding()
-            .testTag("search_screen"),
-        contentPadding = PaddingValues(bottom = 100.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        item(key = "search_header") {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                Text(
-                    text = "Search",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
+    Box(modifier = Modifier.fillMaxSize()) {
+        ZenqFloatingOrbs(
+            primaryColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+            secondaryColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.18f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(220.dp)
+                .align(Alignment.TopCenter),
+        )
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding()
+                .testTag("search_screen"),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 112.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // 1. Compact Liquid Glass Search Capsule (replaces bulky Search title + oversized box)
+            item(key = "search_header") {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("search_input"),
-                    placeholder = { Text("YouTube, Morphe, package ID, dev…") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    trailingIcon = {
-                        AnimatedVisibility(
-                            visible = query.isNotEmpty(),
-                            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.7f),
-                            exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.7f),
-                        ) {
-                            IconButton(
-                                onClick = { onQueryChange("") },
-                                modifier = Modifier.testTag("search_clear_button"),
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .zenqLiquidGlass(shape = CircleShape),
+                    ) {
+                        TextField(
+                            value = query,
+                            onValueChange = onQueryChange,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("search_input"),
+                            placeholder = {
+                                Text(
+                                    text = "Search apps, package ID, dev…",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            },
+                            trailingIcon = {
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = query.isNotEmpty(),
+                                    enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.7f),
+                                    exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.7f),
+                                ) {
+                                    IconButton(
+                                        onClick = { onQueryChange("") },
+                                        modifier = Modifier.testTag("search_clear_button"),
+                                    ) {
+                                        Icon(Icons.Rounded.Clear, contentDescription = "Clear search")
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    onSubmitQuery(query)
+                                    focusManager.clearFocus()
+                                }
+                            ),
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                disabledContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                            ),
+                        )
+                    }
+                }
+            }
+
+            // 2. Single Compact Horizontal Sliding Filter Bar (replaces 4 tall stacked FilterChip rows)
+            item(key = "filter_single_compact_bar") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.testTag("search_collections_row"),
+                ) {
+                    if (hasActiveFilters) {
+                        item(key = "search_reset_filters") {
+                            ZenqGlassFilterPill(
+                                label = "Reset",
+                                selected = true,
+                                onClick = {
+                                    onSelectCategory("All")
+                                    onSelectCollection(StoreCollectionFilter.ALL)
+                                    onSelectForge(null)
+                                    onSelectSort(SortOption.RELEVANCE)
+                                },
+                                leadingIcon = Icons.Rounded.Close,
+                                modifier = Modifier.testTag("search_reset_filters_chip"),
+                            )
+                        }
+                    }
+
+                    // Sort Dropdown Pill
+                    item(key = "pill_sort") {
+                        Box {
+                            ZenqGlassFilterPill(
+                                label = "Sort: ${sortOption.label}",
+                                selected = sortOption != SortOption.RELEVANCE,
+                                onClick = { showSortMenu = true },
+                                leadingIcon = Icons.Rounded.SwapVert,
+                                trailingIcon = Icons.Rounded.ArrowDropDown,
+                            )
+                            DropdownMenu(
+                                expanded = showSortMenu,
+                                onDismissRequest = { showSortMenu = false },
                             ) {
-                                Icon(Icons.Rounded.Clear, contentDescription = "Clear search")
+                                SortOption.entries.forEach { opt ->
+                                    DropdownMenuItem(
+                                        text = { Text(opt.label) },
+                                        leadingIcon = {
+                                            if (sortOption == opt) {
+                                                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            }
+                                        },
+                                        onClick = {
+                                            onSelectSort(opt)
+                                            showSortMenu = false
+                                        },
+                                    )
+                                }
                             }
                         }
-                    },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(
-                        onSearch = {
-                            onSubmitQuery(query)
-                            focusManager.clearFocus()
+                    }
+
+                    // Collection Dropdown Pill
+                    item(key = "pill_collection") {
+                        Box {
+                            ZenqGlassFilterPill(
+                                label = if (selectedCollection == StoreCollectionFilter.ALL) {
+                                    "Collection: All"
+                                } else {
+                                    selectedCollection.label
+                                },
+                                selected = selectedCollection != StoreCollectionFilter.ALL,
+                                onClick = { showCollectionMenu = true },
+                                trailingIcon = Icons.Rounded.ArrowDropDown,
+                                modifier = Modifier.testTag("collection_chip_${selectedCollection.name.lowercase()}"),
+                            )
+                            DropdownMenu(
+                                expanded = showCollectionMenu,
+                                onDismissRequest = { showCollectionMenu = false },
+                            ) {
+                                StoreCollectionFilter.entries.forEach { col ->
+                                    DropdownMenuItem(
+                                        text = { Text(col.label) },
+                                        leadingIcon = {
+                                            if (selectedCollection == col) {
+                                                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            }
+                                        },
+                                        onClick = {
+                                            onSelectCollection(col)
+                                            showCollectionMenu = false
+                                        },
+                                    )
+                                }
+                            }
                         }
-                    ),
-                    shape = RoundedCornerShape(18.dp),
-                )
-                Spacer(Modifier.height(10.dp))
+                    }
+
+                    // Category Dropdown Pill
+                    if (categories.size > 1) {
+                        item(key = "pill_category") {
+                            Box {
+                                ZenqGlassFilterPill(
+                                    label = if (selectedCategory == "All") "Category: All" else selectedCategory,
+                                    selected = selectedCategory != "All",
+                                    onClick = { showCategoryMenu = true },
+                                    trailingIcon = Icons.Rounded.ArrowDropDown,
+                                )
+                                DropdownMenu(
+                                    expanded = showCategoryMenu,
+                                    onDismissRequest = { showCategoryMenu = false },
+                                ) {
+                                    categories.forEach { cat ->
+                                        DropdownMenuItem(
+                                            text = { Text(cat) },
+                                            leadingIcon = {
+                                                if (selectedCategory == cat) {
+                                                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                }
+                                            },
+                                            onClick = {
+                                                onSelectCategory(cat)
+                                                showCategoryMenu = false
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Forge Dropdown Pill
+                    item(key = "pill_forge") {
+                        Box {
+                            ZenqGlassFilterPill(
+                                label = selectedForge?.label ?: "Forge: All",
+                                selected = selectedForge != null,
+                                onClick = { showForgeMenu = true },
+                                trailingIcon = Icons.Rounded.ArrowDropDown,
+                            )
+                            DropdownMenu(
+                                expanded = showForgeMenu,
+                                onDismissRequest = { showForgeMenu = false },
+                            ) {
+                                forges.forEach { forge ->
+                                    DropdownMenuItem(
+                                        text = { Text(forge?.label ?: "All Forges") },
+                                        leadingIcon = {
+                                            if (selectedForge == forge) {
+                                                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            }
+                                        },
+                                        onClick = {
+                                            onSelectForge(forge)
+                                            showForgeMenu = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Ask AI Glass Pill
+                    item(key = "pill_ai") {
+                        ZenqGlassFilterPill(
+                            label = "Ask AI",
+                            selected = false,
+                            onClick = onOpenAi,
+                            leadingIcon = Icons.Rounded.AutoAwesome,
+                            modifier = Modifier.testTag("search_ai_button"),
+                        )
+                    }
+                }
+            }
+
+            // 3. Compact 1-line Result Summary & Quick Dialog Trigger
+            item(key = "search_summary_strip") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -171,210 +393,108 @@ fun SearchScreen(
                     ) { text ->
                         Text(
                             text = text,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.testTag("search_result_summary"),
                         )
                     }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        FilledTonalButton(
-                            onClick = { showSortFilterDialog = true },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("search_filter_dialog_button"),
-                        ) {
-                            Icon(Icons.Rounded.Sort, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Sort & Filter", style = MaterialTheme.typography.labelMedium)
-                        }
-                        FilledTonalButton(
-                            onClick = onOpenAi,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("search_ai_button"),
-                        ) {
-                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Ask AI", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                }
-            }
-        }
-
-        // Smart Collections Row
-        item(key = "filter_collections") {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.testTag("search_collections_row"),
-            ) {
-                if (hasActiveFilters) {
-                    item(key = "search_reset_filters") {
-                        FilterChip(
-                            selected = true,
-                            onClick = {
-                                onSelectCategory("All")
-                                onSelectCollection(StoreCollectionFilter.ALL)
-                                onSelectForge(null)
-                                onSelectSort(SortOption.RELEVANCE)
-                            },
-                            leadingIcon = {
-                                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(14.dp))
-                            },
-                            label = { Text("Reset Filters") },
-                            modifier = Modifier.testTag("search_reset_filters_chip"),
-                        )
-                    }
-                }
-                items(StoreCollectionFilter.entries, key = { "col_${it.name}" }) { col ->
-                    FilterChip(
-                        selected = selectedCollection == col,
-                        onClick = { onSelectCollection(col) },
-                        label = { Text(col.label) },
-                        modifier = Modifier.testTag("collection_chip_${col.name.lowercase()}"),
-                    )
-                }
-            }
-        }
-
-        // Source Forge Filter Row
-        item(key = "filter_forges") {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(forges, key = { "frg_${it?.name ?: "ALL"}" }) { forge ->
-                    FilterChip(
-                        selected = selectedForge == forge,
-                        onClick = { onSelectForge(forge) },
-                        label = { Text(forge?.label ?: "All Forges") },
-                    )
-                }
-            }
-        }
-
-        // Canonical Category Row
-        if (categories.size > 1) {
-            item(key = "filter_categories") {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(categories, key = { "scat_$it" }) { cat ->
-                        FilterChip(
-                            selected = selectedCategory == cat,
-                            onClick = { onSelectCategory(cat) },
-                            label = { Text(cat) },
-                        )
-                    }
-                }
-            }
-        }
-
-        // Sort Option Row
-        item(key = "filter_sort") {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(SortOption.entries, key = { "sort_${it.name}" }) { opt ->
-                    FilterChip(
-                        selected = sortOption == opt,
-                        onClick = { onSelectSort(opt) },
-                        label = { Text(opt.label) },
-                    )
-                }
-            }
-        }
-
-        // Persisted Recent Searches (shown when search field is empty)
-        if (query.isBlank() && recentSearches.isNotEmpty()) {
-            item(key = "recent_searches_card") {
-                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    Card(
+                    Text(
+                        text = "All Filters",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .animateContentSize()
-                            .testTag("recent_searches_card"),
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        ),
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
+                            .clickable { showSortFilterDialog = true }
+                            .padding(vertical = 4.dp, horizontal = 4.dp)
+                            .testTag("search_filter_dialog_button"),
+                    )
+                }
+            }
+
+            // 4. Persisted Recent Searches (shown when search field is empty)
+            if (query.isBlank() && recentSearches.isNotEmpty()) {
+                item(key = "recent_searches_card") {
+                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateContentSize()
+                                .zenqLiquidGlass(shape = RoundedCornerShape(22.dp))
+                                .testTag("recent_searches_card"),
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
                                 Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.History,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Text(
-                                        text = "Recent Searches",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                                TextButton(
-                                    onClick = onClearRecentSearches,
-                                    modifier = Modifier.testTag("clear_recent_searches_button"),
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.DeleteSweep,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Clear All")
-                                }
-                            }
-                            Spacer(Modifier.height(4.dp))
-                            recentSearches.forEach { term ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            onQueryChange(term)
-                                            onSubmitQuery(term)
-                                            focusManager.clearFocus()
-                                        }
-                                        .padding(vertical = 4.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Icon(
-                                        Icons.Rounded.Search,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                    Text(
-                                        text = term,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    IconButton(
-                                        onClick = { onRemoveRecentSearch(term) },
-                                        modifier = Modifier.testTag("remove_recent_$term"),
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         Icon(
-                                            Icons.Rounded.Close,
-                                            contentDescription = "Remove $term",
+                                            Icons.Rounded.History,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(18.dp),
                                         )
+                                        Text(
+                                            text = "Recent Searches",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = onClearRecentSearches,
+                                        modifier = Modifier.testTag("clear_recent_searches_button"),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.DeleteSweep,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Clear All")
+                                    }
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                recentSearches.forEach { term ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                onQueryChange(term)
+                                                onSubmitQuery(term)
+                                                focusManager.clearFocus()
+                                            }
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Search,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(
+                                            text = term,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        IconButton(
+                                            onClick = { onRemoveRecentSearch(term) },
+                                            modifier = Modifier.testTag("remove_recent_$term"),
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Close,
+                                                contentDescription = "Remove $term",
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -382,88 +502,26 @@ fun SearchScreen(
                     }
                 }
             }
-        }
 
-        // Search Results
-        if (searchResults.isEmpty) {
-            item(key = "empty_search_state") {
-                EmptyOrErrorState(
-                    icon = Icons.Rounded.Search,
-                    title = "No matching apps",
-                    message = "Try broadening your query or switching the collection filter.",
-                    actionLabel = "Clear Filters",
-                    onAction = {
-                        onQueryChange("")
-                        onSelectCategory("All")
-                        onSelectCollection(StoreCollectionFilter.ALL)
-                        onSelectForge(null)
-                    },
-                )
-            }
-        } else {
-            if (searchResults.primary.isNotEmpty()) {
-                itemsIndexed(searchResults.primary, key = { _, it -> "pri_${it.id}" }) { idx, app ->
-                    val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
-                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                        AppListCard(
-                            app = app,
-                            isInstalled = inst != null,
-                            installedVersion = inst?.versionName,
-                            showSourceBadge = showSourceBadges,
-                            entranceIndex = idx,
-                            onClick = {
-                                if (query.isNotBlank()) onSubmitQuery(query)
-                                onOpenApp(app)
-                            },
-                        )
-                    }
-                }
-            } else if (query.isNotBlank()) {
-                item(key = "desc_mention_notice") {
-                    Text(
-                        text = "No direct title/package matches for \"$query\". Showing description mentions below:",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            // 5. Search Results (now commanding ~85% of viewport!)
+            if (searchResults.isEmpty) {
+                item(key = "empty_search_state") {
+                    EmptyOrErrorState(
+                        icon = Icons.Rounded.Search,
+                        title = "No matching apps",
+                        message = "Try broadening your query or switching the collection filter.",
+                        actionLabel = "Clear Filters",
+                        onAction = {
+                            onQueryChange("")
+                            onSelectCategory("All")
+                            onSelectCollection(StoreCollectionFilter.ALL)
+                            onSelectForge(null)
+                        },
                     )
                 }
-            }
-
-            if (searchResults.mentionedInDescription.isNotEmpty()) {
-                val forceOpen = searchResults.primary.isEmpty() || expandDescMatches
-                item(key = "desc_mentions_header") {
-                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                        Surface(
-                            onClick = { expandDescMatches = !expandDescMatches },
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 6.dp)
-                                .testTag("desc_mentions_toggle"),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = "Mentioned in description (${searchResults.mentionedInDescription.size})",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Icon(
-                                    imageVector = if (forceOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                    contentDescription = if (forceOpen) "Collapse" else "Expand",
-                                )
-                            }
-                        }
-                    }
-                }
-                if (forceOpen) {
-                    items(searchResults.mentionedInDescription, key = { "desc_${it.id}" }) { app ->
+            } else {
+                if (searchResults.primary.isNotEmpty()) {
+                    itemsIndexed(searchResults.primary, key = { _, it -> "pri_${it.id}" }) { idx, app ->
                         val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
                         Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                             AppListCard(
@@ -471,11 +529,73 @@ fun SearchScreen(
                                 isInstalled = inst != null,
                                 installedVersion = inst?.versionName,
                                 showSourceBadge = showSourceBadges,
+                                entranceIndex = idx,
                                 onClick = {
                                     if (query.isNotBlank()) onSubmitQuery(query)
                                     onOpenApp(app)
                                 },
                             )
+                        }
+                    }
+                } else if (query.isNotBlank()) {
+                    item(key = "desc_mention_notice") {
+                        Text(
+                            text = "No direct title/package matches for \"$query\". Showing description mentions below:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+
+                if (searchResults.mentionedInDescription.isNotEmpty()) {
+                    val forceOpen = searchResults.primary.isEmpty() || expandDescMatches
+                    item(key = "desc_mentions_header") {
+                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                            Surface(
+                                onClick = { expandDescMatches = !expandDescMatches },
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp)
+                                    .testTag("desc_mentions_toggle"),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = "Mentioned in description (${searchResults.mentionedInDescription.size})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Icon(
+                                        imageVector = if (forceOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                        contentDescription = if (forceOpen) "Collapse" else "Expand",
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (forceOpen) {
+                        items(searchResults.mentionedInDescription, key = { "desc_${it.id}" }) { app ->
+                            val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
+                            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                AppListCard(
+                                    app = app,
+                                    isInstalled = inst != null,
+                                    installedVersion = inst?.versionName,
+                                    showSourceBadge = showSourceBadges,
+                                    onClick = {
+                                        if (query.isNotBlank()) onSubmitQuery(query)
+                                        onOpenApp(app)
+                                    },
+                                )
+                            }
                         }
                     }
                 }

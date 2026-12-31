@@ -1,12 +1,18 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,15 +31,25 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PageSize
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Lock
@@ -45,34 +62,35 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material.icons.rounded.SportsEsports
-import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.Work
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
@@ -83,13 +101,14 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.branding.BrandConfig
 import com.example.data.orion.OrionCatalogProcessor
+import com.example.domain.AnimationMode
 import com.example.domain.CardActionStatus
 import com.example.domain.CuratedBundle
 import com.example.domain.DownloadTask
+import com.example.domain.ForgeType
 import com.example.domain.HomeDiscoverySections
 import com.example.domain.InstalledAppInfo
 import com.example.domain.LoadState
-import com.example.domain.ForgeType
 import com.example.domain.SortOption
 import com.example.domain.StoreApp
 import com.example.domain.StoreCollectionFilter
@@ -98,19 +117,28 @@ import com.example.domain.StorePlatform
 import com.example.domain.UpdateEntry
 import com.example.ui.ZenqViewModel
 import com.example.ui.components.AppGridCard
-import com.example.ui.components.ZenqAppIcon
 import com.example.ui.components.AppListCard
 import com.example.ui.components.CardActionButton
 import com.example.ui.components.EmptyOrErrorState
 import com.example.ui.components.ForgeBadge
-import com.example.ui.components.SectionHeader
 import com.example.ui.components.SkeletonAppCard
+import com.example.ui.components.ZenqAppIcon
+import com.example.ui.components.ZenqAppSquareTile
+import com.example.ui.components.ZenqGlassCircleButton
+import com.example.ui.components.ZenqGlassFilterPill
+import com.example.ui.components.ZenqGlassSectionHeader
+import com.example.ui.components.zenqLiquidGlass
+import com.example.ui.icons.ZenqIconEngine
+import com.example.ui.motion.ZenqFloatingOrbs
+import com.example.ui.motion.ZenqMotionTokens
 import com.example.ui.motion.zenqPressScale
 import com.example.ui.motion.zenqStaggerEntrance
-import com.example.ui.theme.StatusInfo
+import com.example.ui.theme.LocalAnimationMode
 import com.example.ui.theme.StatusSafe
-import com.example.ui.theme.StatusWarn
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     storeState: LoadState<List<StoreApp>>,
@@ -146,563 +174,694 @@ fun HomeScreen(
     onAppAction: (StoreApp) -> Unit = {},
 ) {
     var showSortFilterDialog by remember { mutableStateOf(false) }
+    var showPlatformMenu by remember { mutableStateOf(false) }
+    var showCollectionsMenu by remember { mutableStateOf(false) }
+    var showSortMenu by remember { mutableStateOf(false) }
+    var selectedBundleForSheet by remember { mutableStateOf<Pair<CuratedBundle, List<StoreApp>>?>(null) }
+
     val collectionChips = remember {
         StoreCollectionFilter.entries.filter { it != StoreCollectionFilter.ALL }
     }
     val gridRows = remember(filteredApps, isGridView) {
         if (isGridView) filteredApps.chunked(2) else emptyList()
     }
+    val recommendedApps = remember(homeSections) {
+        (homeSections.mostStarred.take(4) + homeSections.spotlight.drop(1).take(4) + homeSections.mostDownloaded.take(4))
+            .distinctBy { it.id }
+            .take(10)
+    }
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    val showScrollToTop by remember {
+        derivedStateOf { listState.firstVisibleItemIndex >= 2 }
+    }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("home_screen"),
-        contentPadding = PaddingValues(bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        // Branded Header Bar
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val previewLogo = if (LocalInspectionMode.current) {
-                    painterResource(BrandConfig.LogoDrawableRes)
-                } else null
-                AsyncImage(
-                    model = BrandConfig.LogoDrawableRes,
-                    contentDescription = "${BrandConfig.APP_NAME} logo",
-                    placeholder = previewLogo,
-                    error = previewLogo,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(11.dp)),
-                    contentScale = ContentScale.Crop,
-                )
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = BrandConfig.APP_NAME,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = when (storeState) {
-                            is LoadState.Success -> {
-                                val mode = if (storeState.isFromCache) "cached" else "live"
-                                "${storeState.data.size} open-source apps • $mode"
-                            }
-                            is LoadState.Loading -> "Syncing public catalogue…"
-                            is LoadState.Error -> "Offline"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = "MADE WITH ❤️ BY ANISH",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                IconButton(
-                    onClick = onOpenUpdates,
-                    modifier = Modifier.testTag("home_updates_button"),
-                ) {
-                    if (availableUpdates.isNotEmpty()) {
-                        BadgedBox(badge = { Badge { Text("${availableUpdates.size}") } }) {
-                            Icon(Icons.Rounded.SystemUpdate, contentDescription = "Updates available")
-                        }
-                    } else {
-                        Icon(Icons.Rounded.SystemUpdate, contentDescription = "Updates")
-                    }
-                }
-                IconButton(
-                    onClick = onOpenAi,
-                    modifier = Modifier.testTag("home_ai_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = "Ask Gemini AI",
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                IconButton(
-                    onClick = onOpenSearch,
-                    modifier = Modifier.testTag("home_search_button"),
-                ) {
-                    Icon(Icons.Rounded.Search, contentDescription = "Search apps")
-                }
-                IconButton(
-                    onClick = onRefresh,
-                    modifier = Modifier.testTag("home_refresh_button"),
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh catalogue")
-                }
-            }
-        }
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Soft ambient Liquid Glass light glow behind cards (FULL animation mode only)
+        ZenqFloatingOrbs(
+            primaryColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+            secondaryColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.22f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(280.dp)
+                .align(Alignment.TopCenter),
+        )
 
-        // Separate ZENQ STORE self-update banner (never combined with App Updates)
-        if (storeUpdateStatus is com.example.data.selfupdate.StoreUpdateCheckStatus.UpdateAvailable &&
-            !storeUpdateStatus.isDismissed
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("home_screen"),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 112.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            item(key = "home_store_update_banner_item") {
-                com.example.ui.components.HomeStoreUpdateBanner(
-                    release = storeUpdateStatus.release,
-                    installedVersionName = storeUpdateStatus.installedVersionName,
-                    onOpenStoreUpdate = onOpenStoreUpdates,
-                    onDismiss = { onDismissStoreUpdate(storeUpdateStatus.release) },
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-            }
-        }
-
-        // Orion 2.0 Streamlined Search Pill Bar
-        item {
-            val searchPillInteraction = remember { MutableInteractionSource() }
-            Surface(
-                onClick = onOpenSearch,
-                interactionSource = searchPillInteraction,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .zenqPressScale(searchPillInteraction, pressedScale = 0.98f)
-                    .testTag("home_search_pill"),
-                shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = androidx.compose.foundation.BorderStroke(
-                    1.dp,
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                ),
-            ) {
-                Row(
+            // 1. Compact Liquid Glass Header Row (Search Pill + Updates + Refresh)
+            item(key = "home_glass_header") {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(
-                        text = "Search open-source apps, Morphe, Shizuku…",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val searchPillInteraction = remember { MutableInteractionSource() }
+                        val previewLogo = if (LocalInspectionMode.current) {
+                            painterResource(BrandConfig.LogoDrawableRes)
+                        } else null
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .zenqPressScale(searchPillInteraction, pressedScale = 0.985f)
+                                .zenqLiquidGlass(shape = CircleShape)
+                                .clickable(
+                                    interactionSource = searchPillInteraction,
+                                    indication = androidx.compose.material3.ripple(),
+                                    onClick = onOpenSearch,
+                                )
+                                .testTag("home_search_pill"),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                AsyncImage(
+                                    model = BrandConfig.LogoDrawableRes,
+                                    contentDescription = "${BrandConfig.APP_NAME} logo",
+                                    placeholder = previewLogo,
+                                    error = previewLogo,
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(RoundedCornerShape(8.dp)),
+                                    contentScale = ContentScale.Crop,
+                                )
+                                Text(
+                                    text = "Search open-source apps…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+
+                        // Compact Updates Liquid Glass button with counter dot
+                        Box(contentAlignment = Alignment.TopEnd) {
+                            ZenqGlassCircleButton(
+                                onClick = onOpenUpdates,
+                                contentDescription = if (availableUpdates.isNotEmpty()) {
+                                    "${availableUpdates.size} updates available"
+                                } else {
+                                    "Updates"
+                                },
+                                icon = Icons.Rounded.SystemUpdate,
+                                visualSize = 44.dp,
+                                tint = if (availableUpdates.isNotEmpty()) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                modifier = Modifier.testTag("home_updates_button"),
+                            )
+                            if (availableUpdates.isNotEmpty()) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(top = 2.dp, end = 2.dp),
+                                ) {
+                                    Text(
+                                        text = availableUpdates.size.coerceAtMost(99).toString(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onError,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        ZenqGlassCircleButton(
+                            onClick = onRefresh,
+                            contentDescription = "Refresh catalogue",
+                            icon = Icons.Rounded.Refresh,
+                            visualSize = 44.dp,
+                            modifier = Modifier.testTag("home_refresh_button"),
+                        )
+                    }
+
+                    // Crisp 1-line brand + creator credit + live count strip (never wraps!)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Text(
+                                text = BrandConfig.APP_NAME,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = "• MADE WITH ❤️ BY ANISH",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = when (storeState) {
+                                is LoadState.Success -> {
+                                    val mode = if (storeState.isFromCache) "cached" else "live"
+                                    "${storeState.data.size} apps • $mode"
+                                }
+                                is LoadState.Loading -> "Syncing…"
+                                is LoadState.Error -> "Offline"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
-        }
 
-        // Orion 2.0 Platform Dock Tabs (Android / Android TV / Windows / All)
-        item {
-            ScrollableTabRow(
-                selectedTabIndex = StorePlatform.entries.indexOf(selectedPlatform),
-                edgePadding = 16.dp,
-                divider = {},
-                modifier = Modifier.testTag("platform_tabs"),
+            // Separate ZENQ STORE self-update banner (never combined with App Updates)
+            if (storeUpdateStatus is com.example.data.selfupdate.StoreUpdateCheckStatus.UpdateAvailable &&
+                !storeUpdateStatus.isDismissed
             ) {
-                StorePlatform.entries.forEach { platform ->
-                    Tab(
-                        selected = selectedPlatform == platform,
-                        onClick = { onSelectPlatform(platform) },
-                        text = { Text(platform.label, maxLines = 1) },
-                        modifier = Modifier.testTag("platform_tab_${platform.name.lowercase()}"),
+                item(key = "home_store_update_banner_item") {
+                    com.example.ui.components.HomeStoreUpdateBanner(
+                        release = storeUpdateStatus.release,
+                        installedVersionName = storeUpdateStatus.installedVersionName,
+                        onOpenStoreUpdate = onOpenStoreUpdates,
+                        onDismiss = { onDismissStoreUpdate(storeUpdateStatus.release) },
+                        modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
             }
-        }
 
-        // Smart Collections Discovery Row (Google Apps, YouTube, YouTube Music, Morphe, ReVanced, Companions)
-        item {
-            SectionHeader(
-                title = "Collections",
-                subtitle = "Verified upstream groupings from the live catalogue",
-            )
-        }
-        item(key = "home_collections_chips") {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.testTag("home_collections_row"),
-            ) {
-                items(collectionChips, key = { "hcol_${it.name}" }) { col ->
-                    FilterChip(
-                        selected = false,
-                        onClick = { onOpenCollection(col) },
-                        label = { Text(col.label) },
-                        modifier = Modifier.testTag("home_collection_${col.name.lowercase()}"),
-                    )
-                }
-            }
-        }
-
-        // Real Orion Discovery Sections (precomputed off main thread in ZenqViewModel.homeSections)
-        if (storeState is LoadState.Success && selectedCategory == "All") {
-            if (homeSections.spotlight.isNotEmpty()) {
-                item(key = "sec_featured_hdr") {
-                    SectionHeader(
-                        title = "Featured Today",
-                        subtitle = if (storeConfig.curatedSpotlightIds.isNotEmpty()) "Curated Spotlight from Orion-Data" else "Daily open-source picks",
-                    )
-                }
-                item(key = "sec_featured_row") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        itemsIndexed(homeSections.spotlight, key = { _, it -> "feat_${it.id}" }) { idx, app ->
-                            val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
-                            val status = ZenqViewModel.computeCardActionStatus(
-                                app = app,
-                                installedByPackage = installedByPackage,
-                                availableUpdates = availableUpdates,
-                                downloads = downloads,
-                                resolvingIds = resolvingAppIds,
-                                errors = quickDownloadErrors,
-                            )
-                            FeaturedAppCard(
-                                app = app,
-                                showSourceBadge = showSourceBadges,
-                                installedVersion = inst?.versionName,
-                                actionStatus = status,
-                                entranceIndex = idx,
-                                onClick = { onOpenApp(app) },
-                                onActionClick = { onAppAction(app) },
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (homeSections.categoryCounts.isNotEmpty()) {
-                item(key = "sec_bcat_hdr") {
-                    SectionHeader(
-                        title = "Browse by Category",
-                        subtitle = "Explore verified listings by purpose",
-                    )
-                }
-                item(key = "sec_bcat_row") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.testTag("home_browse_categories_row"),
-                    ) {
-                        items(homeSections.categoryCounts, key = { (cat, _) -> "bcat_$cat" }) { (cat, count) ->
-                            BrowseCategoryCard(
-                                category = cat,
-                                count = count,
-                                onClick = { onSelectCategory(cat) },
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (homeSections.mostDownloaded.isNotEmpty()) {
-                item(key = "sec_dl_hdr") {
-                    SectionHeader(
-                        title = "Most Downloaded",
-                        subtitle = "Real release asset downloads from Orion-Data",
-                        actionLabel = "See All",
-                        onAction = { onSelectSort(SortOption.MOST_DOWNLOADED) },
-                    )
-                }
-                item(key = "sec_dl_row") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.testTag("home_most_downloaded_row"),
-                    ) {
-                        items(homeSections.mostDownloaded, key = { "dl_${it.id}" }) { app ->
-                            val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
-                            val status = ZenqViewModel.computeCardActionStatus(
-                                app, installedByPackage, availableUpdates, downloads, resolvingAppIds, quickDownloadErrors,
-                            )
-                            FeaturedAppCard(
-                                app = app,
-                                showSourceBadge = showSourceBadges,
-                                installedVersion = inst?.versionName,
-                                actionStatus = status,
-                                onClick = { onOpenApp(app) },
-                                onActionClick = { onAppAction(app) },
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (homeSections.mostStarred.isNotEmpty()) {
-                item(key = "sec_star_hdr") {
-                    SectionHeader(
-                        title = "Most Starred",
-                        subtitle = "Top GitHub stars from Orion-Data",
-                        actionLabel = "See All",
-                        onAction = { onSelectSort(SortOption.MOST_STARRED) },
-                    )
-                }
-                item(key = "sec_star_row") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        items(homeSections.mostStarred, key = { "star_${it.id}" }) { app ->
-                            val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
-                            val status = ZenqViewModel.computeCardActionStatus(
-                                app, installedByPackage, availableUpdates, downloads, resolvingAppIds, quickDownloadErrors,
-                            )
-                            FeaturedAppCard(
-                                app = app,
-                                showSourceBadge = showSourceBadges,
-                                installedVersion = inst?.versionName,
-                                actionStatus = status,
-                                onClick = { onOpenApp(app) },
-                                onActionClick = { onAppAction(app) },
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (homeSections.resolvedBundles.isNotEmpty()) {
-                item(key = "sec_bundles_hdr") {
-                    SectionHeader(
-                        title = "Recommended Bundles",
-                        subtitle = "Curated starter packs from Orion-Data",
-                    )
-                }
-                item(key = "sec_bundles_row") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        items(homeSections.resolvedBundles, key = { "bun_${it.first.id}" }) { (bundle, apps) ->
-                            CuratedBundleCard(
-                                bundle = bundle,
-                                apps = apps,
-                                onOpenApp = onOpenApp,
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (homeSections.newArrivals.isNotEmpty()) {
-                item(key = "sec_new_hdr") {
-                    SectionHeader(
-                        title = "New Arrivals",
-                        subtitle = "Recently added to the upstream catalogue",
-                        actionLabel = "See All",
-                        onAction = { onSelectSort(SortOption.NEWEST) },
-                    )
-                }
-                item(key = "sec_new_row") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        items(homeSections.newArrivals, key = { "new_${it.id}" }) { app ->
-                            val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
-                            val status = ZenqViewModel.computeCardActionStatus(
-                                app, installedByPackage, availableUpdates, downloads, resolvingAppIds, quickDownloadErrors,
-                            )
-                            FeaturedAppCard(
-                                app = app,
-                                showSourceBadge = showSourceBadges,
-                                installedVersion = inst?.versionName,
-                                actionStatus = status,
-                                onClick = { onOpenApp(app) },
-                                onActionClick = { onAppAction(app) },
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (homeSections.hiddenGems.isNotEmpty()) {
-                item(key = "sec_gems_hdr") {
-                    SectionHeader(
-                        title = "Hidden Gems",
-                        subtitle = "Smaller starred projects worth discovering",
-                    )
-                }
-                item(key = "sec_gems_row") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        items(homeSections.hiddenGems, key = { "gem_${it.id}" }) { app ->
-                            val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
-                            val status = ZenqViewModel.computeCardActionStatus(
-                                app, installedByPackage, availableUpdates, downloads, resolvingAppIds, quickDownloadErrors,
-                            )
-                            FeaturedAppCard(
-                                app = app,
-                                showSourceBadge = showSourceBadges,
-                                installedVersion = inst?.versionName,
-                                actionStatus = status,
-                                onClick = { onOpenApp(app) },
-                                onActionClick = { onAppAction(app) },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Category Filter Row
-        if (categories.size > 1) {
-            item {
+            // 2. Single Compact Sliding Liquid Glass Filter Strip (Platform + Collections + Sort + Categories)
+            item(key = "home_compact_filter_strip") {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.testTag("platform_tabs"),
                 ) {
-                    items(categories, key = { "cat_$it" }) { cat ->
-                        FilterChip(
+                    // Platform Dropdown Pill
+                    item(key = "home_pill_platform") {
+                        Box {
+                            ZenqGlassFilterPill(
+                                label = selectedPlatform.label,
+                                selected = selectedPlatform != StorePlatform.ANDROID,
+                                onClick = { showPlatformMenu = true },
+                                trailingIcon = Icons.Rounded.ArrowDropDown,
+                                modifier = Modifier.testTag("platform_tab_${selectedPlatform.name.lowercase()}"),
+                            )
+                            DropdownMenu(
+                                expanded = showPlatformMenu,
+                                onDismissRequest = { showPlatformMenu = false },
+                            ) {
+                                StorePlatform.entries.forEach { platform ->
+                                    DropdownMenuItem(
+                                        text = { Text(platform.label) },
+                                        leadingIcon = {
+                                            if (selectedPlatform == platform) {
+                                                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            }
+                                        },
+                                        onClick = {
+                                            onSelectPlatform(platform)
+                                            showPlatformMenu = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Collections Dropdown Pill
+                    item(key = "home_pill_collections") {
+                        Box(modifier = Modifier.testTag("home_collections_row")) {
+                            ZenqGlassFilterPill(
+                                label = "Collections",
+                                selected = false,
+                                onClick = { showCollectionsMenu = true },
+                                leadingIcon = Icons.Rounded.Apps,
+                                trailingIcon = Icons.Rounded.ArrowDropDown,
+                            )
+                            DropdownMenu(
+                                expanded = showCollectionsMenu,
+                                onDismissRequest = { showCollectionsMenu = false },
+                            ) {
+                                collectionChips.forEach { col ->
+                                    DropdownMenuItem(
+                                        text = { Text(col.label) },
+                                        onClick = {
+                                            showCollectionsMenu = false
+                                            onOpenCollection(col)
+                                        },
+                                        modifier = Modifier.testTag("home_collection_${col.name.lowercase()}"),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Sort Dropdown Pill
+                    item(key = "home_pill_sort") {
+                        Box {
+                            ZenqGlassFilterPill(
+                                label = sortOption.label,
+                                selected = sortOption != SortOption.RELEVANCE,
+                                onClick = { showSortMenu = true },
+                                leadingIcon = Icons.Rounded.SwapVert,
+                                trailingIcon = Icons.Rounded.ArrowDropDown,
+                            )
+                            DropdownMenu(
+                                expanded = showSortMenu,
+                                onDismissRequest = { showSortMenu = false },
+                            ) {
+                                SortOption.entries.forEach { opt ->
+                                    DropdownMenuItem(
+                                        text = { Text(opt.label) },
+                                        leadingIcon = {
+                                            if (sortOption == opt) {
+                                                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            }
+                                        },
+                                        onClick = {
+                                            onSelectSort(opt)
+                                            showSortMenu = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Category Pills ("All" Home pill + dynamic categories)
+                    items(categories, key = { "cat_pill_$it" }) { cat ->
+                        ZenqGlassFilterPill(
+                            label = cat,
                             selected = selectedCategory == cat,
                             onClick = { onSelectCategory(cat) },
-                            label = { Text(cat) },
+                            leadingIcon = if (cat == "All") Icons.Rounded.Home else null,
                             modifier = Modifier.testTag("category_chip_$cat"),
                         )
                     }
                 }
             }
-        }
 
-        // Catalogue Controls Header
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (selectedCategory == "All") "All Apps" else selectedCategory,
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                    Text(
-                        text = "${filteredApps.size} listings • ${sortOption.label}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                androidx.compose.material3.FilledTonalButton(
-                    onClick = { showSortFilterDialog = true },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.testTag("sort_filter_button"),
-                ) {
-                    Icon(Icons.Rounded.Sort, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Sort & Filter", style = MaterialTheme.typography.labelMedium)
-                }
-                Spacer(Modifier.width(8.dp))
-                IconButton(
-                    onClick = onToggleGridView,
-                    modifier = Modifier.testTag("layout_toggle_button"),
-                ) {
-                    AnimatedContent(
-                        targetState = isGridView,
-                        transitionSpec = {
-                            (fadeIn(tween(150)) + scaleIn(initialScale = 0.8f)) togetherWith fadeOut(tween(100))
-                        },
-                        label = "layout_toggle_icon",
-                    ) { grid ->
-                        Icon(
-                            imageVector = if (grid) Icons.Rounded.ViewAgenda else Icons.Rounded.GridView,
-                            contentDescription = if (grid) "Switch to list view" else "Switch to grid view",
+            // 3. Discovery Mode Sections (when catalogue loaded & "All" category active)
+            if (storeState is LoadState.Success && selectedCategory == "All") {
+                // 3a. Hero Spotlight HorizontalPager with Tilted Screenshot Preview & Capsule Dot Indicator
+                val heroApps = homeSections.spotlight.ifEmpty { homeSections.mostStarred.take(5) }
+                if (heroApps.isNotEmpty()) {
+                    item(key = "sec_hero_pager") {
+                        HeroSpotlightPager(
+                            apps = heroApps,
+                            installedByPackage = installedByPackage,
+                            onOpenApp = onOpenApp,
+                            modifier = Modifier.testTag("home_hero_pager"),
                         )
                     }
                 }
-            }
-        }
 
-        // Main Catalogue Body
-        when (storeState) {
-            is LoadState.Loading -> {
-                items(5) {
-                    Box(Modifier.padding(horizontal = 16.dp)) {
-                        SkeletonAppCard()
+                // 3b. "Recommended For You" Soft Pastel Carousel
+                if (recommendedApps.isNotEmpty()) {
+                    item(key = "sec_recommended_hdr") {
+                        ZenqGlassSectionHeader(
+                            title = "Recommended For You",
+                            actionIcon = Icons.AutoMirrored.Rounded.ArrowForward,
+                            onActionClick = { onSelectSort(SortOption.MOST_STARRED) },
+                        )
+                    }
+                    item(key = "sec_recommended_row") {
+                        val recState = rememberLazyListState()
+                        LazyRow(
+                            state = recState,
+                            flingBehavior = rememberSnapFlingBehavior(recState),
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.testTag("home_recommended_row"),
+                        ) {
+                            itemsIndexed(recommendedApps, key = { _, it -> "rec_${it.id}" }) { idx, app ->
+                                RecommendedPastelCard(
+                                    app = app,
+                                    isInstalled = app.packageName.isNotBlank() && installedByPackage.containsKey(app.packageName),
+                                    entranceIndex = idx,
+                                    onClick = { onOpenApp(app) },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 3c. "New & Updated" Horizontal Icon Tile Strip
+                if (homeSections.newArrivals.isNotEmpty()) {
+                    item(key = "sec_new_hdr") {
+                        ZenqGlassSectionHeader(
+                            title = "New & Updated",
+                            actionIcon = Icons.AutoMirrored.Rounded.ArrowForward,
+                            onActionClick = { onSelectSort(SortOption.NEWEST) },
+                        )
+                    }
+                    item(key = "sec_new_row") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            items(homeSections.newArrivals, key = { "newtile_${it.id}" }) { app ->
+                                ZenqAppSquareTile(
+                                    app = app,
+                                    isInstalled = app.packageName.isNotBlank() && installedByPackage.containsKey(app.packageName),
+                                    onClick = { onOpenApp(app) },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 3d. "Browse by Category" Colorful Icon Tiles
+                if (homeSections.categoryCounts.isNotEmpty()) {
+                    item(key = "sec_bcat_hdr") {
+                        ZenqGlassSectionHeader(
+                            title = "Browse by Category",
+                            subtitle = "Swipe the cards, then tap one to show only matching apps.",
+                        )
+                    }
+                    item(key = "sec_bcat_row") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.testTag("home_browse_categories_row"),
+                        ) {
+                            items(homeSections.categoryCounts, key = { (cat, _) -> "bcat_$cat" }) { (cat, count) ->
+                                BrowseCategoryCard(
+                                    category = cat,
+                                    count = count,
+                                    onClick = { onSelectCategory(cat) },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 3e. "Top in <Category>" Horizontal Strips
+                homeSections.topByCategory.take(4).forEach { (categoryName, catApps) ->
+                    item(key = "sec_topcat_hdr_$categoryName") {
+                        ZenqGlassSectionHeader(
+                            title = "Top in $categoryName",
+                            actionIcon = Icons.AutoMirrored.Rounded.ArrowForward,
+                            onActionClick = { onSelectCategory(categoryName) },
+                        )
+                    }
+                    item(key = "sec_topcat_row_$categoryName") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            items(catApps, key = { "topcat_${categoryName}_${it.id}" }) { app ->
+                                ZenqAppSquareTile(
+                                    app = app,
+                                    isInstalled = app.packageName.isNotBlank() && installedByPackage.containsKey(app.packageName),
+                                    onClick = { onOpenApp(app) },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 3f. Numbered 1-2-3 Ranked Paged Carousel: "Most Popular"
+                if (homeSections.mostDownloaded.isNotEmpty()) {
+                    item(key = "sec_popular_hdr") {
+                        ZenqGlassSectionHeader(
+                            title = "Most Popular",
+                            subtitle = "Top downloaded open-source picks",
+                            actionIcon = Icons.AutoMirrored.Rounded.ArrowForward,
+                            onActionClick = { onSelectSort(SortOption.MOST_DOWNLOADED) },
+                        )
+                    }
+                    item(key = "sec_popular_pager") {
+                        RankedAppColumnsPager(
+                            apps = homeSections.mostDownloaded.take(12),
+                            installedByPackage = installedByPackage,
+                            availableUpdates = availableUpdates,
+                            downloads = downloads,
+                            resolvingAppIds = resolvingAppIds,
+                            quickDownloadErrors = quickDownloadErrors,
+                            onOpenApp = onOpenApp,
+                            onAppAction = onAppAction,
+                            modifier = Modifier.testTag("home_most_downloaded_row"),
+                        )
+                    }
+                }
+
+                // 3g. Numbered 1-2-3 Ranked Paged Carousel: "Hidden Gems"
+                if (homeSections.hiddenGems.isNotEmpty()) {
+                    item(key = "sec_gems_hdr") {
+                        ZenqGlassSectionHeader(
+                            title = "Hidden Gems",
+                            subtitle = "Smaller starred projects worth discovering",
+                        )
+                    }
+                    item(key = "sec_gems_pager") {
+                        RankedAppColumnsPager(
+                            apps = homeSections.hiddenGems.take(9),
+                            installedByPackage = installedByPackage,
+                            availableUpdates = availableUpdates,
+                            downloads = downloads,
+                            resolvingAppIds = resolvingAppIds,
+                            quickDownloadErrors = quickDownloadErrors,
+                            onOpenApp = onOpenApp,
+                            onAppAction = onAppAction,
+                        )
+                    }
+                }
+
+                // 3h. "Recommended App Bundles" 2x2 Collage Cards
+                if (homeSections.resolvedBundles.isNotEmpty()) {
+                    item(key = "sec_bundles_hdr") {
+                        ZenqGlassSectionHeader(
+                            title = "Recommended App Bundles",
+                            subtitle = "Curated starter packs from Orion-Data",
+                        )
+                    }
+                    item(key = "sec_bundles_row") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            items(homeSections.resolvedBundles, key = { "bun_${it.first.id}" }) { pair ->
+                                CuratedBundleCollageCard(
+                                    bundle = pair.first,
+                                    apps = pair.second,
+                                    onClick = { selectedBundleForSheet = pair },
+                                )
+                            }
+                        }
                     }
                 }
             }
-            is LoadState.Error -> {
-                item {
-                    EmptyOrErrorState(
-                        title = "Couldn't load catalogue",
-                        message = storeState.message,
-                        actionLabel = "Retry",
-                        onAction = onRefresh,
-                        isError = true,
+
+            // 4. All Apps / Filtered Catalogue Header
+            item(key = "sec_catalogue_hdr") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (selectedCategory == "All") "All Apps" else selectedCategory,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "${filteredApps.size} listings • ${sortOption.label}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    ZenqGlassFilterPill(
+                        label = "Sort & Filter",
+                        selected = selectedForge != null || sortOption != SortOption.RELEVANCE,
+                        onClick = { showSortFilterDialog = true },
+                        leadingIcon = Icons.Rounded.Sort,
+                        modifier = Modifier.testTag("sort_filter_button"),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    ZenqGlassCircleButton(
+                        onClick = onToggleGridView,
+                        contentDescription = if (isGridView) "Switch to list view" else "Switch to grid view",
+                        icon = if (isGridView) Icons.Rounded.ViewAgenda else Icons.Rounded.GridView,
+                        visualSize = 40.dp,
+                        modifier = Modifier.testTag("layout_toggle_button"),
                     )
                 }
             }
-            is LoadState.Success -> {
-                if (filteredApps.isEmpty()) {
+
+            // 5. Main Catalogue Body
+            when (storeState) {
+                is LoadState.Loading -> {
+                    items(5) {
+                        Box(Modifier.padding(horizontal = 16.dp)) {
+                            SkeletonAppCard()
+                        }
+                    }
+                }
+                is LoadState.Error -> {
                     item {
                         EmptyOrErrorState(
-                            title = "No matching apps",
-                            message = "Try another category or clear your filters.",
-                            actionLabel = "Show All",
-                            onAction = { onSelectCategory("All") },
+                            title = "Couldn't load catalogue",
+                            message = storeState.message,
+                            actionLabel = "Retry",
+                            onAction = onRefresh,
+                            isError = true,
                         )
                     }
-                } else if (isGridView) {
-                    items(gridRows, key = { row -> row.joinToString("_") { it.id } }) { pair ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            pair.forEach { app ->
-                                val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
-                                val status = ZenqViewModel.computeCardActionStatus(
-                                    app, installedByPackage, availableUpdates, downloads, resolvingAppIds, quickDownloadErrors,
-                                )
-                                AppGridCard(
+                }
+                is LoadState.Success -> {
+                    if (filteredApps.isEmpty()) {
+                        item {
+                            EmptyOrErrorState(
+                                title = "No matching apps",
+                                message = "Try another category or clear your filters.",
+                                actionLabel = "Show All",
+                                onAction = { onSelectCategory("All") },
+                            )
+                        }
+                    } else if (isGridView) {
+                        items(gridRows, key = { row -> row.joinToString("_") { it.id } }) { pair ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                pair.forEach { app ->
+                                    val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
+                                    val status = ZenqViewModel.computeCardActionStatus(
+                                        app, installedByPackage, availableUpdates, downloads, resolvingAppIds, quickDownloadErrors,
+                                    )
+                                    AppGridCard(
+                                        app = app,
+                                        isInstalled = inst != null,
+                                        installedVersion = inst?.versionName,
+                                        showSourceBadge = showSourceBadges,
+                                        actionStatus = status,
+                                        onActionClick = { onAppAction(app) },
+                                        onClick = { onOpenApp(app) },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    } else {
+                        itemsIndexed(filteredApps, key = { _, it -> it.id }) { idx, app ->
+                            val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
+                            val status = ZenqViewModel.computeCardActionStatus(
+                                app, installedByPackage, availableUpdates, downloads, resolvingAppIds, quickDownloadErrors,
+                            )
+                            Box(Modifier.padding(horizontal = 16.dp)) {
+                                AppListCard(
                                     app = app,
                                     isInstalled = inst != null,
                                     installedVersion = inst?.versionName,
                                     showSourceBadge = showSourceBadges,
+                                    entranceIndex = idx,
                                     actionStatus = status,
                                     onActionClick = { onAppAction(app) },
                                     onClick = { onOpenApp(app) },
-                                    modifier = Modifier.weight(1f),
                                 )
                             }
-                            if (pair.size == 1) Spacer(Modifier.weight(1f))
-                        }
-                    }
-                } else {
-                    itemsIndexed(filteredApps, key = { _, it -> it.id }) { idx, app ->
-                        val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
-                        val status = ZenqViewModel.computeCardActionStatus(
-                            app, installedByPackage, availableUpdates, downloads, resolvingAppIds, quickDownloadErrors,
-                        )
-                        Box(Modifier.padding(horizontal = 16.dp)) {
-                            AppListCard(
-                                app = app,
-                                isInstalled = inst != null,
-                                installedVersion = inst?.versionName,
-                                showSourceBadge = showSourceBadges,
-                                entranceIndex = idx,
-                                actionStatus = status,
-                                onActionClick = { onAppAction(app) },
-                                onClick = { onOpenApp(app) },
-                            )
                         }
                     }
                 }
+            }
+        }
+
+        // Floating Liquid Glass Action Orbs (Scroll-to-top + Gemini AI Sparkle)
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 16.dp, bottom = 92.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            AnimatedVisibility(
+                visible = showScrollToTop,
+                enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.75f),
+                exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.75f),
+            ) {
+                ZenqGlassCircleButton(
+                    onClick = {
+                        coroutineScope.launch { listState.animateScrollToItem(0) }
+                    },
+                    contentDescription = "Scroll to top",
+                    icon = Icons.Rounded.KeyboardArrowUp,
+                    visualSize = 44.dp,
+                    modifier = Modifier.testTag("home_scroll_top_fab"),
+                )
+            }
+
+            // Glowing Liquid Glass AI Sparkle Orb
+            val aiInteraction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(50.dp)
+                    .zenqPressScale(aiInteraction, pressedScale = 0.90f)
+                    .zenqLiquidGlass(
+                        shape = CircleShape,
+                        tint = MaterialTheme.colorScheme.primaryContainer,
+                        accentRim = MaterialTheme.colorScheme.primary,
+                    )
+                    .clickable(
+                        interactionSource = aiInteraction,
+                        indication = androidx.compose.material3.ripple(),
+                        onClick = onOpenAi,
+                    )
+                    .testTag("home_ai_button"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = "Ask Gemini AI",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp),
+                )
             }
         }
     }
@@ -723,6 +882,510 @@ fun HomeScreen(
             },
             onDismiss = { showSortFilterDialog = false },
         )
+    }
+
+    selectedBundleForSheet?.let { (bundle, bundleApps) ->
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { selectedBundleForSheet = null },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = bundle.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        if (bundle.description.isNotBlank()) {
+                            Text(
+                                text = bundle.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (bundle.badge.isNotBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(999.dp),
+                        ) {
+                            Text(
+                                text = bundle.badge,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+                bundleApps.forEach { app ->
+                    val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
+                    val status = ZenqViewModel.computeCardActionStatus(
+                        app, installedByPackage, availableUpdates, downloads, resolvingAppIds, quickDownloadErrors,
+                    )
+                    AppListCard(
+                        app = app,
+                        isInstalled = inst != null,
+                        installedVersion = inst?.versionName,
+                        showSourceBadge = showSourceBadges,
+                        actionStatus = status,
+                        onActionClick = { onAppAction(app) },
+                        onClick = {
+                            selectedBundleForSheet = null
+                            onOpenApp(app)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroSpotlightPager(
+    apps: List<StoreApp>,
+    installedByPackage: Map<String, InstalledAppInfo>,
+    onOpenApp: (StoreApp) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val pagerState = rememberPagerState(pageCount = { apps.size })
+    val mode = LocalAnimationMode.current
+
+    // Gentle auto-advance only in FULL animation mode while user isn't interacting
+    LaunchedEffect(apps.size, mode, pagerState.isScrollInProgress) {
+        if (mode == AnimationMode.FULL && apps.size > 1 && !pagerState.isScrollInProgress) {
+            while (true) {
+                delay(4800L)
+                if (!pagerState.isScrollInProgress) {
+                    val next = (pagerState.currentPage + 1) % apps.size
+                    pagerState.animateScrollToPage(
+                        page = next,
+                        animationSpec = ZenqMotionTokens.spatialSpring(),
+                    )
+                }
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            pageSpacing = 12.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) { page ->
+            val app = apps[page]
+            val palette = remember(app.category) { ZenqIconEngine.categoryPalette(app.category) }
+            val isInstalled = app.packageName.isNotBlank() && installedByPackage.containsKey(app.packageName)
+            val heroShot = remember(app.screenshots) {
+                app.screenshots.firstOrNull()?.let { ZenqIconEngine.normalizeIconUrl(it) }?.takeIf { it.isNotBlank() }
+            }
+            val interactionSource = remember { MutableInteractionSource() }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(188.dp)
+                    .zenqPressScale(interactionSource, pressedScale = 0.985f)
+                    .zenqLiquidGlass(
+                        shape = RoundedCornerShape(26.dp),
+                        tint = palette.top.copy(alpha = 0.42f),
+                        accentRim = palette.content,
+                    )
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = androidx.compose.material3.ripple(),
+                        onClick = { onOpenApp(app) },
+                    ),
+            ) {
+                // Soft ambient gradient glow inside hero card
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    palette.top.copy(alpha = 0.22f),
+                                    palette.bottom.copy(alpha = 0.34f),
+                                )
+                            )
+                        )
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = 18.dp, top = 16.dp, bottom = 16.dp, end = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            ZenqAppIcon(
+                                iconUrl = app.iconUrl,
+                                appName = app.name,
+                                category = app.category,
+                                repoUrl = app.repoUrl,
+                                githubRepo = app.githubRepo,
+                                gitlabRepo = app.gitlabRepo,
+                                codebergRepo = app.codebergRepo,
+                                size = 54.dp,
+                                cornerRadius = 16.dp,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = app.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    if (isInstalled) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Verified,
+                                            contentDescription = "Installed",
+                                            tint = StatusSafe,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "${app.author} • ${app.category}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = app.description.ifBlank { "Curated open-source Android app" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.80f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            ForgeBadge(app.primaryForge)
+                            app.stars?.takeIf { it > 0 }?.let { stars ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.80f),
+                                    shape = RoundedCornerShape(8.dp),
+                                ) {
+                                    Text(
+                                        text = "★ ${OrionCatalogProcessor.formatCompactCount(stars.toLong())}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Tilted screenshot / visual mockup card on the right
+                    Box(
+                        modifier = Modifier
+                            .width(96.dp)
+                            .height(150.dp)
+                            .graphicsLayer {
+                                rotationZ = 7f
+                                translationY = 4f
+                            }
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .border(
+                                width = 1.dp,
+                                color = Color.White.copy(alpha = 0.35f),
+                                shape = RoundedCornerShape(16.dp),
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (heroShot != null) {
+                            AsyncImage(
+                                model = heroShot,
+                                contentDescription = "${app.name} preview",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Brush.verticalGradient(listOf(palette.top, palette.bottom))),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                ZenqAppIcon(
+                                    iconUrl = app.iconUrl,
+                                    appName = app.name,
+                                    category = app.category,
+                                    repoUrl = app.repoUrl,
+                                    githubRepo = app.githubRepo,
+                                    gitlabRepo = app.gitlabRepo,
+                                    codebergRepo = app.codebergRepo,
+                                    size = 56.dp,
+                                    cornerRadius = 16.dp,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Animated capsule dot indicators
+        if (apps.size > 1) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                repeat(apps.size) { index ->
+                    val isSelected = pagerState.currentPage == index
+                    val width by animateDpAsState(
+                        targetValue = if (isSelected) 20.dp else 7.dp,
+                        animationSpec = ZenqMotionTokens.spatialSpring(),
+                        label = "hero_dot_width",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 3.dp)
+                            .height(7.dp)
+                            .width(width)
+                            .clip(CircleShape)
+                            .background(
+                                if (isSelected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.32f)
+                            )
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecommendedPastelCard(
+    app: StoreApp,
+    isInstalled: Boolean,
+    entranceIndex: Int,
+    onClick: () -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val palette = remember(app.category) { ZenqIconEngine.categoryPalette(app.category) }
+    val shape = RoundedCornerShape(24.dp)
+
+    Box(
+        modifier = Modifier
+            .width(148.dp)
+            .height(172.dp)
+            .zenqStaggerEntrance(entranceIndex)
+            .zenqPressScale(interactionSource, pressedScale = 0.95f)
+            .zenqLiquidGlass(
+                shape = shape,
+                tint = palette.top.copy(alpha = 0.55f),
+                accentRim = palette.content,
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick,
+            ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center,
+            ) {
+                ZenqAppIcon(
+                    iconUrl = app.iconUrl,
+                    appName = app.name,
+                    category = app.category,
+                    repoUrl = app.repoUrl,
+                    githubRepo = app.githubRepo,
+                    gitlabRepo = app.gitlabRepo,
+                    codebergRepo = app.codebergRepo,
+                    size = 74.dp,
+                    cornerRadius = 22.dp,
+                )
+                if (isInstalled) {
+                    Surface(
+                        shape = CircleShape,
+                        color = StatusSafe,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(20.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Verified,
+                                contentDescription = "Installed",
+                                tint = Color.White,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Column {
+                Text(
+                    text = app.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = app.category.ifBlank { app.author },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RankedAppColumnsPager(
+    apps: List<StoreApp>,
+    installedByPackage: Map<String, InstalledAppInfo>,
+    availableUpdates: List<UpdateEntry>,
+    downloads: List<DownloadTask>,
+    resolvingAppIds: Set<String>,
+    quickDownloadErrors: Map<String, String>,
+    onOpenApp: (StoreApp) -> Unit,
+    onAppAction: (StoreApp) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val columns = remember(apps) { apps.chunked(3) }
+    val pagerState = rememberPagerState(pageCount = { columns.size })
+
+    HorizontalPager(
+        state = pagerState,
+        pageSize = PageSize.Fixed(316.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        pageSpacing = 12.dp,
+        modifier = modifier.fillMaxWidth(),
+    ) { pageIndex ->
+        val columnApps = columns[pageIndex]
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .zenqLiquidGlass(shape = RoundedCornerShape(22.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            columnApps.forEachIndexed { rowIdx, app ->
+                val rank = pageIndex * 3 + rowIdx + 1
+                val status = ZenqViewModel.computeCardActionStatus(
+                    app, installedByPackage, availableUpdates, downloads, resolvingAppIds, quickDownloadErrors,
+                )
+                val rowInteraction = remember { MutableInteractionSource() }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(
+                            interactionSource = rowInteraction,
+                            indication = androidx.compose.material3.ripple(),
+                            onClick = { onOpenApp(app) },
+                        )
+                        .padding(vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = rank.toString(),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (rank <= 3) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.width(20.dp),
+                    )
+                    ZenqAppIcon(
+                        iconUrl = app.iconUrl,
+                        appName = app.name,
+                        category = app.category,
+                        repoUrl = app.repoUrl,
+                        githubRepo = app.githubRepo,
+                        gitlabRepo = app.gitlabRepo,
+                        codebergRepo = app.codebergRepo,
+                        size = 48.dp,
+                        cornerRadius = 14.dp,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = app.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val stars = app.stars?.takeIf { it > 0 }?.let {
+                            " • ★ ${OrionCatalogProcessor.formatCompactCount(it.toLong())}"
+                        } ?: ""
+                        Text(
+                            text = "${app.category}$stars",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    CardActionButton(
+                        appId = app.id,
+                        status = status,
+                        onClick = { onAppAction(app) },
+                        compact = true,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -750,27 +1413,40 @@ private fun BrowseCategoryCard(
         "Health" -> Color(0xFFEF5350) to Icons.Rounded.Favorite
         else -> MaterialTheme.colorScheme.primary to Icons.Rounded.Build
     }
-    Surface(
-        onClick = onClick,
-        interactionSource = interactionSource,
+    Box(
         modifier = Modifier
-            .width(126.dp)
+            .width(114.dp)
             .zenqPressScale(interactionSource, pressedScale = 0.95f)
+            .zenqLiquidGlass(
+                shape = RoundedCornerShape(20.dp),
+                tint = accent.copy(alpha = 0.16f),
+                accentRim = accent,
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick,
+            )
             .testTag("browse_cat_${category.lowercase()}"),
-        shape = RoundedCornerShape(18.dp),
-        color = accent.copy(alpha = 0.14f),
-        border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = accent,
-                modifier = Modifier.size(22.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(accent.copy(alpha = 0.22f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
             Text(
                 text = category,
                 style = MaterialTheme.typography.titleSmall,
@@ -789,227 +1465,104 @@ private fun BrowseCategoryCard(
 }
 
 @Composable
-private fun FeaturedAppCard(
-    app: StoreApp,
-    showSourceBadge: Boolean,
-    installedVersion: String? = null,
-    actionStatus: CardActionStatus = CardActionStatus.DownloadLatest,
-    entranceIndex: Int = 99,
+private fun CuratedBundleCollageCard(
+    bundle: CuratedBundle,
+    apps: List<StoreApp>,
     onClick: () -> Unit,
-    onActionClick: () -> Unit = {},
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    Card(
+    Box(
         modifier = Modifier
-            .width(254.dp)
-            .zenqStaggerEntrance(entranceIndex)
-            .zenqPressScale(interactionSource)
+            .width(168.dp)
+            .zenqPressScale(interactionSource, pressedScale = 0.96f)
+            .zenqLiquidGlass(shape = RoundedCornerShape(22.dp))
             .clickable(
                 interactionSource = interactionSource,
                 indication = androidx.compose.material3.ripple(),
                 onClick = onClick,
             ),
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
-        ),
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.65f))
+                    .padding(8.dp),
             ) {
-                ZenqAppIcon(
-                    iconUrl = app.iconUrl,
-                    appName = app.name,
-                    category = app.category,
-                    repoUrl = app.repoUrl,
-                    githubRepo = app.githubRepo,
-                    gitlabRepo = app.gitlabRepo,
-                    codebergRepo = app.codebergRepo,
-                    size = 48.dp,
-                    cornerRadius = 14.dp,
-                )
-                Column(modifier = Modifier.weight(1f)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                     ) {
-                        Text(
-                            text = app.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        if (installedVersion != null) {
-                            Icon(
-                                imageVector = Icons.Rounded.Verified,
-                                contentDescription = "Installed",
-                                tint = StatusSafe,
-                                modifier = Modifier.size(14.dp),
+                        apps.take(2).forEach { app ->
+                            ZenqAppIcon(
+                                iconUrl = app.iconUrl,
+                                appName = app.name,
+                                category = app.category,
+                                repoUrl = app.repoUrl,
+                                githubRepo = app.githubRepo,
+                                gitlabRepo = app.gitlabRepo,
+                                codebergRepo = app.codebergRepo,
+                                size = 48.dp,
+                                cornerRadius = 12.dp,
                             )
                         }
                     }
-                    Text(
-                        text = app.author,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = app.description.ifBlank { "Featured open-source listing" },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    val starText = OrionCatalogProcessor.formatCompactCount((app.stars ?: 0).toLong())
-                    val dlText = OrionCatalogProcessor.formatCompactCount(app.downloadCount ?: 0L)
-                    if (starText.isNotEmpty()) {
+                    if (apps.size > 2) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Star,
-                                contentDescription = null,
-                                tint = StatusWarn,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                text = starText,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            apps.drop(2).take(2).forEach { app ->
+                                ZenqAppIcon(
+                                    iconUrl = app.iconUrl,
+                                    appName = app.name,
+                                    category = app.category,
+                                    repoUrl = app.repoUrl,
+                                    githubRepo = app.githubRepo,
+                                    gitlabRepo = app.gitlabRepo,
+                                    codebergRepo = app.codebergRepo,
+                                    size = 48.dp,
+                                    cornerRadius = 12.dp,
+                                )
+                            }
                         }
-                    }
-                    if (dlText.isNotEmpty()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Download,
-                                contentDescription = null,
-                                tint = StatusInfo,
-                                modifier = Modifier.size(13.dp),
-                            )
-                            Text(
-                                text = dlText,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    if (starText.isEmpty() && dlText.isEmpty()) {
-                        Text(
-                            text = app.category,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
                     }
                 }
-                if (showSourceBadge) ForgeBadge(app.primaryForge)
-            }
-            Spacer(Modifier.height(10.dp))
-            CardActionButton(
-                appId = app.id,
-                status = actionStatus,
-                onClick = onActionClick,
-                compact = false,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-    }
-}
-
-@Composable
-private fun CuratedBundleCard(
-    bundle: CuratedBundle,
-    apps: List<StoreApp>,
-    onOpenApp: (StoreApp) -> Unit,
-) {
-    Card(
-        modifier = Modifier.width(268.dp),
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-        ),
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = bundle.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
                 if (bundle.badge.isNotBlank()) {
                     Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.align(Alignment.TopEnd),
                     ) {
                         Text(
                             text = bundle.badge,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                         )
                     }
                 }
             }
-            if (bundle.description.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
+
+            Column {
                 Text(
-                    text = bundle.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    text = bundle.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                apps.take(4).forEach { app ->
-                    Box(modifier = Modifier.clickable { onOpenApp(app) }) {
-                        ZenqAppIcon(
-                            iconUrl = app.iconUrl,
-                            appName = app.name,
-                            category = app.category,
-                            repoUrl = app.repoUrl,
-                            githubRepo = app.githubRepo,
-                            gitlabRepo = app.gitlabRepo,
-                            codebergRepo = app.codebergRepo,
-                            size = 44.dp,
-                            cornerRadius = 12.dp,
-                        )
-                    }
-                }
+                Text(
+                    text = "${apps.size} apps",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

@@ -16,17 +16,21 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -52,6 +56,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -61,6 +66,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -107,11 +113,14 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import com.example.ui.components.ZenqAppIcon
+import com.example.ui.components.ZenqGlassCircleButton
 import com.example.ui.components.ForgeBadge
 import com.example.ui.components.SubScreenTopBar
+import com.example.ui.components.zenqLiquidGlass
 import com.example.ui.icons.ZenqIconEngine
 import com.example.ui.motion.ZenqAnimatedFavoriteButton
 import com.example.ui.motion.ZenqAnimatedProgressBar
+import com.example.ui.motion.ZenqFloatingOrbs
 import com.example.ui.motion.ZenqLottieOrFallback
 import com.example.ui.theme.StatusDanger
 import com.example.ui.theme.StatusInfo
@@ -181,52 +190,74 @@ fun AppDetailScreen(
         onRecheckDependencies()
     }
 
-    Column(
+    val resolvedLatest = (activeRelease as? LoadState.Success)?.data
+    val stickyAllVersions = remember(resolvedLatest) {
+        if (resolvedLatest != null) listOf(resolvedLatest) + resolvedLatest.alternateVersions else emptyList()
+    }
+    val stickyRel = stickyAllVersions.firstOrNull { it.version == selectedVersion } ?: resolvedLatest
+    val stickyChosenAsset = remember(stickyRel, selectedAssetUrl, lockedVariant) {
+        stickyRel?.assets?.let { assets ->
+            assets.firstOrNull { it.downloadUrl == selectedAssetUrl }
+                ?: assets.firstOrNull { lockedVariant != null && it.name.contains(lockedVariant, true) }
+                ?: assets.firstOrNull()
+        }
+    }
+    val stickyHasUpdate = installedInfo != null && stickyRel != null &&
+        VersionUtils.isUpdateAvailable(installedInfo.versionName, stickyRel.version)
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .testTag("app_detail_screen"),
     ) {
-        SubScreenTopBar(
-            title = app.name,
-            subtitle = "${app.author} • ${app.platform}",
-            onBack = onBack,
-            actions = {
-                ZenqAnimatedFavoriteButton(
-                    isFavorite = isFavorite,
-                    activeIcon = Icons.Rounded.Favorite,
-                    inactiveIcon = Icons.Rounded.FavoriteBorder,
-                    activeTint = StatusDanger,
-                    contentDescription = if (isFavorite) "Remove favorite" else "Add favorite",
-                    onClick = onToggleFavorite,
-                    modifier = Modifier.testTag("detail_favorite_button"),
-                )
-                if (app.repoUrl.isNotBlank()) {
-                    IconButton(onClick = {
-                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(app.repoUrl))) }
-                    }) {
-                        Icon(Icons.Rounded.OpenInBrowser, contentDescription = "Open repository")
-                    }
-                }
-            },
+        ZenqFloatingOrbs(
+            primaryColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
+            secondaryColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(240.dp)
+                .align(Alignment.TopCenter),
         )
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            // 1. Orion 2.0 Hero App Header Card
-            item {
-                Card(
-                    shape = RoundedCornerShape(26.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                    ),
-                ) {
-                    Column(modifier = Modifier.padding(18.dp)) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            SubScreenTopBar(
+                title = app.name,
+                subtitle = "${app.author} • ${app.platform}",
+                onBack = onBack,
+                actions = {
+                    ZenqAnimatedFavoriteButton(
+                        isFavorite = isFavorite,
+                        activeIcon = Icons.Rounded.Favorite,
+                        inactiveIcon = Icons.Rounded.FavoriteBorder,
+                        activeTint = StatusDanger,
+                        contentDescription = if (isFavorite) "Remove favorite" else "Add favorite",
+                        onClick = onToggleFavorite,
+                        modifier = Modifier.testTag("detail_favorite_button"),
+                    )
+                    if (app.repoUrl.isNotBlank()) {
+                        IconButton(onClick = {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(app.repoUrl))) }
+                        }) {
+                            Icon(Icons.Rounded.OpenInBrowser, contentDescription = "Open repository")
+                        }
+                    }
+                },
+            )
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                // 1. Liquid Glass Hero App Header Card + 4-Column Metric Bar
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .zenqLiquidGlass(shape = RoundedCornerShape(26.dp)),
+                    ) {
+                        Column(modifier = Modifier.padding(18.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             ZenqAppIcon(
                                 iconUrl = app.iconUrl,
@@ -348,6 +379,34 @@ fun AppDetailScreen(
                                     }
                                 }
                             }
+                        }
+                        // 4-Column Metric Bar (Version | Size | Platform | Stars or License)
+                        Spacer(Modifier.height(14.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f))
+                        Spacer(Modifier.height(12.dp))
+                        val verValue = stickyRel?.version?.let { "v$it" }
+                            ?: installedInfo?.versionName?.takeIf { it.isNotBlank() }?.let { "v$it" }
+                            ?: "Latest"
+                        val sizeValue = stickyChosenAsset?.sizeBytes?.takeIf { it > 0L }?.let { VersionUtils.formatBytes(it) }
+                            ?: app.sizeLabel.ifBlank { "Auto" }
+                        val starsOrLicense = (app.stars ?: 0).takeIf { it > 0 }?.let {
+                            "★ ${OrionCatalogProcessor.formatCompactCount(it.toLong())}"
+                        } ?: app.license.ifBlank { app.primaryForge.label }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            DetailMetricCell(label = "Version", value = verValue, modifier = Modifier.weight(1f))
+                            VerticalDivider(modifier = Modifier.height(28.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f))
+                            DetailMetricCell(label = "Size", value = sizeValue, modifier = Modifier.weight(1f))
+                            VerticalDivider(modifier = Modifier.height(28.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f))
+                            DetailMetricCell(label = "Platform", value = app.platform, modifier = Modifier.weight(1f))
+                            VerticalDivider(modifier = Modifier.height(28.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f))
+                            DetailMetricCell(
+                                label = if ((app.stars ?: 0) > 0) "Stars" else "Source",
+                                value = starsOrLicense,
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
                 }
@@ -690,14 +749,46 @@ fun AppDetailScreen(
                                 }
 
                                 if (rel.changelog.isNotBlank()) {
+                                    var changelogExpanded by remember(app.id, rel.version) { mutableStateOf(false) }
                                     Spacer(Modifier.height(14.dp))
-                                    Text("Changelog", style = MaterialTheme.typography.titleSmall)
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = rel.changelog,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    Surface(
+                                        onClick = { changelogExpanded = !changelogExpanded },
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .animateContentSize()
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    text = "What's new in v${rel.version}",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                                Icon(
+                                                    imageVector = if (changelogExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                    contentDescription = if (changelogExpanded) "Collapse changelog" else "Expand changelog",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                )
+                                            }
+                                            Spacer(Modifier.height(6.dp))
+                                            Text(
+                                                text = rel.changelog,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = if (changelogExpanded) Int.MAX_VALUE else 3,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -827,7 +918,115 @@ fun AppDetailScreen(
                 }
             }
 
-            item { Spacer(Modifier.height(48.dp)) }
+            item { Spacer(Modifier.height(24.dp)) }
+        }
+    }
+
+        // Sticky Floating Liquid Glass Bottom Action Dock
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .zenqLiquidGlass(shape = CircleShape)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            ZenqGlassCircleButton(
+                onClick = onAddToOrbit,
+                contentDescription = "Track in Orbit",
+                icon = Icons.Rounded.Hub,
+                visualSize = 46.dp,
+            )
+
+            val isDownloadingSticky = activeTaskForApp?.status == DownloadStatus.DOWNLOADING ||
+                activeTaskForApp?.status == DownloadStatus.QUEUED
+            val isCompletedSticky = activeTaskForApp?.status == DownloadStatus.COMPLETED
+            val primaryLabel = when {
+                isCompletedSticky -> "Install ${app.name}"
+                isDownloadingSticky && activeTaskForApp != null -> {
+                    val pct = if (activeTaskForApp.totalBytes > 0L) {
+                        " ${(activeTaskForApp.progress * 100).toInt()}%"
+                    } else "…"
+                    "Downloading$pct"
+                }
+                stickyHasUpdate && stickyRel != null -> "Update to v${stickyRel.version}"
+                installedInfo != null && stickyRel == null -> "Open"
+                installedInfo != null && !stickyHasUpdate -> "Open"
+                stickyRel != null && stickyChosenAsset != null -> {
+                    val sz = if (stickyChosenAsset.sizeBytes > 0L) " • ${VersionUtils.formatBytes(stickyChosenAsset.sizeBytes)}" else ""
+                    "Download v${stickyRel.version}$sz"
+                }
+                activeRelease is LoadState.Error -> "Retry Lookup"
+                else -> "Resolving Release…"
+            }
+            val primaryBg = when {
+                isCompletedSticky -> StatusSafe
+                stickyHasUpdate -> StatusWarn
+                else -> MaterialTheme.colorScheme.primary
+            }
+            val canTapSticky = when {
+                isCompletedSticky -> true
+                isDownloadingSticky -> false
+                stickyHasUpdate && stickyChosenAsset != null && stickyRel != null -> true
+                installedInfo != null && !stickyHasUpdate -> true
+                stickyRel != null && stickyChosenAsset != null -> true
+                activeRelease is LoadState.Error -> true
+                else -> false
+            }
+
+            Button(
+                onClick = {
+                    when {
+                        isCompletedSticky && activeTaskForApp != null -> onInstallDownload(activeTaskForApp)
+                        stickyHasUpdate && stickyChosenAsset != null && stickyRel != null -> {
+                            if (missingRequiredDeps.isNotEmpty()) {
+                                pendingDownloadWarning = stickyChosenAsset to stickyRel.version
+                            } else {
+                                onDownloadAsset(stickyChosenAsset, stickyRel.version)
+                            }
+                        }
+                        installedInfo != null && !stickyHasUpdate -> onLaunchInstalled(installedInfo.packageName)
+                        stickyChosenAsset != null && stickyRel != null -> {
+                            if (missingRequiredDeps.isNotEmpty()) {
+                                pendingDownloadWarning = stickyChosenAsset to stickyRel.version
+                            } else {
+                                onDownloadAsset(stickyChosenAsset, stickyRel.version)
+                            }
+                        }
+                        activeRelease is LoadState.Error -> onLoadRelease(selectedForge)
+                    }
+                },
+                enabled = canTapSticky,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(containerColor = primaryBg),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("detail_sticky_action_button"),
+            ) {
+                when {
+                    isDownloadingSticky -> {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    }
+                    isCompletedSticky -> Icon(Icons.Rounded.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
+                    installedInfo != null && !stickyHasUpdate -> Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                    else -> Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = primaryLabel,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         }
     }
 
@@ -1279,6 +1478,34 @@ private fun InlineDownloadStatusPanel(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DetailMetricCell(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.padding(horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
     }
 }
 

@@ -1204,3 +1204,275 @@ fun CreatorBrandingCard(
     }
 }
 
+/**
+ * Liquid Glass container modifier with frosted translucent vertical gradient fill
+ * and specular top-to-bottom highlight rim that adapts seamlessly to Light, Dark, Dusk & OLED themes.
+ */
+@Composable
+fun Modifier.zenqLiquidGlass(
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(22.dp),
+    tint: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    accentRim: Color = MaterialTheme.colorScheme.primary,
+    alphaTop: Float = 0.82f,
+    alphaBottom: Float = 0.62f,
+    borderWidth: Dp = 1.dp,
+): Modifier {
+    val isLight = (0.299f * MaterialTheme.colorScheme.background.red +
+        0.587f * MaterialTheme.colorScheme.background.green +
+        0.114f * MaterialTheme.colorScheme.background.blue) > 0.5f
+    val fillBrush = Brush.verticalGradient(
+        colors = listOf(
+            tint.copy(alpha = if (isLight) 0.90f else alphaTop),
+            MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (isLight) 0.78f else alphaBottom),
+        )
+    )
+    val rimBrush = Brush.linearGradient(
+        colors = listOf(
+            Color.White.copy(alpha = if (isLight) 0.72f else 0.22f),
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f),
+            accentRim.copy(alpha = 0.22f),
+        )
+    )
+    return this
+        .clip(shape)
+        .background(fillBrush, shape)
+        .border(borderWidth, rimBrush, shape)
+}
+
+/**
+ * Compact circular Liquid Glass icon button with guaranteed 48.dp touch target.
+ */
+@Composable
+fun ZenqGlassCircleButton(
+    onClick: () -> Unit,
+    contentDescription: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    visualSize: Dp = 40.dp,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+    containerTint: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .size(visualSize)
+            .zenqPressScale(interactionSource, pressedScale = 0.90f)
+            .zenqLiquidGlass(shape = CircleShape, tint = containerTint)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(bounded = true),
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(19.dp),
+        )
+    }
+}
+
+/**
+ * Compact section header with optional circular Liquid Glass arrow action button matching modern store feeds.
+ */
+@Composable
+fun ZenqGlassSectionHeader(
+    title: String,
+    subtitle: String? = null,
+    onActionClick: (() -> Unit)? = null,
+    actionContentDescription: String = "See all $title",
+    actionIcon: ImageVector? = null,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (onActionClick != null && actionIcon != null) {
+            ZenqGlassCircleButton(
+                onClick = onActionClick,
+                contentDescription = actionContentDescription,
+                icon = actionIcon,
+                visualSize = 36.dp,
+            )
+        }
+    }
+}
+
+/**
+ * Compact vertical app icon tile used inside horizontal "New & Updated" and "Top in <Category>" strips.
+ */
+@Composable
+fun ZenqAppSquareTile(
+    app: StoreApp,
+    isInstalled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tileWidth: Dp = 84.dp,
+    iconSize: Dp = 68.dp,
+    showCategory: Boolean = true,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Column(
+        modifier = modifier
+            .width(tileWidth)
+            .clip(RoundedCornerShape(18.dp))
+            .zenqPressScale(interactionSource, pressedScale = 0.94f)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick,
+            )
+            .padding(2.dp),
+        horizontalAlignment = Alignment.Start,
+    ) {
+        Box {
+            ZenqAppIcon(
+                iconUrl = app.iconUrl,
+                appName = app.name,
+                category = app.category,
+                repoUrl = app.repoUrl,
+                githubRepo = app.githubRepo,
+                gitlabRepo = app.gitlabRepo,
+                codebergRepo = app.codebergRepo,
+                size = iconSize,
+                cornerRadius = 18.dp,
+            )
+            if (isInstalled) {
+                Surface(
+                    shape = CircleShape,
+                    color = StatusSafe,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(3.dp)
+                        .size(18.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Verified,
+                            contentDescription = "Installed",
+                            tint = Color.White,
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = app.name,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (showCategory) {
+            Text(
+                text = app.category.ifBlank { app.author },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * Sleek compact Liquid Glass filter pill (48.dp touch-safe) for single-row filter toolbars.
+ */
+@Composable
+fun ZenqGlassFilterPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null,
+    trailingIcon: ImageVector? = null,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(999.dp)
+    val bgTint = if (selected) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
+    }
+    val fg = if (selected) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val borderColor = if (selected) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.48f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+    }
+    Surface(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = shape,
+        color = bgTint,
+        border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .zenqPressScale(interactionSource, pressedScale = 0.95f),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(15.dp),
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (trailingIcon != null) {
+                Icon(
+                    imageVector = trailingIcon,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(15.dp),
+                )
+            }
+        }
+    }
+}
+
+

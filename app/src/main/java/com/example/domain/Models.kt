@@ -25,6 +25,7 @@ data class HomeDiscoverySections(
     val resolvedBundles: List<Pair<CuratedBundle, List<StoreApp>>> = emptyList(),
     val newArrivals: List<StoreApp> = emptyList(),
     val hiddenGems: List<StoreApp> = emptyList(),
+    val topByCategory: List<Pair<String, List<StoreApp>>> = emptyList(),
 )
 
 enum class PalettePreset(val label: String, val orionId: String) {

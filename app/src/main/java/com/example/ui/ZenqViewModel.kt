@@ -448,6 +448,12 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         val newArrivals = platformApps.asReversed().take(10)
         val topIds = mostStarred.take(12).map { it.id }.toSet()
         val hiddenGems = mostStarred.asReversed().filter { it.id !in topIds }.take(10)
+        val groupedByCat = platformApps.groupBy { OrionCatalogProcessor.canonicalCategory(it.category) }
+        val topByCategory = orderedCats.mapNotNull { (cat, _) ->
+            val list = groupedByCat[cat].orEmpty()
+            if (list.size < 4) null
+            else cat to list.sortedByDescending { (it.stars ?: 0).toLong() * 10L + (it.downloadCount ?: 0L) }.take(10)
+        }.take(8)
 
         HomeDiscoverySections(
             spotlight = spotlight,
@@ -457,6 +463,7 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
             resolvedBundles = resolvedBundles,
             newArrivals = newArrivals,
             hiddenGems = if (hiddenGems.size >= 6) hiddenGems else emptyList(),
+            topByCategory = topByCategory,
         )
     }.distinctUntilChanged().flowOn(Dispatchers.Default).stateIn(
         viewModelScope,
