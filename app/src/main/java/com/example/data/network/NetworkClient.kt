@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.Cache
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -24,14 +26,23 @@ class NetworkClient(
 ) {
     private val cacheDir = File(context.cacheDir, "zenq_http_cache")
     private val cache = Cache(cacheDir, 24L * 1024L * 1024L)
+    private val sharedConnectionPool = ConnectionPool(12, 5, TimeUnit.MINUTES)
+
+    private fun buildDispatcher(maxPerHost: Int = 12): Dispatcher = Dispatcher().apply {
+        maxRequests = 64
+        maxRequestsPerHost = maxPerHost
+    }
 
     val httpClient: OkHttpClient = OkHttpClient.Builder()
         .cache(cache)
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .writeTimeout(25, TimeUnit.SECONDS)
+        .dispatcher(buildDispatcher(maxPerHost = 12))
+        .connectionPool(sharedConnectionPool)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(18, TimeUnit.SECONDS)
+        .writeTimeout(18, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
+        .retryOnConnectionFailure(true)
         .apply {
             if (extraInterceptor != null) addInterceptor(extraInterceptor)
         }
@@ -43,12 +54,16 @@ class NetworkClient(
         }
         .build()
 
-    // Dedicated client without HTTP caching for active APK streaming/Range resume
+    // Dedicated client without HTTP caching for high-throughput APK streaming & Range resume
     val downloadClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .dispatcher(buildDispatcher(maxPerHost = 12))
+        .connectionPool(sharedConnectionPool)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .writeTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
+        .retryOnConnectionFailure(true)
         .apply {
             if (extraInterceptor != null) addInterceptor(extraInterceptor)
         }
@@ -104,7 +119,7 @@ class NetworkClient(
                 lastException = e
                 if (e.message?.contains("rate limit", ignoreCase = true) == true) throw e
                 if (attempt < maxRetries) {
-                    delay(450L * (attempt + 1))
+                    delay(220L * (attempt + 1))
                 }
             }
         }

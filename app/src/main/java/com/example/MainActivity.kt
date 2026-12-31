@@ -415,7 +415,7 @@ private fun ZenqStoreApp(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                vm.refreshInstalledApps()
+                vm.refreshInstalledApps(force = false)
                 vm.refreshEnvironmentStatus()
                 vm.checkForUpdatesIfDue(force = false, notifyUser = true)
                 vm.checkStoreUpdate(force = false, notifyUser = true)
@@ -1099,15 +1099,11 @@ private fun ZenqStoreApp(
                         title = { Text("Installed Successfully") },
                         text = { Text("${state.appName} has been installed via Android PackageInstaller.") },
                         confirmButton = {
-                            Button(onClick = {
-                                vm.refreshInstalledApps()
-                                vm.dismissInstallState()
-                            }) { Text("Done") }
+                            Button(onClick = vm::dismissInstallState) { Text("Done") }
                         },
                         dismissButton = if (state.packageName.isNotBlank()) {
                             {
                                 TextButton(onClick = {
-                                    vm.refreshInstalledApps()
                                     vm.dismissInstallState()
                                     vm.launchInstalledApp(state.packageName)
                                 }) {

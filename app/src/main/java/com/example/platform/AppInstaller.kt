@@ -32,8 +32,8 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
-import java.util.zip.ZipInputStream
 
 object InstallStatusBus {
     private val _state = MutableStateFlow<InstallState>(InstallState.Idle)
@@ -352,7 +352,8 @@ class AppInstaller(private val context: Context) {
                 )
             )
 
-            var tempExtractDir: File? = null
+            var tempBaseFile: File? = null
+            var bundleZip: ZipFile? = null
             var createdSessionId: Int = -1
             val installer = context.packageManager.packageInstaller
             try {
@@ -367,50 +368,62 @@ class AppInstaller(private val context: Context) {
 
                 val lower = file.name.lowercase(Locale.US)
                 val isBundle = lower.endsWith(".apks") || lower.endsWith(".xapk") || lower.endsWith(".apkm") || lower.endsWith(".zip")
-                val apkFiles: List<File> = if (isBundle) {
-                    InstallStatusBus.emit(
-                        InstallState.Installing(
-                            packageName = packageName,
-                            appName = appName,
-                            message = "Extracting split APK bundle…",
-                            progress = 0.05f,
-                            stageLabel = "Extracting",
+
+                var archiveInfo: PackageInfo? = null
+                var verifiedPkgName = ""
+                var effectivePkgName = packageName
+                var totalBytes = file.length().coerceAtLeast(1L)
+                var selectedBundleEntries: List<ZipEntry> = emptyList()
+                var baseBundleEntry: ZipEntry? = null
+
+                if (isBundle) {
+                    val openedZip = ZipFile(file)
+                    bundleZip = openedZip
+                    selectedBundleEntries = selectCompatibleBundleEntries(openedZip)
+                    if (selectedBundleEntries.isEmpty()) {
+                        InstallStatusBus.emit(
+                            InstallState.Failed(
+                                packageName = packageName,
+                                reason = "No installable APK entries found inside bundle.",
+                                appName = appName,
+                                filePath = filePath,
+                                canTrySystemInstaller = false,
+                            )
                         )
-                    )
-                    tempExtractDir = File(context.cacheDir, "install_split_${System.currentTimeMillis()}").apply { mkdirs() }
-                    extractSplitApks(file, tempExtractDir, appName, packageName)
+                        return@withLock
+                    }
+                    baseBundleEntry = selectBaseEntry(selectedBundleEntries)
+                    val baseOut = File(context.cacheDir, "zenq_base_${System.currentTimeMillis()}.apk")
+                    tempBaseFile = baseOut
+                    openedZip.getInputStream(baseBundleEntry).use { ins ->
+                        FileOutputStream(baseOut).use { out ->
+                            ins.copyTo(out, bufferSize = 512 * 1024)
+                        }
+                    }
+                    archiveInfo = readPackageArchiveInfo(baseOut)
+                    val knownEntrySum = selectedBundleEntries.sumOf { entry ->
+                        if (entry === baseBundleEntry) baseOut.length()
+                        else entry.size.coerceAtLeast(0L)
+                    }
+                    totalBytes = if (selectedBundleEntries.all { it === baseBundleEntry || it.size >= 0L }) {
+                        knownEntrySum.coerceAtLeast(1L)
+                    } else {
+                        maxOf(baseOut.length(), file.length()).coerceAtLeast(1L)
+                    }
                 } else {
-                    listOf(file)
-                }
-
-                if (apkFiles.isEmpty()) {
-                    InstallStatusBus.emit(
-                        InstallState.Failed(
-                            packageName = packageName,
-                            reason = "No installable APK entries found inside bundle.",
-                            appName = appName,
-                            filePath = filePath,
-                            canTrySystemInstaller = false,
+                    archiveInfo = readPackageArchiveInfo(file)
+                    if (archiveInfo == null && !hasManifestEntry(file)) {
+                        InstallStatusBus.emit(
+                            InstallState.Failed(
+                                packageName = packageName,
+                                reason = "Downloaded APK is corrupt or incomplete (not a valid Android package). Please delete and re-download.",
+                                appName = appName,
+                                filePath = filePath,
+                                canTrySystemInstaller = false,
+                            )
                         )
-                    )
-                    return@withLock
-                }
-
-                // Inspect actual APK metadata so we NEVER pass a mismatched catalogue packageName
-                // to PackageInstaller.SessionParams.setAppPackageName() (which causes STATUS_FAILURE_INVALID).
-                val primaryApk = selectBaseApk(apkFiles)
-                val archiveInfo = readPackageArchiveInfo(primaryApk)
-                if (!isBundle && archiveInfo == null && !hasManifestEntry(primaryApk)) {
-                    InstallStatusBus.emit(
-                        InstallState.Failed(
-                            packageName = packageName,
-                            reason = "Downloaded APK is corrupt or incomplete (not a valid Android package). Please delete and re-download.",
-                            appName = appName,
-                            filePath = filePath,
-                            canTrySystemInstaller = false,
-                        )
-                    )
-                    return@withLock
+                        return@withLock
+                    }
                 }
 
                 if (archiveInfo != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -429,9 +442,8 @@ class AppInstaller(private val context: Context) {
                     }
                 }
 
-                val verifiedPkgName = archiveInfo?.packageName?.takeIf { it.isNotBlank() }.orEmpty()
-                val effectivePkgName = verifiedPkgName.ifBlank { packageName }
-                val totalBytes = apkFiles.sumOf { it.length() }.coerceAtLeast(1L)
+                verifiedPkgName = archiveInfo?.packageName?.takeIf { it.isNotBlank() }.orEmpty()
+                effectivePkgName = verifiedPkgName.ifBlank { packageName }
                 val isUpdatingExisting = effectivePkgName.isNotBlank() && isPackageInstalled(effectivePkgName)
 
                 val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -473,40 +485,80 @@ class AppInstaller(private val context: Context) {
 
                 var copiedTotal = 0L
                 var lastEmitTime = 0L
+                val buffer = ByteArray(1024 * 1024)
+
+                fun emitStagingProgress(force: Boolean = false) {
+                    val now = System.currentTimeMillis()
+                    if (!force && now - lastEmitTime < 180L) return
+                    lastEmitTime = now
+                    val copyProgress = (copiedTotal.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                    val pct = (copyProgress * 100f).toInt()
+                    InstallStatusBus.emit(
+                        InstallState.Installing(
+                            packageName = effectivePkgName,
+                            appName = appName,
+                            message = "Staging package… $pct% (${VersionUtils.formatBytes(copiedTotal)} / ${VersionUtils.formatBytes(totalBytes)})",
+                            progress = copyProgress * 0.88f,
+                            stageLabel = "Staging ($pct%)",
+                            filePath = if (isSingleApk) filePath else "",
+                        )
+                    )
+                }
+
                 installer.openSession(activeSessionId).use { session ->
-                    val buffer = ByteArray(512 * 1024)
-                    apkFiles.forEachIndexed { idx, apk ->
-                        val safeEntryName = apk.name.replace(Regex("[^A-Za-z0-9._\\-]"), "_")
-                            .ifBlank { "split_$idx.apk" }
-                            .let { if (it.lowercase(Locale.US).endsWith(".apk")) it else "$it.apk" }
-                        val writeName = if (apk == primaryApk) "base.apk" else "${idx}_$safeEntryName"
-                        FileInputStream(apk).use { input ->
-                            session.openWrite(writeName, 0, apk.length()).use { output ->
+                    if (!isBundle) {
+                        FileInputStream(file).use { input ->
+                            session.openWrite("base.apk", 0, file.length()).use { output ->
                                 while (true) {
                                     val read = input.read(buffer)
                                     if (read <= 0) break
                                     output.write(buffer, 0, read)
                                     copiedTotal += read
-                                    val now = System.currentTimeMillis()
-                                    if (now - lastEmitTime >= 220L || copiedTotal == totalBytes) {
-                                        lastEmitTime = now
-                                        val copyProgress = (copiedTotal.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-                                        val pct = (copyProgress * 100f).toInt()
-                                        InstallStatusBus.emit(
-                                            InstallState.Installing(
-                                                packageName = effectivePkgName,
-                                                appName = appName,
-                                                message = "Staging package… $pct% (${VersionUtils.formatBytes(copiedTotal)} / ${VersionUtils.formatBytes(totalBytes)})",
-                                                progress = copyProgress * 0.85f,
-                                                stageLabel = "Staging ($pct%)",
-                                                filePath = if (isSingleApk) filePath else "",
-                                            )
-                                        )
-                                    }
+                                    emitStagingProgress(force = copiedTotal >= totalBytes)
                                 }
+                                output.flush()
                                 session.fsync(output)
                             }
                         }
+                    } else {
+                        val zf = bundleZip!!
+                        val baseEntry = baseBundleEntry!!
+                        val baseFile = tempBaseFile!!
+                        // Stream base.apk first, then compatible split entries directly from ZipFile (zero temp files)
+                        FileInputStream(baseFile).use { input ->
+                            session.openWrite("base.apk", 0, baseFile.length()).use { output ->
+                                while (true) {
+                                    val read = input.read(buffer)
+                                    if (read <= 0) break
+                                    output.write(buffer, 0, read)
+                                    copiedTotal += read
+                                    emitStagingProgress()
+                                }
+                                output.flush()
+                                session.fsync(output)
+                            }
+                        }
+                        val extraEntries = selectedBundleEntries.filterNot { it === baseEntry }
+                        extraEntries.forEachIndexed { idx, entry ->
+                            val rawLeaf = File(entry.name).name.replace(Regex("[^A-Za-z0-9._\\-]"), "_")
+                                .ifBlank { "split_$idx.apk" }
+                                .let { if (it.lowercase(Locale.US).endsWith(".apk")) it else "$it.apk" }
+                            val writeName = "${idx + 1}_$rawLeaf"
+                            val expectedLen = if (entry.size > 0L) entry.size else -1L
+                            zf.getInputStream(entry).use { input ->
+                                session.openWrite(writeName, 0, expectedLen).use { output ->
+                                    while (true) {
+                                        val read = input.read(buffer)
+                                        if (read <= 0) break
+                                        output.write(buffer, 0, read)
+                                        copiedTotal += read
+                                        emitStagingProgress()
+                                    }
+                                    output.flush()
+                                }
+                            }
+                        }
+                        emitStagingProgress(force = true)
                     }
 
                     InstallStatusBus.emit(
@@ -514,9 +566,10 @@ class AppInstaller(private val context: Context) {
                             packageName = effectivePkgName,
                             appName = appName,
                             message = "Finalizing with Android PackageInstaller…",
-                            progress = 0.90f,
+                            progress = 0.92f,
                             stageLabel = "Finalizing",
                             filePath = if (isSingleApk) filePath else "",
+                            canTrySystemInstaller = isSingleApk,
                         )
                     )
 
@@ -535,8 +588,6 @@ class AppInstaller(private val context: Context) {
 
                 startCommitWatchdog(
                     sessionId = activeSessionId,
-                    packageName = effectivePkgName,
-                    appName = appName,
                     filePath = filePath,
                     isSingleApk = isSingleApk,
                 )
@@ -559,27 +610,26 @@ class AppInstaller(private val context: Context) {
                 )
             } finally {
                 activeInstallPath = null
-                tempExtractDir?.deleteRecursively()
+                runCatching { bundleZip?.close() }
+                runCatching { tempBaseFile?.delete() }
             }
         }
     }
 
     private fun startCommitWatchdog(
         sessionId: Int,
-        packageName: String,
-        appName: String,
         filePath: String,
         isSingleApk: Boolean,
     ) {
         watchdogJob?.cancel()
         watchdogJob = watchdogScope.launch {
-            delay(3_500L)
+            delay(1_200L)
             if (currentSessionId != sessionId) return@launch
             val current = InstallStatusBus.state.value
             if (current is InstallState.Installing && isSingleApk) {
                 InstallStatusBus.emit(
                     current.copy(
-                        message = "PackageInstaller is taking longer than usual. You can continue waiting or tap System Installer for immediate installation.",
+                        message = "Waiting on Android PackageInstaller… Tap System Installer below for immediate install.",
                         filePath = filePath,
                         canTrySystemInstaller = true,
                     )
@@ -636,7 +686,7 @@ class AppInstaller(private val context: Context) {
                         progress = mappedProgress,
                         stageLabel = "Installing ($pct%)",
                         filePath = filePath,
-                        canTrySystemInstaller = (current as? InstallState.Installing)?.canTrySystemInstaller ?: false,
+                        canTrySystemInstaller = (current as? InstallState.Installing)?.canTrySystemInstaller ?: filePath.isNotBlank(),
                     )
                 )
             }
@@ -678,87 +728,65 @@ class AppInstaller(private val context: Context) {
         ZipFile(apk).use { zf -> zf.getEntry("AndroidManifest.xml") != null }
     }.getOrDefault(false)
 
-    private fun selectBaseApk(apkFiles: List<File>): File {
-        if (apkFiles.size == 1) return apkFiles.first()
-        return apkFiles.firstOrNull { it.name.equals("base.apk", ignoreCase = true) }
-            ?: apkFiles.firstOrNull { !it.name.startsWith("split_config", ignoreCase = true) && !it.name.startsWith("config.", ignoreCase = true) }
-            ?: apkFiles.maxByOrNull { it.length() }
-            ?: apkFiles.first()
+    private fun selectBaseEntry(entries: List<ZipEntry>): ZipEntry {
+        if (entries.size == 1) return entries.first()
+        return entries.firstOrNull { File(it.name).name.equals("base.apk", ignoreCase = true) }
+            ?: entries.firstOrNull {
+                val leaf = File(it.name).name.lowercase(Locale.US)
+                !leaf.startsWith("split_config") && !leaf.startsWith("config.")
+            }
+            ?: entries.maxByOrNull { it.size }
+            ?: entries.first()
     }
 
     /**
-     * Extracts compatible .apk entries from split APK archives (.apks/.xapk/.apkm/.zip)
-     * with strict Zip Slip protection and ABI filtering so conflicting CPU splits aren't installed together.
+     * Inspects a split APK bundle central directory and selects ONLY base + device-compatible ABI splits
+     * before reading any entry payload, preventing wasted flash extraction for unused architectures.
      */
-    private fun extractSplitApks(
-        archive: File,
-        destDir: File,
-        appName: String,
-        packageName: String,
-    ): List<File> {
-        val canonicalDest = destDir.canonicalFile
-        val allExtracted = mutableListOf<File>()
-        val zipBuffer = ByteArray(256 * 1024)
-        ZipInputStream(FileInputStream(archive)).use { zis ->
-            var count = 0
-            while (true) {
-                val entry = zis.nextEntry ?: break
-                val entryName = entry.name
-                if (!entry.isDirectory && entryName.lowercase(Locale.US).endsWith(".apk")) {
-                    val safeFileName = File(entryName).name
-                    val outFile = File(canonicalDest, safeFileName).canonicalFile
-                    if (!outFile.path.startsWith(canonicalDest.path + File.separator)) {
-                        throw SecurityException("Blocked unsafe zip entry path: $entryName")
-                    }
-                    FileOutputStream(outFile).use { out ->
-                        while (true) {
-                            val n = zis.read(zipBuffer)
-                            if (n <= 0) break
-                            out.write(zipBuffer, 0, n)
-                        }
-                    }
-                    allExtracted.add(outFile)
-                    count++
-                    InstallStatusBus.emit(
-                        InstallState.Installing(
-                            packageName = packageName,
-                            appName = appName,
-                            message = "Extracted $count split APK${if (count == 1) "" else "s"}…",
-                            progress = 0.08f,
-                            stageLabel = "Extracting",
-                        )
-                    )
-                }
-                zis.closeEntry()
+    private fun selectCompatibleBundleEntries(zipFile: ZipFile): List<ZipEntry> {
+        val apkEntries = mutableListOf<ZipEntry>()
+        val entries = zipFile.entries()
+        while (entries.hasMoreElements()) {
+            val entry = entries.nextElement()
+            val entryName = entry.name
+            if (entryName.contains("..")) {
+                throw SecurityException("Blocked unsafe zip entry path: $entryName")
+            }
+            if (!entry.isDirectory && entryName.lowercase(Locale.US).endsWith(".apk")) {
+                apkEntries.add(entry)
             }
         }
-        if (allExtracted.size <= 1) return allExtracted
+        if (apkEntries.size <= 1) return apkEntries
 
         val deviceAbis = Build.SUPPORTED_ABIS.toList().ifEmpty { listOf("arm64-v8a") }
-        val abiSplitRegex = Regex("""(?:config\.|split_config\.)(arm64_v8a|arm64-v8a|armeabi_v7a|armeabi-v7a|armeabi|x86_64|x86-64|x86)(?:\.|$)""", RegexOption.IGNORE_CASE)
-        val nonAbiSplits = mutableListOf<File>()
-        val abiSplits = mutableListOf<Pair<String, File>>()
+        val abiSplitRegex = Regex(
+            """(?:config\.|split_config\.)(arm64_v8a|arm64-v8a|armeabi_v7a|armeabi-v7a|armeabi|x86_64|x86-64|x86)(?:\.|$)""",
+            RegexOption.IGNORE_CASE,
+        )
+        val nonAbiEntries = mutableListOf<ZipEntry>()
+        val abiEntries = mutableListOf<Pair<String, ZipEntry>>()
 
-        for (apk in allExtracted) {
-            val match = abiSplitRegex.find(apk.name.lowercase(Locale.US))
+        for (entry in apkEntries) {
+            val leaf = File(entry.name).name.lowercase(Locale.US)
+            val match = abiSplitRegex.find(leaf)
             if (match == null) {
-                nonAbiSplits.add(apk)
+                nonAbiEntries.add(entry)
             } else {
                 val normalizedAbi = match.groupValues[1].replace('_', '-')
-                abiSplits.add(normalizedAbi to apk)
+                abiEntries.add(normalizedAbi to entry)
             }
         }
-        if (abiSplits.isEmpty()) return allExtracted
+        if (abiEntries.isEmpty()) return apkEntries
 
         val chosenAbi = deviceAbis.firstOrNull { devAbi ->
-            abiSplits.any { it.first.equals(devAbi, ignoreCase = true) }
+            abiEntries.any { it.first.equals(devAbi, ignoreCase = true) }
         }
-        val selectedAbiFiles = if (chosenAbi != null) {
-            abiSplits.filter { it.first.equals(chosenAbi, ignoreCase = true) }.map { it.second }
+        val selectedAbiEntries = if (chosenAbi != null) {
+            abiEntries.filter { it.first.equals(chosenAbi, ignoreCase = true) }.map { it.second }
         } else {
             // Keep all if none match explicitly so PackageInstaller reports exact ABI incompatibility
-            abiSplits.map { it.second }
+            abiEntries.map { it.second }
         }
-        return nonAbiSplits + selectedAbiFiles
+        return nonAbiEntries + selectedAbiEntries
     }
 }

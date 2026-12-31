@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Request
 import org.json.JSONObject
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -280,7 +281,7 @@ class StoreUpdateRepository(
                 }
 
                 var downloaded = existingBytes
-                val buffer = ByteArray(64 * 1024)
+                val buffer = ByteArray(256 * 1024)
                 val inlineDigest = if (!isResumed && release.expectedSha256.isNotBlank()) {
                     MessageDigest.getInstance("SHA-256")
                 } else null
@@ -288,7 +289,7 @@ class StoreUpdateRepository(
                 var lastEmit = 0L
 
                 body.byteStream().use { input ->
-                    FileOutputStream(partialFile, append).use { output ->
+                    BufferedOutputStream(FileOutputStream(partialFile, append), 512 * 1024).use { output ->
                         while (true) {
                             if (cancelRequested.get()) {
                                 partialFile.delete()
@@ -302,7 +303,7 @@ class StoreUpdateRepository(
                             downloaded += read
 
                             val now = System.currentTimeMillis()
-                            if (lastEmit == 0L || now - lastEmit >= 120L) {
+                            if (lastEmit == 0L || now - lastEmit >= 160L) {
                                 lastEmit = now
                                 val elapsedSec = ((now - startTime) / 1000.0).coerceAtLeast(0.1)
                                 val speed = ((downloaded - existingBytes) / elapsedSec).toLong().coerceAtLeast(0L)
@@ -465,6 +466,7 @@ class StoreUpdateRepository(
         var bestApkName = ""
         var bestApkUrl = ""
         var bestApkSize = 0L
+        var bestApkDigest = ""
 
         if (assets != null) {
             for (i in 0 until assets.length()) {
@@ -472,6 +474,11 @@ class StoreUpdateRepository(
                 val name = asset.optString("name").trim()
                 val dl = asset.optString("browser_download_url").trim()
                 val size = asset.optLong("size", 0L)
+                val digest = asset.optString("digest").trim()
+                    .takeIf { it.startsWith("sha256:", ignoreCase = true) }
+                    ?.substringAfter(':')
+                    ?.trim()
+                    .orEmpty()
                 if (name.equals("release-info.json", ignoreCase = true) && dl.isNotBlank()) {
                     metadataAssetUrl = dl
                 }
@@ -480,10 +487,12 @@ class StoreUpdateRepository(
                         bestApkName = name
                         bestApkUrl = dl
                         bestApkSize = size
+                        bestApkDigest = digest
                     } else if (bestApkUrl.isBlank()) {
                         bestApkName = name
                         bestApkUrl = dl
                         bestApkSize = size
+                        bestApkDigest = digest
                     }
                 }
             }
@@ -511,6 +520,7 @@ class StoreUpdateRepository(
         val parsedVersionCode = metaVersionCode ?: extractVersionCodeFromBody(body)
         val parsedSize = metaObj?.optLong("sizeBytes", 0L)?.takeIf { it > 0L } ?: bestApkSize
         val parsedSha = metaObj?.optString("sha256")?.trim().orEmpty()
+            .ifBlank { bestApkDigest }
             .ifBlank { extractSha256FromBody(body, apkName) }
         val parsedNotes = metaObj?.optString("notes")?.trim().orEmpty()
             .ifBlank { extractCleanNotes(body) }

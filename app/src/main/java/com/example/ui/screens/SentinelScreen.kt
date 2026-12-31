@@ -201,8 +201,13 @@ fun SentinelScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(app.appName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val detailSummary = if (app.requestedPermissions.isNotEmpty()) {
+                                "${app.requestedPermissions.size} permissions • v${app.versionName.ifBlank { "?" }}"
+                            } else {
+                                "${com.example.domain.VersionUtils.formatBytes(app.apkSizeBytes)} • v${app.versionName.ifBlank { "?" }}"
+                            }
                             Text(
-                                "${app.requestedPermissions.size} permissions • v${app.versionName.ifBlank { "?" }}",
+                                detailSummary,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

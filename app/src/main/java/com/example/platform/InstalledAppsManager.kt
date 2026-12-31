@@ -15,9 +15,12 @@ import java.io.File
 
 class InstalledAppsManager(private val context: Context) {
 
-    suspend fun loadInstalledApps(includeSystem: Boolean = true): List<InstalledAppInfo> = withContext(Dispatchers.IO) {
+    suspend fun loadInstalledApps(
+        includeSystem: Boolean = true,
+        includePermissions: Boolean = false,
+    ): List<InstalledAppInfo> = withContext(Dispatchers.IO) {
         val pm = context.packageManager
-        val flags = PackageManager.GET_PERMISSIONS
+        val flags = if (includePermissions) PackageManager.GET_PERMISSIONS else 0
         val packages: List<PackageInfo> = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(flags.toLong()))
@@ -28,41 +31,59 @@ class InstalledAppsManager(private val context: Context) {
         }.getOrDefault(emptyList())
 
         packages.mapNotNull { pkg ->
-            val appInfo = pkg.applicationInfo ?: return@mapNotNull null
-            val isSys = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-            if (!includeSystem && isSys) return@mapNotNull null
-            val label = runCatching { pm.getApplicationLabel(appInfo).toString() }.getOrDefault(pkg.packageName)
-            val installer = runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    pm.getInstallSourceInfo(pkg.packageName).installingPackageName
-                } else {
-                    @Suppress("DEPRECATION")
-                    pm.getInstallerPackageName(pkg.packageName)
-                }
-            }.getOrNull()
-            val apkSize = runCatching { File(appInfo.sourceDir).length() }.getOrDefault(0L)
-            val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                pkg.longVersionCode
+            toInstalledAppInfo(pm, pkg)
+        }.filter { includeSystem || !it.isSystemApp }
+            .sortedBy { it.appName.lowercase() }
+    }
+
+    suspend fun loadInstalledPackageFast(packageName: String): InstalledAppInfo? = withContext(Dispatchers.IO) {
+        if (packageName.isBlank()) return@withContext null
+        val pm = context.packageManager
+        val pkg = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0L))
             } else {
                 @Suppress("DEPRECATION")
-                pkg.versionCode.toLong()
+                pm.getPackageInfo(packageName, 0)
             }
-            val minSdk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) appInfo.minSdkVersion else 0
-            InstalledAppInfo(
-                packageName = pkg.packageName,
-                appName = label,
-                versionName = pkg.versionName.orEmpty(),
-                versionCode = versionCode,
-                isSystemApp = isSys,
-                sourceDir = appInfo.sourceDir.orEmpty(),
-                installerPackage = installer,
-                apkSizeBytes = apkSize,
-                requestedPermissions = pkg.requestedPermissions?.toList().orEmpty(),
-                targetSdk = appInfo.targetSdkVersion,
-                minSdk = minSdk,
-                lastUpdateTime = pkg.lastUpdateTime,
-            )
-        }.sortedBy { it.appName.lowercase() }
+        }.getOrNull() ?: return@withContext null
+        toInstalledAppInfo(pm, pkg)
+    }
+
+    private fun toInstalledAppInfo(pm: PackageManager, pkg: PackageInfo): InstalledAppInfo? {
+        val appInfo = pkg.applicationInfo ?: return null
+        val isSys = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+        val label = runCatching { pm.getApplicationLabel(appInfo).toString() }.getOrDefault(pkg.packageName)
+        val installer = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                pm.getInstallSourceInfo(pkg.packageName).installingPackageName
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstallerPackageName(pkg.packageName)
+            }
+        }.getOrNull()
+        val apkSize = runCatching { File(appInfo.sourceDir).length() }.getOrDefault(0L)
+        val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pkg.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            pkg.versionCode.toLong()
+        }
+        val minSdk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) appInfo.minSdkVersion else 0
+        return InstalledAppInfo(
+            packageName = pkg.packageName,
+            appName = label,
+            versionName = pkg.versionName.orEmpty(),
+            versionCode = versionCode,
+            isSystemApp = isSys,
+            sourceDir = appInfo.sourceDir.orEmpty(),
+            installerPackage = installer,
+            apkSizeBytes = apkSize,
+            requestedPermissions = pkg.requestedPermissions?.toList().orEmpty(),
+            targetSdk = appInfo.targetSdkVersion,
+            minSdk = minSdk,
+            lastUpdateTime = pkg.lastUpdateTime,
+        )
     }
 
     suspend fun extractApk(app: InstalledAppInfo): Result<File> = withContext(Dispatchers.IO) {

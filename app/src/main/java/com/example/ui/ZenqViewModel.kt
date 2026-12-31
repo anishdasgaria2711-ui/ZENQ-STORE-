@@ -65,6 +65,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -77,6 +80,8 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
@@ -192,6 +197,8 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     private val autoPromptedVersions = ConcurrentHashMap.newKeySet<String>()
     private var loadReleaseJob: Job? = null
     private var lockedVariantJob: Job? = null
+    @Volatile
+    private var lastInstalledRefreshAtMs: Long = 0L
 
     // All cached apps combined
     val allApps: StateFlow<List<StoreApp>> = container.catalogueRepository.cachedApps
@@ -488,9 +495,12 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         container.updateNotifier.ensureChannel()
         container.storeUpdateNotifier.ensureChannel()
         container.onDownloadCompleteCallback = { task ->
-            incrementProgress(xpDelta = 30, downloadsDelta = 1)
-            if (autoInstallTaskIds.remove(task.id)) {
-                container.appInstaller.installFile(task.filePath, task.appName, task.packageName)
+            // Free the download semaphore immediately while XP tracking and PackageInstaller staging run concurrently.
+            viewModelScope.launch {
+                incrementProgress(xpDelta = 30, downloadsDelta = 1)
+                if (autoInstallTaskIds.remove(task.id)) {
+                    container.appInstaller.installFile(task.filePath, task.appName, task.packageName)
+                }
             }
         }
         viewModelScope.launch {
@@ -522,16 +532,30 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             InstallStatusBus.state.collect { state ->
                 if (state is InstallState.Success) {
-                    val fresh = withContext(Dispatchers.IO) {
-                        container.installedAppsManager.loadInstalledApps(includeSystem = true)
+                    val fastInfo = container.installedAppsManager.loadInstalledPackageFast(state.packageName)
+                    if (fastInfo != null) {
+                        val updatedList = (_installedApps.value.filterNot { it.packageName == fastInfo.packageName } + fastInfo)
+                            .sortedBy { it.appName.lowercase() }
+                        _installedApps.value = updatedList
+                        lastInstalledRefreshAtMs = System.currentTimeMillis()
+                        container.updateRepository.confirmInstallSuccess(
+                            packageName = state.packageName,
+                            verifiedInstalled = fastInfo,
+                            catalogApps = allApps.value,
+                        )
+                    } else {
+                        val fresh = withContext(Dispatchers.IO) {
+                            container.installedAppsManager.loadInstalledApps(includeSystem = true)
+                        }
+                        _installedApps.value = fresh
+                        lastInstalledRefreshAtMs = System.currentTimeMillis()
+                        val verified = fresh.firstOrNull { it.packageName == state.packageName }
+                        container.updateRepository.confirmInstallSuccess(
+                            packageName = state.packageName,
+                            verifiedInstalled = verified,
+                            catalogApps = allApps.value,
+                        )
                     }
-                    _installedApps.value = fresh
-                    val verified = fresh.firstOrNull { it.packageName == state.packageName }
-                    container.updateRepository.confirmInstallSuccess(
-                        packageName = state.packageName,
-                        verifiedInstalled = verified,
-                        catalogApps = allApps.value,
-                    )
                 }
             }
         }
@@ -541,6 +565,7 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                 container.installedAppsManager.loadInstalledApps(includeSystem = true)
             }
             _installedApps.value = freshInstalled
+            lastInstalledRefreshAtMs = System.currentTimeMillis()
             container.updateRepository.syncTrackedWithDevice(freshInstalled)
             checkForUpdatesIfDue(force = false, notifyUser = false)
         }
@@ -1031,7 +1056,24 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        val hadPriorError = _quickDownloadErrors.value.containsKey(app.id)
         _quickDownloadErrors.value = _quickDownloadErrors.value - app.id
+
+        // Instant fast-path: if an UpdateEntry is already resolved with a compatible asset, start downloading immediately.
+        if (!hadPriorError) {
+            val cachedUpdate = availableUpdates.value.firstOrNull {
+                it.app.id == app.id || (app.packageName.isNotBlank() && it.app.packageName == app.packageName)
+            }
+            val readyAsset = cachedUpdate?.recommendedAsset
+            if (cachedUpdate != null && readyAsset != null) {
+                val sizePart = readyAsset.sizeBytes.takeIf { it > 0L }
+                    ?.let { " (${VersionUtils.formatBytes(it)})" }.orEmpty()
+                showBanner("Downloading ${app.name} v${cachedUpdate.release.version}$sizePart…")
+                downloadAsset(app, readyAsset, cachedUpdate.release.version, autoInstall = true)
+                return
+            }
+        }
+
         _resolvingAppIds.value = _resolvingAppIds.value + app.id
         viewModelScope.launch {
             try {
@@ -1044,7 +1086,7 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                     preferredForge = null,
                     preferredAbi = prefAbi,
                     preferLiveUpstream = true,
-                    bypassCache = true,
+                    bypassCache = hadPriorError,
                 ).onSuccess { rel ->
                     val best = container.forgeResolver.selectBestCompatibleAsset(rel, app, prefAbi, locked)
                     if (best == null) {
@@ -1169,13 +1211,20 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Installed apps (off main thread)
-    fun refreshInstalledApps() {
+    // Installed apps (off main thread, throttled on resume unless forced)
+    fun refreshInstalledApps() = refreshInstalledApps(force = true)
+
+    fun refreshInstalledApps(force: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastInstalledRefreshAtMs < 12_000L && _installedApps.value.isNotEmpty()) {
+            return
+        }
         viewModelScope.launch {
             val fresh = withContext(Dispatchers.IO) {
                 container.installedAppsManager.loadInstalledApps(includeSystem = true)
             }
             _installedApps.value = fresh
+            lastInstalledRefreshAtMs = System.currentTimeMillis()
             container.updateRepository.syncTrackedWithDevice(fresh)
         }
     }
@@ -1296,29 +1345,38 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isCheckingOrbit.value = true
             try {
-                orbitSources.value.forEach { src ->
-                    container.forgeResolver.resolveForOrbit(src, settings.value.preferredAbi)
-                        .onSuccess { rel ->
-                            container.database.orbitDao().upsert(
-                                src.copy(
-                                    latestVersion = rel.version,
-                                    lastCheckedAt = System.currentTimeMillis(),
-                                    latestAssetUrl = rel.assets.firstOrNull()?.downloadUrl.orEmpty(),
-                                    releaseNotes = rel.changelog.take(400),
-                                    checkError = null,
-                                ).toEntity()
-                            )
+                val sources = orbitSources.value
+                val prefAbi = settings.value.preferredAbi
+                val concurrency = Semaphore(6)
+                coroutineScope {
+                    sources.map { src ->
+                        async {
+                            concurrency.withPermit {
+                                container.forgeResolver.resolveForOrbit(src, prefAbi)
+                                    .onSuccess { rel ->
+                                        container.database.orbitDao().upsert(
+                                            src.copy(
+                                                latestVersion = rel.version,
+                                                lastCheckedAt = System.currentTimeMillis(),
+                                                latestAssetUrl = rel.assets.firstOrNull()?.downloadUrl.orEmpty(),
+                                                releaseNotes = rel.changelog.take(400),
+                                                checkError = null,
+                                            ).toEntity()
+                                        )
+                                    }
+                                    .onFailure { err ->
+                                        container.database.orbitDao().upsert(
+                                            src.copy(
+                                                lastCheckedAt = System.currentTimeMillis(),
+                                                checkError = err.localizedMessage ?: "Check failed",
+                                            ).toEntity()
+                                        )
+                                    }
+                            }
                         }
-                        .onFailure { err ->
-                            container.database.orbitDao().upsert(
-                                src.copy(
-                                    lastCheckedAt = System.currentTimeMillis(),
-                                    checkError = err.localizedMessage ?: "Check failed",
-                                ).toEntity()
-                            )
-                        }
+                    }.awaitAll()
                 }
-                showBanner("Finished checking ${orbitSources.value.size} Orbit sources")
+                showBanner("Finished checking ${sources.size} Orbit sources")
             } finally {
                 _isCheckingOrbit.value = false
             }

@@ -213,6 +213,7 @@ class UpdateRepository(
     suspend fun syncTrackedWithDevice(installedApps: List<InstalledAppInfo>) {
         val byPkg = installedApps.associateBy { it.packageName }
         val tracked = trackedInstallDao.getAllOnce()
+        val toUpdate = mutableListOf<TrackedInstallEntity>()
         for (item in tracked) {
             val onDevice = byPkg[item.packageName]
             if (onDevice == null) {
@@ -222,7 +223,7 @@ class UpdateRepository(
                 onDevice.versionName != item.installedVersionName ||
                 onDevice.versionCode != item.installedVersionCode
             ) {
-                trackedInstallDao.upsert(
+                toUpdate.add(
                     item.copy(
                         appName = onDevice.appName.ifBlank { item.appName },
                         installedVersionName = onDevice.versionName,
@@ -230,6 +231,9 @@ class UpdateRepository(
                     )
                 )
             }
+        }
+        if (toUpdate.isNotEmpty()) {
+            trackedInstallDao.upsertAll(toUpdate)
         }
     }
 
@@ -311,15 +315,19 @@ class UpdateRepository(
         if (entities.isNotEmpty()) {
             cachedUpdateDao.upsertAll(entities)
         }
-        for ((pkg, pair) in trackedPackagesChecked) {
-            val existing = trackedInstallDao.getByPackage(pkg) ?: continue
-            trackedInstallDao.upsert(
+        if (trackedPackagesChecked.isNotEmpty()) {
+            val trackedByPkg = trackedInstallDao.getAllOnce().associateBy { it.packageName }
+            val updatedTracked = trackedPackagesChecked.mapNotNull { (pkg, pair) ->
+                val existing = trackedByPkg[pkg] ?: return@mapNotNull null
                 existing.copy(
                     lastSuccessfulCheckAt = if (pair.second == null) checkedAt else existing.lastSuccessfulCheckAt,
                     lastCheckedVersion = pair.first.ifBlank { existing.lastCheckedVersion },
                     lastError = pair.second,
                 )
-            )
+            }
+            if (updatedTracked.isNotEmpty()) {
+                trackedInstallDao.upsertAll(updatedTracked)
+            }
         }
     }
 

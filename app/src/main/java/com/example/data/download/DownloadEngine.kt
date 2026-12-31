@@ -27,6 +27,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.Call
 import okhttp3.Request
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -50,13 +51,13 @@ class DownloadEngine(
     val tasks: StateFlow<List<DownloadTask>> = _tasks.asStateFlow()
 
     @Volatile
-    private var maxConcurrent = 2
+    private var maxConcurrent = 3
 
     @Volatile
     private var wifiOnly = false
 
     @Volatile
-    private var semaphore = Semaphore(2)
+    private var semaphore = Semaphore(3)
 
     @Volatile
     private var foregroundServiceActive = false
@@ -399,7 +400,7 @@ class DownloadEngine(
                                 activeCalls.remove(initial.id, call)
                                 if (attempt < maxAttempts) {
                                     attempt++
-                                    kotlinx.coroutines.delay(500L * attempt)
+                                    kotlinx.coroutines.delay(250L * attempt)
                                     continue
                                 }
                                 break
@@ -453,12 +454,15 @@ class DownloadEngine(
                             var downloaded = existingBytes
                             var lastEmitTime = System.currentTimeMillis()
                             var lastEmitBytes = downloaded
+                            var lastSpeed = 0L
                             var emittedFirstChunk = false
                             val inlineDigest = if (!isResumeAccepted) MessageDigest.getInstance("SHA-256") else null
+                            var streamTaskSnapshot = _tasks.value.firstOrNull { it.id == initial.id }
+                                ?: initial.copy(status = DownloadStatus.DOWNLOADING)
 
                             body.byteStream().use { input ->
-                                FileOutputStream(file, isResumeAccepted).use { output ->
-                                    val buffer = ByteArray(64 * 1024)
+                                BufferedOutputStream(FileOutputStream(file, isResumeAccepted), 512 * 1024).use { output ->
+                                    val buffer = ByteArray(256 * 1024)
                                     while (coroutineContext.isActive && controlActions[initial.id] == null) {
                                         val read = input.read(buffer)
                                         if (read == -1) break
@@ -468,30 +472,26 @@ class DownloadEngine(
                                         downloaded += read
 
                                         val now = System.currentTimeMillis()
-                                        if (!emittedFirstChunk || now - lastEmitTime >= 180L) {
+                                        if (!emittedFirstChunk || now - lastEmitTime >= 200L) {
                                             emittedFirstChunk = true
                                             val elapsed = (now - lastEmitTime).coerceAtLeast(1L)
-                                            val speed = if (elapsed >= 80L) {
-                                                ((downloaded - lastEmitBytes) * 1000L) / elapsed
-                                            } else {
-                                                _tasks.value.firstOrNull { it.id == initial.id }?.speedBytesPerSec ?: 0L
+                                            if (elapsed >= 80L) {
+                                                lastSpeed = ((downloaded - lastEmitBytes) * 1000L) / elapsed
                                             }
                                             lastEmitTime = now
                                             lastEmitBytes = downloaded
-                                            val current = _tasks.value.firstOrNull { it.id == initial.id } ?: break
-                                            if (current.status != DownloadStatus.DOWNLOADING || controlActions[initial.id] != null) {
-                                                break
-                                            }
+                                            if (controlActions[initial.id] != null) break
+                                            streamTaskSnapshot = streamTaskSnapshot.copy(
+                                                status = DownloadStatus.DOWNLOADING,
+                                                downloadedBytes = downloaded,
+                                                totalBytes = if (totalBytes > 0L) maxOf(totalBytes, downloaded) else 0L,
+                                                speedBytesPerSec = lastSpeed,
+                                            )
                                             upsertTask(
-                                                current.copy(
-                                                    status = DownloadStatus.DOWNLOADING,
-                                                    downloadedBytes = downloaded,
-                                                    totalBytes = if (totalBytes > 0L) maxOf(totalBytes, downloaded) else 0L,
-                                                    speedBytesPerSec = speed,
-                                                ),
+                                                streamTaskSnapshot,
                                                 persistToDb = false,
                                             )
-                                            if (now - lastNotifTime >= 500L) {
+                                            if (now - lastNotifTime >= 750L) {
                                                 lastNotifTime = now
                                                 refreshNotification()
                                             }
@@ -596,7 +596,7 @@ class DownloadEngine(
                         activeCalls.remove(initial.id)
                         if (attempt < maxAttempts) {
                             attempt++
-                            kotlinx.coroutines.delay(450L * attempt)
+                            kotlinx.coroutines.delay(250L * attempt)
                             continue
                         }
                         break

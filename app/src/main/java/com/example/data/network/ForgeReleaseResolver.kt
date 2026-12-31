@@ -10,6 +10,8 @@ import com.example.domain.ReleaseInfo
 import com.example.domain.StoreApp
 import com.example.domain.VersionUtils
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -20,8 +22,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 class ForgeReleaseResolver(private val networkClient: NetworkClient) {
 
-    // In-memory cache of fetched Orion data-plane shard JSON payloads keyed by shard URL
-    private val bucketCache = ConcurrentHashMap<String, String>()
+    // In-memory cache of fetched Orion data-plane shard JSON payloads keyed by shard URL (timestamp -> json)
+    private val bucketCache = ConcurrentHashMap<String, Pair<Long, String>>()
 
     // Short-lived per-repo fresh upstream release cache to avoid duplicate network bursts within a check cycle
     private val freshReleaseCache = ConcurrentHashMap<String, Pair<Long, List<ReleaseInfo>>>()
@@ -40,15 +42,18 @@ class ForgeReleaseResolver(private val networkClient: NetworkClient) {
         val clean = repoSlug.trim().trim('/').removeSuffix(".git")
         if (!clean.contains('/')) return null
         val primaryUrl = OrionDataPlane.shardUrl(BrandConfig.CATALOG_DATA_BASE, clean)
-        val cached = if (!forceFresh) bucketCache[primaryUrl] else null
-        if (cached != null) {
-            return OrionCatalogProcessor.resolveReleaseFromBucket(app, clean, cached, preferredAbi)
+        val cachedEntry = bucketCache[primaryUrl]
+        if (cachedEntry != null) {
+            val ageMs = System.currentTimeMillis() - cachedEntry.first
+            if (!forceFresh || ageMs < SHARD_BURST_COALESCE_MS) {
+                return OrionCatalogProcessor.resolveReleaseFromBucket(app, clean, cachedEntry.second, preferredAbi)
+            }
         }
         for (url in BrandConfig.rawMirrors(primaryUrl)) {
             try {
                 val json = networkClient.getString(url, maxRetries = 0)
                 if (json.isNotBlank() && json.trimStart().startsWith("{")) {
-                    bucketCache[primaryUrl] = json
+                    bucketCache[primaryUrl] = System.currentTimeMillis() to json
                     val resolved = OrionCatalogProcessor.resolveReleaseFromBucket(app, clean, json, preferredAbi)
                     if (resolved != null) return resolved
                     return null
@@ -64,10 +69,8 @@ class ForgeReleaseResolver(private val networkClient: NetworkClient) {
      * Resolves the newest compatible release from the app's actual upstream source.
      *
      * When [preferLiveUpstream] is true (used by Download Latest, Update Checks, and manual
-     * refreshes), queries the live upstream forge API directly first so stale cached versions
-     * are never trusted over a newer upstream release, and also checks the Orion data plane to
-     * pick whichever verified non-prerelease version is strictly newer (with shard fallback on
-     * forge rate limits).
+     * refreshes), queries the live upstream forge API concurrently with the Orion data plane
+     * so there is no sequential round-trip penalty, picking whichever verified release is newer.
      */
     suspend fun resolveLatestRelease(
         app: StoreApp,
@@ -76,70 +79,81 @@ class ForgeReleaseResolver(private val networkClient: NetworkClient) {
         preferLiveUpstream: Boolean = false,
         bypassCache: Boolean = false,
     ): Result<ReleaseInfo> = withContext(Dispatchers.IO) {
-        val shardCandidate = if (preferredForge == null) {
-            OrionCatalogProcessor.primaryRepoKey(app)?.let { repoKey ->
-                fetchShardRelease(app, repoKey, preferredAbi, forceFresh = bypassCache)
-            }
+        val shardRepoKey = if (preferredForge == null) {
+            OrionCatalogProcessor.primaryRepoKey(app)
         } else {
-            val preferredRepo = when (preferredForge) {
+            when (preferredForge) {
                 ForgeType.GITHUB -> app.githubRepo
                 ForgeType.GITLAB -> app.gitlabRepo
                 ForgeType.CODEBERG -> app.codebergRepo
                 else -> ""
-            }
-            if (preferredRepo.isNotBlank()) {
-                fetchShardRelease(app, preferredRepo, preferredAbi, forceFresh = bypassCache)
-            } else null
+            }.takeIf { it.isNotBlank() }
         }
 
-        if (!preferLiveUpstream && shardCandidate != null) {
-            return@withContext Result.success(shardCandidate)
+        if (!preferLiveUpstream) {
+            val shardCandidate = shardRepoKey?.let {
+                fetchShardRelease(app, it, preferredAbi, forceFresh = bypassCache)
+            }
+            if (shardCandidate != null) {
+                return@withContext Result.success(shardCandidate)
+            }
         }
 
         val forgeOrder = buildList {
             if (preferredForge != null && preferredForge in app.availableForges) add(preferredForge)
             app.availableForges.forEach { if (it !in this) add(it) }
         }
-        var lastError: Exception? = null
-        var liveCandidate: ReleaseInfo? = null
 
-        for (forge in forgeOrder) {
-            val res = when (forge) {
-                ForgeType.GITHUB -> if (app.githubRepo.isNotBlank()) {
-                    fetchGitHubRelease(app.githubRepo, app.releaseKeyword, preferredAbi, bypassCache)
-                } else null
-                ForgeType.GITLAB -> if (app.gitlabRepo.isNotBlank()) {
-                    fetchGitLabRelease(app.gitlabDomain.ifBlank { "gitlab.com" }, app.gitlabRepo, app.releaseKeyword, preferredAbi, bypassCache)
-                } else null
-                ForgeType.CODEBERG -> if (app.codebergRepo.isNotBlank()) {
-                    fetchCodebergRelease(app.codebergRepo, app.releaseKeyword, preferredAbi, bypassCache)
-                } else null
-                ForgeType.DIRECT -> directFallbackRelease(app, preferredAbi)
-                else -> null
-            }
-            if (res != null) {
-                if (res.isSuccess) {
-                    val rel = res.getOrNull()
-                    if (rel != null && rel.assets.isNotEmpty()) {
-                        liveCandidate = rel
-                        break
-                    }
-                } else {
-                    lastError = res.exceptionOrNull() as? Exception
+        coroutineScope {
+            val shardDeferred = async {
+                shardRepoKey?.let {
+                    fetchShardRelease(app, it, preferredAbi, forceFresh = bypassCache)
                 }
             }
+
+            var lastError: Exception? = null
+            var liveCandidate: ReleaseInfo? = null
+
+            for (forge in forgeOrder) {
+                val res = when (forge) {
+                    ForgeType.GITHUB -> if (app.githubRepo.isNotBlank()) {
+                        fetchGitHubRelease(app.githubRepo, app.releaseKeyword, preferredAbi, bypassCache)
+                    } else null
+                    ForgeType.GITLAB -> if (app.gitlabRepo.isNotBlank()) {
+                        fetchGitLabRelease(app.gitlabDomain.ifBlank { "gitlab.com" }, app.gitlabRepo, app.releaseKeyword, preferredAbi, bypassCache)
+                    } else null
+                    ForgeType.CODEBERG -> if (app.codebergRepo.isNotBlank()) {
+                        fetchCodebergRelease(app.codebergRepo, app.releaseKeyword, preferredAbi, bypassCache)
+                    } else null
+                    ForgeType.DIRECT -> directFallbackRelease(app, preferredAbi)
+                    else -> null
+                }
+                if (res != null) {
+                    if (res.isSuccess) {
+                        val rel = res.getOrNull()
+                        if (rel != null && rel.assets.isNotEmpty()) {
+                            liveCandidate = rel
+                            break
+                        }
+                    } else {
+                        lastError = res.exceptionOrNull() as? Exception
+                    }
+                }
+            }
+
+            val shardCandidate = shardDeferred.await()
+
+            // Compare live forge vs Orion shard so multi-app community buckets (e.g. Grininja/community-builds)
+            // and live repos always yield the strictly newest stable release.
+            val chosen = pickNewerRelease(liveCandidate, shardCandidate)
+            if (chosen != null) {
+                return@coroutineScope Result.success(chosen)
+            }
+
+            directFallbackRelease(app, preferredAbi)?.let { return@coroutineScope it }
+
+            Result.failure(lastError ?: IllegalStateException("No supported release forge found for ${app.name}."))
         }
-
-        // Compare live forge vs Orion shard so multi-app community buckets (e.g. Grininja/community-builds)
-        // and live repos always yield the strictly newest stable release.
-        val chosen = pickNewerRelease(liveCandidate, shardCandidate)
-        if (chosen != null) {
-            return@withContext Result.success(chosen)
-        }
-
-        directFallbackRelease(app, preferredAbi)?.let { return@withContext it }
-
-        Result.failure(lastError ?: IllegalStateException("No supported release forge found for ${app.name}."))
     }
 
     private fun pickNewerRelease(live: ReleaseInfo?, shard: ReleaseInfo?): ReleaseInfo? {
@@ -255,9 +269,10 @@ class ForgeReleaseResolver(private val networkClient: NetworkClient) {
         }
         try {
             var listFetchError: Throwable? = null
+            val perPage = if (releaseKeyword.isBlank()) 6 else 10
             val releasesJson = runCatching {
                 networkClient.getString(
-                    url = "https://api.github.com/repos/$clean/releases?per_page=10",
+                    url = "https://api.github.com/repos/$clean/releases?per_page=$perPage",
                     headers = mapOf("Accept" to "application/vnd.github+json"),
                     forge = ForgeType.GITHUB,
                     maxRetries = 1,
@@ -324,8 +339,9 @@ class ForgeReleaseResolver(private val networkClient: NetworkClient) {
             }
         }
         try {
+            val cbLimit = if (releaseKeyword.isBlank()) 6 else 10
             val listStr = networkClient.getString(
-                url = "https://codeberg.org/api/v1/repos/$clean/releases?limit=10",
+                url = "https://codeberg.org/api/v1/repos/$clean/releases?limit=$cbLimit",
                 forge = ForgeType.CODEBERG,
                 maxRetries = 1,
             )
@@ -369,8 +385,9 @@ class ForgeReleaseResolver(private val networkClient: NetworkClient) {
         }
         try {
             val encoded = URLEncoder.encode(clean, "UTF-8")
+            val glPerPage = if (releaseKeyword.isBlank()) 6 else 10
             val listStr = networkClient.getString(
-                url = "https://$cleanDomain/api/v4/projects/$encoded/releases?per_page=10",
+                url = "https://$cleanDomain/api/v4/projects/$encoded/releases?per_page=$glPerPage",
                 forge = ForgeType.GITLAB,
                 maxRetries = 1,
             )
@@ -548,6 +565,7 @@ class ForgeReleaseResolver(private val networkClient: NetworkClient) {
 
     companion object {
         private const val FRESH_CACHE_TTL_MS = 3 * 60 * 1000L
+        private const val SHARD_BURST_COALESCE_MS = 20_000L
 
         fun parseObtainiumJson(jsonText: String): List<OrbitSource> {
             val trimmed = jsonText.trim()

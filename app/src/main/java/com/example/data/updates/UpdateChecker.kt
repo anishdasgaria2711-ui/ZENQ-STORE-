@@ -70,7 +70,8 @@ class UpdateChecker(
 
             val currentSettings = preferences.settings.first()
             val ignored = updateRepository.ignoredUpdates.first()
-            val concurrency = Semaphore(3)
+            val lockedVariants = preferences.getLockedVariantsMap()
+            val concurrency = Semaphore(8)
             val releaseMemo = ConcurrentHashMap<String, Result<ReleaseInfo>>()
             val trackedResults = ConcurrentHashMap<String, Pair<String, String?>>()
 
@@ -93,7 +94,7 @@ class UpdateChecker(
                         relResult
                             .onSuccess { rel ->
                                 trackedResults[inst.packageName] = rel.version to null
-                                val lockedVariant = preferences.observeLockedVariant(app.id).first()
+                                val lockedVariant = lockedVariants[app.id]
                                 val bestAsset = forgeResolver.selectBestCompatibleAsset(
                                     release = rel,
                                     app = app,

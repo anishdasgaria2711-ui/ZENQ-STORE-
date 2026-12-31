@@ -146,6 +146,21 @@ class ZenqPreferences(private val context: Context) {
     fun observeLockedVariant(appId: String): Flow<String?> =
         context.zenqDataStore.data.map { it[Keys.lockedVariant(appId)]?.takeIf(String::isNotBlank) }
 
+    suspend fun getLockedVariantsMap(): Map<String, String> {
+        val prefs = context.zenqDataStore.data.first()
+        val prefix = "locked_variant_"
+        val result = HashMap<String, String>()
+        prefs.asMap().forEach { (key, value) ->
+            if (key.name.startsWith(prefix)) {
+                val str = value as? String
+                if (!str.isNullOrBlank()) {
+                    result[key.name.removePrefix(prefix)] = str
+                }
+            }
+        }
+        return result
+    }
+
     suspend fun setLockedVariant(appId: String, keyword: String?) {
         context.zenqDataStore.edit {
             if (keyword.isNullOrBlank()) it.remove(Keys.lockedVariant(appId))
