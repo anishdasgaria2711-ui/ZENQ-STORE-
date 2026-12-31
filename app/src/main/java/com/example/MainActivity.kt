@@ -1197,6 +1197,7 @@ private fun ZenqStoreApp(
                 !pendingStoreUpdate.isDismissed &&
                 currentRoute != ZenqRoute.StoreUpdates &&
                 currentRoute != ZenqRoute.Updates &&
+                installState is InstallState.Idle &&
                 !showSplash
             ) {
                 StoreUpdateDialog(

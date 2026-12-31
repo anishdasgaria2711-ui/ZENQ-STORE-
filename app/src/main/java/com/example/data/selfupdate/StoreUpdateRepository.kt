@@ -11,12 +11,14 @@ import com.example.branding.BrandConfig
 import com.example.data.local.ZenqPreferences
 import com.example.data.network.NetworkClient
 import com.example.domain.VersionUtils
+import com.example.platform.AppInstaller
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Request
@@ -25,6 +27,7 @@ import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
@@ -34,7 +37,8 @@ import java.util.concurrent.atomic.AtomicReference
  * Completely independent self-update repository for ZENQ STORE itself.
  * Fetches exclusively from GitHub Releases API (`releases/latest`) and optional attached
  * `release-info.json`, validates trusted URLs, downloads with Range resume & SHA-256 checks,
- * validates APK package/version/signing cert compatibility, and launches Android's installer.
+ * validates APK package/version/signing cert compatibility, and installs via fast
+ * PackageInstaller sessions or Android's system installer fallback.
  */
 class StoreUpdateRepository(
     private val context: Context,
@@ -44,6 +48,7 @@ class StoreUpdateRepository(
     private val validator: StoreApkValidator = StoreApkValidator(context),
     private val latestReleaseApiUrl: String = DEFAULT_LATEST_API_URL,
     private val enforceTrustedHosts: Boolean = true,
+    private val appInstaller: AppInstaller? = null,
 ) {
     private val _status = MutableStateFlow<StoreUpdateCheckStatus>(StoreUpdateCheckStatus.Idle)
     val status: StateFlow<StoreUpdateCheckStatus> = _status.asStateFlow()
@@ -53,6 +58,7 @@ class StoreUpdateRepository(
 
     private val activeCall = AtomicReference<Call?>(null)
     private val cancelRequested = AtomicBoolean(false)
+    private val downloadMutex = Mutex()
 
     val lastCheckAt = preferences.lastStoreUpdateCheckAt
 
@@ -151,7 +157,10 @@ class StoreUpdateRepository(
     }
 
     fun resetDownloadState() {
-        cancelDownload()
+        val current = _downloadState.value
+        if (current is StoreDownloadState.Downloading || current is StoreDownloadState.Verifying) {
+            return
+        }
         _downloadState.value = StoreDownloadState.Idle
     }
 
@@ -163,6 +172,7 @@ class StoreUpdateRepository(
             _downloadState.value = StoreDownloadState.Idle
         }
         runCatching { partFile().delete() }
+        runCatching { partMetaFile().delete() }
     }
 
     suspend fun downloadAndVerify(
@@ -171,235 +181,313 @@ class StoreUpdateRepository(
         installedVersionCodeOverride: Long? = null,
         installedCertDigestsOverride: Set<String>? = null,
     ): StoreDownloadState = withContext(Dispatchers.IO) {
-        if (enforceTrustedHosts && !isTrustedDownloadUrl(release.downloadUrl)) {
-            val failed = StoreDownloadState.Failed(
-                message = "Blocked untrusted update download URL.",
-                canRetry = false,
-            )
-            _downloadState.value = failed
-            return@withContext failed
+        if (!downloadMutex.tryLock()) {
+            return@withContext _downloadState.value
         }
-
-        val dir = updateDir().apply { mkdirs() }
-        val targetFile = File(dir, SAFE_APK_FILE_NAME)
-        val partialFile = partFile()
-        val installedCode = installedVersionCodeOverride ?: StoreApkValidator.getInstalledVersionCode(context)
-
-        // Reuse an already-downloaded, verified APK matching this release so repeated taps install immediately.
-        if (targetFile.exists() && targetFile.length() > 0L) {
-            val sizeOk = release.sizeBytes <= 0L || targetFile.length() == release.sizeBytes
-            val shaOk = release.expectedSha256.isBlank() ||
-                computeSha256(targetFile).equals(release.expectedSha256, ignoreCase = true)
-            if (sizeOk && shaOk) {
-                val cachedValidation = validator.validate(
-                    apkFile = targetFile,
-                    expectedPackageName = expectedPackageName,
-                    installedVersionCode = installedCode,
-                    installedCertDigestsOverride = installedCertDigestsOverride,
+        try {
+            if (enforceTrustedHosts && !isTrustedDownloadUrl(release.downloadUrl)) {
+                val failed = StoreDownloadState.Failed(
+                    message = "Blocked untrusted update download URL.",
+                    canRetry = false,
                 )
-                if (cachedValidation is StoreApkValidationResult.Valid) {
-                    val versionOk = release.versionCode == null ||
-                        cachedValidation.versionCode == release.versionCode
-                    if (versionOk) {
-                        val ready = StoreDownloadState.ReadyToInstall(targetFile.absolutePath, release)
-                        _downloadState.value = ready
-                        return@withContext ready
+                _downloadState.value = failed
+                return@withContext failed
+            }
+
+            val dir = updateDir().apply { mkdirs() }
+            val targetFile = File(dir, SAFE_APK_FILE_NAME)
+            val partialFile = partFile()
+            val partialMetaFile = partMetaFile()
+            val installedCode = installedVersionCodeOverride ?: StoreApkValidator.getInstalledVersionCode(context)
+
+            // Reuse an already-downloaded, verified APK matching this release so repeated taps install immediately.
+            if (targetFile.exists() && targetFile.length() > 0L) {
+                val sizeOk = release.sizeBytes <= 0L || targetFile.length() == release.sizeBytes
+                val shaOk = release.expectedSha256.isBlank() ||
+                    computeSha256(targetFile).equals(release.expectedSha256, ignoreCase = true)
+                if (sizeOk && shaOk) {
+                    val cachedValidation = validator.validate(
+                        apkFile = targetFile,
+                        expectedPackageName = expectedPackageName,
+                        installedVersionCode = installedCode,
+                        installedCertDigestsOverride = installedCertDigestsOverride,
+                    )
+                    if (cachedValidation is StoreApkValidationResult.Valid) {
+                        val versionOk = release.versionCode == null ||
+                            cachedValidation.versionCode == release.versionCode
+                        if (versionOk) {
+                            val ready = StoreDownloadState.ReadyToInstall(targetFile.absolutePath, release)
+                            _downloadState.value = ready
+                            return@withContext ready
+                        }
                     }
                 }
             }
-        }
 
-        // Ensure sufficient storage (at least expected size + 16 MB safety headroom, or 25 MB fallback).
-        val requiredBytes = if (release.sizeBytes > 0L) release.sizeBytes + 16L * 1024L * 1024L else 25L * 1024L * 1024L
-        val availableBytes = runCatching {
-            val stat = StatFs(dir.absolutePath)
-            if (stat.totalBytes > 0L) stat.availableBytes else Long.MAX_VALUE
-        }.getOrDefault(Long.MAX_VALUE)
-        if (availableBytes < requiredBytes) {
-            val failed = StoreDownloadState.Failed(
-                message = "Insufficient storage space. Free up at least ${VersionUtils.formatBytes(requiredBytes)} and retry.",
-                canRetry = true,
-            )
-            _downloadState.value = failed
-            return@withContext failed
-        }
-
-        cancelRequested.set(false)
-        var existingBytes = if (partialFile.exists()) partialFile.length() else 0L
-        if (release.sizeBytes > 0L && existingBytes >= release.sizeBytes) {
-            partialFile.delete()
-            existingBytes = 0L
-        }
-
-        _downloadState.value = StoreDownloadState.Downloading(
-            downloadedBytes = existingBytes,
-            totalBytes = release.sizeBytes,
-            speedBytesPerSec = 0L,
-            progress = if (release.sizeBytes > 0L) (existingBytes.toFloat() / release.sizeBytes).coerceIn(0f, 1f) else 0f,
-        )
-
-        try {
-            val requestBuilder = Request.Builder()
-                .url(release.downloadUrl)
-                .header("User-Agent", BrandConfig.USER_AGENT)
-                .header("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
-                .header("Accept-Encoding", "identity")
-            if (existingBytes > 0L) {
-                requestBuilder.header("Range", "bytes=$existingBytes-")
+            // Ensure sufficient storage (at least expected size + 16 MB safety headroom, or 25 MB fallback).
+            val requiredBytes = if (release.sizeBytes > 0L) release.sizeBytes + 16L * 1024L * 1024L else 25L * 1024L * 1024L
+            val availableBytes = runCatching {
+                val stat = StatFs(dir.absolutePath)
+                if (stat.totalBytes > 0L) stat.availableBytes else Long.MAX_VALUE
+            }.getOrDefault(Long.MAX_VALUE)
+            if (availableBytes < requiredBytes) {
+                val failed = StoreDownloadState.Failed(
+                    message = "Insufficient storage space. Free up at least ${VersionUtils.formatBytes(requiredBytes)} and retry.",
+                    canRetry = true,
+                )
+                _downloadState.value = failed
+                return@withContext failed
             }
 
-            val call = networkClient.downloadClient.newCall(requestBuilder.build())
-            activeCall.set(call)
-            call.execute().use { response ->
-                val code = response.code
-                if (code == 416) {
+            // Only keep partial chunks if they belong to the exact same release; otherwise restart clean.
+            val cachedPartKey = runCatching {
+                if (partialMetaFile.exists()) partialMetaFile.readText().trim() else ""
+            }.getOrDefault("")
+            if (partialFile.exists() && cachedPartKey != release.uniqueKey) {
+                partialFile.delete()
+            }
+            runCatching { partialMetaFile.writeText(release.uniqueKey) }
+
+            cancelRequested.set(false)
+            val maxRetries = 2
+            var attempt = 0
+
+            while (true) {
+                var existingBytes = if (partialFile.exists()) partialFile.length() else 0L
+                if (release.sizeBytes > 0L && existingBytes >= release.sizeBytes) {
                     partialFile.delete()
-                    throw RetryFromScratchException()
-                }
-                if (!response.isSuccessful && code != 206) {
-                    throw IllegalStateException("Download server returned HTTP $code.")
-                }
-
-                val contentType = response.header("Content-Type").orEmpty().lowercase(Locale.US)
-                if (contentType.contains("text/html")) {
-                    throw IllegalStateException("Download URL returned an HTML page instead of an APK.")
-                }
-
-                val isResumed = code == 206 && existingBytes > 0L
-                val append = isResumed
-                if (!isResumed) {
                     existingBytes = 0L
                 }
 
-                val body = response.body ?: throw IllegalStateException("Empty download response.")
-                val contentLength = body.contentLength()
-                val totalBytes = when {
-                    isResumed -> parseContentRangeTotal(response.header("Content-Range"))
-                        ?: if (contentLength > 0L) existingBytes + contentLength else release.sizeBytes
-                    contentLength > 0L -> contentLength
-                    else -> release.sizeBytes
-                }
+                _downloadState.value = StoreDownloadState.Downloading(
+                    downloadedBytes = existingBytes,
+                    totalBytes = release.sizeBytes,
+                    speedBytesPerSec = 0L,
+                    progress = if (release.sizeBytes > 0L) (existingBytes.toFloat() / release.sizeBytes).coerceIn(0f, 1f) else 0f,
+                )
 
-                var downloaded = existingBytes
-                val buffer = ByteArray(256 * 1024)
-                val inlineDigest = if (!isResumed && release.expectedSha256.isNotBlank()) {
-                    MessageDigest.getInstance("SHA-256")
-                } else null
-                val startTime = System.currentTimeMillis()
-                var lastEmit = 0L
+                try {
+                    val requestBuilder = Request.Builder()
+                        .url(release.downloadUrl)
+                        .header("User-Agent", BrandConfig.USER_AGENT)
+                        .header("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
+                        .header("Accept-Encoding", "identity")
+                    if (existingBytes > 0L) {
+                        requestBuilder.header("Range", "bytes=$existingBytes-")
+                    }
 
-                body.byteStream().use { input ->
-                    BufferedOutputStream(FileOutputStream(partialFile, append), 512 * 1024).use { output ->
-                        while (true) {
-                            if (cancelRequested.get()) {
-                                partialFile.delete()
-                                _downloadState.value = StoreDownloadState.Idle
-                                return@withContext StoreDownloadState.Idle
-                            }
-                            val read = input.read(buffer)
-                            if (read == -1) break
-                            output.write(buffer, 0, read)
-                            inlineDigest?.update(buffer, 0, read)
-                            downloaded += read
+                    val call = networkClient.downloadClient.newCall(requestBuilder.build())
+                    activeCall.set(call)
+                    call.execute().use { response ->
+                        val code = response.code
+                        if (code == 416) {
+                            partialFile.delete()
+                            throw RetryFromScratchException()
+                        }
+                        if ((code == 429 || code == 502 || code == 503 || code == 504) && attempt < maxRetries) {
+                            throw TransientDownloadException("Download server returned HTTP $code.")
+                        }
+                        if (!response.isSuccessful && code != 206) {
+                            throw IllegalStateException("Download server returned HTTP $code.")
+                        }
 
-                            val now = System.currentTimeMillis()
-                            if (lastEmit == 0L || now - lastEmit >= 160L) {
-                                lastEmit = now
-                                val elapsedSec = ((now - startTime) / 1000.0).coerceAtLeast(0.1)
-                                val speed = ((downloaded - existingBytes) / elapsedSec).toLong().coerceAtLeast(0L)
-                                val pct = if (totalBytes > 0L) (downloaded.toFloat() / totalBytes).coerceIn(0f, 1f) else 0f
-                                _downloadState.value = StoreDownloadState.Downloading(
-                                    downloadedBytes = downloaded,
-                                    totalBytes = totalBytes,
-                                    speedBytesPerSec = speed,
-                                    progress = pct,
-                                )
+                        val contentType = response.header("Content-Type").orEmpty().lowercase(Locale.US)
+                        if (contentType.contains("text/html")) {
+                            throw IllegalStateException("Download URL returned an HTML page instead of an APK.")
+                        }
+
+                        val isResumed = code == 206 && existingBytes > 0L
+                        if (!isResumed) {
+                            existingBytes = 0L
+                        }
+
+                        val body = response.body ?: throw IllegalStateException("Empty download response.")
+                        val contentLength = body.contentLength()
+                        val serverTotal = when {
+                            isResumed -> parseContentRangeTotal(response.header("Content-Range"))
+                                ?: if (contentLength > 0L) existingBytes + contentLength else release.sizeBytes
+                            contentLength > 0L -> contentLength
+                            else -> release.sizeBytes
+                        }
+                        val totalBytes = if (release.sizeBytes > 0L && serverTotal in 1 until release.sizeBytes) {
+                            release.sizeBytes
+                        } else {
+                            serverTotal
+                        }
+
+                        var downloaded = existingBytes
+                        val buffer = ByteArray(512 * 1024)
+                        val inlineDigest = if (!isResumed && release.expectedSha256.isNotBlank()) {
+                            MessageDigest.getInstance("SHA-256")
+                        } else null
+                        val startTime = System.currentTimeMillis()
+                        var lastEmit = 0L
+
+                        body.byteStream().use { input ->
+                            BufferedOutputStream(FileOutputStream(partialFile, isResumed), 1024 * 1024).use { output ->
+                                while (true) {
+                                    if (cancelRequested.get()) {
+                                        partialFile.delete()
+                                        partialMetaFile.delete()
+                                        _downloadState.value = StoreDownloadState.Idle
+                                        return@withContext StoreDownloadState.Idle
+                                    }
+                                    val read = input.read(buffer)
+                                    if (read == -1) break
+                                    output.write(buffer, 0, read)
+                                    inlineDigest?.update(buffer, 0, read)
+                                    downloaded += read
+
+                                    val now = System.currentTimeMillis()
+                                    if (lastEmit == 0L || now - lastEmit >= 120L) {
+                                        lastEmit = now
+                                        val elapsedSec = ((now - startTime) / 1000.0).coerceAtLeast(0.1)
+                                        val speed = ((downloaded - existingBytes) / elapsedSec).toLong().coerceAtLeast(0L)
+                                        val pct = if (totalBytes > 0L) (downloaded.toFloat() / totalBytes).coerceIn(0f, 1f) else 0f
+                                        _downloadState.value = StoreDownloadState.Downloading(
+                                            downloadedBytes = downloaded,
+                                            totalBytes = totalBytes,
+                                            speedBytesPerSec = speed,
+                                            progress = pct,
+                                        )
+                                    }
+                                }
+                                output.flush()
                             }
                         }
-                        output.flush()
+
+                        if (totalBytes > 0L && downloaded < totalBytes) {
+                            throw TransientDownloadException(
+                                "Download ended early (${VersionUtils.formatBytes(downloaded)} of ${VersionUtils.formatBytes(totalBytes)}). Tap Retry to resume."
+                            )
+                        }
+
+                        if (cancelRequested.get()) {
+                            partialFile.delete()
+                            partialMetaFile.delete()
+                            _downloadState.value = StoreDownloadState.Idle
+                            return@withContext StoreDownloadState.Idle
+                        }
+
+                        _downloadState.value = StoreDownloadState.Verifying
+
+                        // Optional SHA-256 verification when published in release-info.json / release notes.
+                        if (release.expectedSha256.isNotBlank()) {
+                            val actualSha = inlineDigest?.digest()?.joinToString("") { "%02x".format(it) }
+                                ?: computeSha256(partialFile)
+                            if (!actualSha.equals(release.expectedSha256, ignoreCase = true)) {
+                                partialFile.delete()
+                                partialMetaFile.delete()
+                                val failed = StoreDownloadState.Failed(
+                                    message = "SHA-256 verification failed. The downloaded APK may be corrupted or tampered with.",
+                                    canRetry = true,
+                                )
+                                _downloadState.value = failed
+                                return@withContext failed
+                            }
+                        }
                     }
-                }
 
-                if (totalBytes > 0L && downloaded < totalBytes) {
-                    throw IllegalStateException(
-                        "Download ended early (${VersionUtils.formatBytes(downloaded)} of ${VersionUtils.formatBytes(totalBytes)}). Tap Retry to resume."
-                    )
-                }
-
-                if (cancelRequested.get()) {
-                    partialFile.delete()
-                    _downloadState.value = StoreDownloadState.Idle
-                    return@withContext StoreDownloadState.Idle
-                }
-
-                _downloadState.value = StoreDownloadState.Verifying
-
-                // Optional SHA-256 verification when published in release-info.json / release notes.
-                if (release.expectedSha256.isNotBlank()) {
-                    val actualSha = inlineDigest?.digest()?.joinToString("") { "%02x".format(it) }
-                        ?: computeSha256(partialFile)
-                    if (!actualSha.equals(release.expectedSha256, ignoreCase = true)) {
-                        partialFile.delete()
-                        val failed = StoreDownloadState.Failed(
-                            message = "SHA-256 verification failed. The downloaded APK may be corrupted or tampered with.",
-                            canRetry = true,
-                        )
-                        _downloadState.value = failed
-                        return@withContext failed
+                    // Verify APK integrity, package name, versionCode, and signing cert compatibility.
+                    when (val validation = validator.validate(
+                        apkFile = partialFile,
+                        expectedPackageName = expectedPackageName,
+                        installedVersionCode = installedCode,
+                        installedCertDigestsOverride = installedCertDigestsOverride,
+                    )) {
+                        is StoreApkValidationResult.Invalid -> {
+                            partialFile.delete()
+                            partialMetaFile.delete()
+                            val failed = StoreDownloadState.Failed(
+                                message = validation.reason,
+                                canRetry = false,
+                            )
+                            _downloadState.value = failed
+                            return@withContext failed
+                        }
+                        is StoreApkValidationResult.Valid -> {
+                            if (targetFile.exists()) targetFile.delete()
+                            if (!partialFile.renameTo(targetFile)) {
+                                partialFile.copyTo(targetFile, overwrite = true)
+                                partialFile.delete()
+                            }
+                            partialMetaFile.delete()
+                            val ready = StoreDownloadState.ReadyToInstall(targetFile.absolutePath, release)
+                            _downloadState.value = ready
+                            return@withContext ready
+                        }
                     }
-                }
-            }
-
-            // Verify APK integrity, package name, versionCode, and signing cert compatibility.
-            when (val validation = validator.validate(
-                apkFile = partialFile,
-                expectedPackageName = expectedPackageName,
-                installedVersionCode = installedCode,
-                installedCertDigestsOverride = installedCertDigestsOverride,
-            )) {
-                is StoreApkValidationResult.Invalid -> {
-                    partialFile.delete()
+                } catch (_: RetryFromScratchException) {
+                    if (attempt < maxRetries) {
+                        attempt++
+                        continue
+                    }
                     val failed = StoreDownloadState.Failed(
-                        message = validation.reason,
-                        canRetry = false,
+                        message = "Download interrupted. Check your connection and try again.",
+                        canRetry = true,
                     )
                     _downloadState.value = failed
                     return@withContext failed
-                }
-                is StoreApkValidationResult.Valid -> {
-                    if (targetFile.exists()) targetFile.delete()
-                    if (!partialFile.renameTo(targetFile)) {
-                        partialFile.copyTo(targetFile, overwrite = true)
+                } catch (e: TransientDownloadException) {
+                    if (cancelRequested.get()) {
                         partialFile.delete()
+                        partialMetaFile.delete()
+                        _downloadState.value = StoreDownloadState.Idle
+                        return@withContext StoreDownloadState.Idle
                     }
-                    val ready = StoreDownloadState.ReadyToInstall(targetFile.absolutePath, release)
-                    _downloadState.value = ready
-                    return@withContext ready
+                    if (attempt < maxRetries) {
+                        attempt++
+                        delay(250L * attempt)
+                        continue
+                    }
+                    val failed = StoreDownloadState.Failed(
+                        message = e.message ?: "Download interrupted. Tap Retry to resume.",
+                        canRetry = true,
+                    )
+                    _downloadState.value = failed
+                    return@withContext failed
+                } catch (e: IOException) {
+                    if (cancelRequested.get()) {
+                        partialFile.delete()
+                        partialMetaFile.delete()
+                        _downloadState.value = StoreDownloadState.Idle
+                        return@withContext StoreDownloadState.Idle
+                    }
+                    if (attempt < maxRetries) {
+                        attempt++
+                        delay(250L * attempt)
+                        continue
+                    }
+                    val failed = StoreDownloadState.Failed(
+                        message = e.localizedMessage?.takeIf { it.isNotBlank() }
+                            ?: "Download interrupted. Check your connection and try again.",
+                        canRetry = true,
+                    )
+                    _downloadState.value = failed
+                    return@withContext failed
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    if (cancelRequested.get()) {
+                        partialFile.delete()
+                        partialMetaFile.delete()
+                        _downloadState.value = StoreDownloadState.Idle
+                        return@withContext StoreDownloadState.Idle
+                    }
+                    val failed = StoreDownloadState.Failed(
+                        message = e.localizedMessage?.takeIf { it.isNotBlank() }
+                            ?: "Download interrupted. Check your connection and try again.",
+                        canRetry = true,
+                    )
+                    _downloadState.value = failed
+                    return@withContext failed
+                } finally {
+                    activeCall.set(null)
                 }
             }
-        } catch (_: RetryFromScratchException) {
-            return@withContext downloadAndVerify(
-                release = release,
-                expectedPackageName = expectedPackageName,
-                installedVersionCodeOverride = installedVersionCodeOverride,
-                installedCertDigestsOverride = installedCertDigestsOverride,
-            )
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            if (cancelRequested.get()) {
-                partialFile.delete()
-                _downloadState.value = StoreDownloadState.Idle
-                return@withContext StoreDownloadState.Idle
-            }
-            val failed = StoreDownloadState.Failed(
-                message = e.localizedMessage?.takeIf { it.isNotBlank() }
-                    ?: "Download interrupted. Check your connection and try again.",
-                canRetry = true,
-            )
-            _downloadState.value = failed
-            return@withContext failed
+            @Suppress("UNREACHABLE_CODE")
+            _downloadState.value
         } finally {
-            activeCall.set(null)
+            downloadMutex.unlock()
         }
     }
 
@@ -417,6 +505,37 @@ class StoreUpdateRepository(
             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { context.startActivity(intent) }
         }
+    }
+
+    /**
+     * Installs a verified self-update APK using fast PackageInstaller sessions when available
+     * (enabling USER_ACTION_NOT_REQUIRED on Android 12+ updates owned by ZENQ STORE and instant
+     * pre-staged prompts otherwise), with FileProvider ACTION_VIEW as immediate fallback.
+     */
+    suspend fun installUpdate(filePath: String): Result<Unit> {
+        val file = File(filePath)
+        if (!file.exists() || file.length() <= 0L) {
+            val msg = "Update APK file not found on device. Please download again."
+            _downloadState.value = StoreDownloadState.Failed(message = msg, canRetry = true)
+            return Result.failure(IllegalStateException(msg))
+        }
+        if (!canRequestPackageInstalls()) {
+            val msg = "Permission required: Enable \"Install unknown apps\" for ZENQ STORE, then tap Retry Install."
+            _downloadState.value = StoreDownloadState.Failed(message = msg, canRetry = true)
+            return Result.failure(IllegalStateException(msg))
+        }
+        val installer = appInstaller
+        if (installer != null) {
+            val staged = runCatching {
+                installer.installFile(
+                    filePath = filePath,
+                    appName = BrandConfig.APP_NAME,
+                    packageName = BrandConfig.APPLICATION_ID,
+                )
+            }
+            if (staged.isSuccess) return Result.success(Unit)
+        }
+        return launchInstaller(filePath)
     }
 
     /**
@@ -498,29 +617,45 @@ class StoreUpdateRepository(
             }
         }
 
-        // Try reading machine-readable release-info.json attached by GitHub Actions first.
+        // Parse primary fields from releases/latest JSON first to skip redundant 2nd HTTP redirect
+        // to release-info.json whenever versionCode, versionName, and SHA-256 are already present.
+        val bodyVersionName = extractVersionName(releaseName, tagName)
+        val bodyVersionCode = extractVersionCodeFromBody(body)
+        val bodyOrDigestSha = bestApkDigest.ifBlank { extractSha256FromBody(body, bestApkName) }
+
+        val needsReleaseInfoFetch = bestApkUrl.isBlank() ||
+            bodyVersionCode == null ||
+            bodyOrDigestSha.isBlank() ||
+            bodyVersionName.isBlank()
+
         var metaObj: JSONObject? = null
-        if (metadataAssetUrl.isNotBlank() && (!enforceTrustedHosts || isTrustedDownloadUrl(metadataAssetUrl))) {
+        if (needsReleaseInfoFetch &&
+            metadataAssetUrl.isNotBlank() &&
+            (!enforceTrustedHosts || isTrustedDownloadUrl(metadataAssetUrl))
+        ) {
             metaObj = runCatching {
                 val metaRaw = fetchText(metadataAssetUrl, accept = "application/json", bypassCache = true)
                 JSONObject(metaRaw)
             }.getOrNull()
         }
 
-        val apkUrl = metaObj?.optString("downloadUrl")?.takeIf { it.isNotBlank() } ?: bestApkUrl
-        val apkName = metaObj?.optString("assetName")?.takeIf { it.isNotBlank() } ?: bestApkName
+        // Prefer direct GitHub API browser_download_url when available to save an extra redirect hop.
+        val metaDownloadUrl = metaObj?.optString("downloadUrl")?.takeIf { it.isNotBlank() }.orEmpty()
+        val apkUrl = bestApkUrl.ifBlank { metaDownloadUrl }
+        val apkName = bestApkName.ifBlank {
+            metaObj?.optString("assetName")?.takeIf { it.isNotBlank() }.orEmpty()
+        }
         if (apkUrl.isBlank()) return null
 
         val metaVersionName = metaObj?.optString("versionName")?.trim().orEmpty()
-        val parsedVersionName = metaVersionName
-            .ifBlank { extractVersionName(releaseName, tagName) }
+        val parsedVersionName = metaVersionName.ifBlank { bodyVersionName }
         val metaVersionCode = metaObj?.takeIf { it.has("versionCode") && !it.isNull("versionCode") }
             ?.optLong("versionCode", 0L)
             ?.takeIf { it > 0L }
-        val parsedVersionCode = metaVersionCode ?: extractVersionCodeFromBody(body)
+        val parsedVersionCode = metaVersionCode ?: bodyVersionCode
         val parsedSize = metaObj?.optLong("sizeBytes", 0L)?.takeIf { it > 0L } ?: bestApkSize
         val parsedSha = metaObj?.optString("sha256")?.trim().orEmpty()
-            .ifBlank { bestApkDigest }
+            .ifBlank { bodyOrDigestSha }
             .ifBlank { extractSha256FromBody(body, apkName) }
         val parsedNotes = metaObj?.optString("notes")?.trim().orEmpty()
             .ifBlank { extractCleanNotes(body) }
@@ -566,14 +701,18 @@ class StoreUpdateRepository(
 
     private fun partFile(): File = File(updateDir(), "$SAFE_APK_FILE_NAME.part")
 
+    private fun partMetaFile(): File = File(updateDir(), "$SAFE_APK_FILE_NAME.part.meta")
+
     private class RetryFromScratchException : Exception()
+
+    private class TransientDownloadException(message: String) : IOException(message)
 
     companion object {
         const val EXPECTED_ASSET_NAME = "Zenq-Store-latest.apk"
         const val SAFE_APK_FILE_NAME = "Zenq-Store-latest.apk"
         const val DEFAULT_LATEST_API_URL =
             "https://api.github.com/repos/${BrandConfig.ZENQ_GITHUB_REPO}/releases/latest"
-        private const val AUTO_CHECK_COOLDOWN_MS = 2 * 60 * 60 * 1000L
+        private const val AUTO_CHECK_COOLDOWN_MS = 60 * 1000L
 
         /**
          * Primary comparison uses versionCode whenever provided by release metadata / body;
@@ -608,7 +747,8 @@ class StoreUpdateRepository(
                 "github.com" -> path.lowercase(Locale.US).startsWith("/$repoSlug/")
                 "api.github.com" -> path.lowercase(Locale.US).startsWith("/repos/$repoSlug/")
                 "objects.githubusercontent.com",
-                "release-assets.githubusercontent.com" -> true
+                "release-assets.githubusercontent.com",
+                "github-releases.githubusercontent.com" -> true
                 else -> false
             }
         }
@@ -624,8 +764,10 @@ class StoreUpdateRepository(
         }
 
         internal fun extractVersionCodeFromBody(body: String): Long? {
-            val match = Regex("""Version Code(?:\*\*)?\s*[:=]\s*`?(\d+)`?""", RegexOption.IGNORE_CASE)
-                .find(body) ?: return null
+            val match = Regex(
+                """(?:\|\s*\*{0,2}Version Code\*{0,2}\s*\|\s*|Version Code\*{0,2}\s*[:=]\s*)`?(\d+)`?""",
+                RegexOption.IGNORE_CASE,
+            ).find(body) ?: return null
             return match.groupValues.getOrNull(1)?.toLongOrNull()
         }
 
@@ -662,7 +804,7 @@ class StoreUpdateRepository(
         private fun computeSha256(file: File): String {
             val md = MessageDigest.getInstance("SHA-256")
             FileInputStream(file).use { input ->
-                val buf = ByteArray(256 * 1024)
+                val buf = ByteArray(512 * 1024)
                 while (true) {
                     val n = input.read(buf)
                     if (n == -1) break
@@ -673,3 +815,4 @@ class StoreUpdateRepository(
         }
     }
 }
+

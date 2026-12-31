@@ -167,7 +167,7 @@ jobs:
           rm -f "$LATEST_INFO_TMP"
 
           # 2. Scan all published release bodies (both Markdown table rows and plain text formats).
-          PUBLISHED_CODES=$(gh api --paginate "repos/${{ github.repository }}/releases?per_page=100" --jq '.[].body' 2>/dev/null \
+          PUBLISHED_CODES=$(gh api --paginate "repos/${{ github.repository }}/releases?per_page=100" --jq '.[].body // empty' 2>/dev/null \
             | grep -oE '\|\s*\*\*Version Code\*\*\s*\|\s*[0-9]+|Version Code:\*\*\s*[0-9]+|Version Code:\s*[0-9]+' \
             | grep -oE '[0-9]+' \
             | sort -n \
@@ -518,7 +518,7 @@ jobs:
           commit_sha = os.environ["COMMIT_SHA"]
           published_at = os.environ["PUBLISHED_AT_ISO"]
           commit_msg = os.environ.get("COMMIT_MSG", "").strip()
-          latest_url = f"https://github.com/{repo}/releases/latest/download/Zenq-Store-latest.apk"
+          latest_url = f"https://github.com/{repo}/releases/download/latest/Zenq-Store-latest.apk"
           notes = commit_msg if commit_msg else f"ZENQ STORE v{rel_ver} automated release build."
 
           metadata = {

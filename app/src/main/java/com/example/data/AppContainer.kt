@@ -70,6 +70,7 @@ class AppContainer(context: Context) {
             networkClient = networkClient,
             preferences = preferences,
             notifier = storeUpdateNotifier,
+            appInstaller = appInstaller,
         )
     }
 

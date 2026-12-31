@@ -393,6 +393,125 @@ class ZenqSelfUpdateTest {
     }
 
     @Test
+    fun checkForUpdate_parsesMarkdownTableVersionCodeWithoutExtraMetadataFetch() = runBlocking {
+        val sha = "d".repeat(64)
+        var releaseInfoFetchCount = 0
+        val releaseJson = """
+            {
+              "tag_name": "latest",
+              "name": "ZENQ STORE Latest (v1.0.18)",
+              "body": "## ZENQ STORE v1.0.18\n\nFaster updates\n\n| Field | Value |\n| :--- | :--- |\n| **Version Code** | 18 |\n\n### SHA-256 Checksums\n```text\n$sha  Zenq-Store-latest.apk\n```",
+              "published_at": "2026-12-31T08:00:00Z",
+              "assets": [
+                {
+                  "name": "Zenq-Store-latest.apk",
+                  "browser_download_url": "https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases/download/latest/Zenq-Store-latest.apk",
+                  "size": 14000000
+                },
+                {
+                  "name": "release-info.json",
+                  "browser_download_url": "https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases/download/latest/release-info.json",
+                  "size": 450
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val client = NetworkClient(context, Interceptor { chain ->
+            if (chain.request().url.toString().endsWith("release-info.json")) {
+                releaseInfoFetchCount++
+            }
+            response(chain.request(), 200, releaseJson)
+        })
+        val repo = StoreUpdateRepository(context, client, prefs, notifier, validator)
+
+        val status = repo.checkForUpdate(
+            bypassCache = true,
+            installedVersionNameOverride = "1.0.15",
+            installedVersionCodeOverride = 15L,
+        )
+        assertTrue(status is StoreUpdateCheckStatus.UpdateAvailable)
+        val avail = status as StoreUpdateCheckStatus.UpdateAvailable
+        assertEquals("1.0.18", avail.release.versionName)
+        assertEquals(18L, avail.release.versionCode)
+        assertEquals(sha, avail.release.expectedSha256)
+        assertEquals(0, releaseInfoFetchCount)
+    }
+
+    @Test
+    fun downloadAndVerify_preservesPartialFileAndResumesViaRange() = runBlocking {
+        assertTrue(
+            StoreUpdateRepository.isTrustedDownloadUrl(
+                "https://github-releases.githubusercontent.com/github-production-release-asset/12345"
+            )
+        )
+        val updateDir = File(context.getExternalFilesDir(null) ?: context.filesDir, "store-updates").apply { mkdirs() }
+        val partFile = File(updateDir, "${StoreUpdateRepository.SAFE_APK_FILE_NAME}.part")
+        val metaFile = File(updateDir, "${StoreUpdateRepository.SAFE_APK_FILE_NAME}.part.meta")
+        val targetFile = File(updateDir, StoreUpdateRepository.SAFE_APK_FILE_NAME)
+        partFile.delete()
+        metaFile.delete()
+        targetFile.delete()
+
+        val fullPayload = ByteArray(1024) { (it % 127).toByte() }
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(fullPayload)
+            .joinToString("") { "%02x".format(it) }
+        val observedRanges = mutableListOf<String?>()
+        var callCount = 0
+
+        val client = NetworkClient(context, Interceptor { chain ->
+            callCount++
+            observedRanges += chain.request().header("Range")
+            if (callCount == 1) {
+                // Simulate interrupted first download delivering first 400 bytes
+                val partial = fullPayload.copyOfRange(0, 400)
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "application/vnd.android.package-archive")
+                    .header("Content-Length", fullPayload.size.toString())
+                    .body(partial.toResponseBody("application/vnd.android.package-archive".toMediaType()))
+                    .build()
+            } else {
+                val remainder = fullPayload.copyOfRange(400, fullPayload.size)
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(206)
+                    .message("Partial Content")
+                    .header("Content-Type", "application/vnd.android.package-archive")
+                    .header("Content-Length", remainder.size.toString())
+                    .header("Content-Range", "bytes 400-${fullPayload.size - 1}/${fullPayload.size}")
+                    .body(remainder.toResponseBody("application/vnd.android.package-archive".toMediaType()))
+                    .build()
+            }
+        })
+        val repo = StoreUpdateRepository(context, client, prefs, notifier, validator)
+        val release = StoreReleaseInfo(
+            tagName = "v1.0.20",
+            versionName = "1.0.20",
+            versionCode = 20L,
+            releaseName = "ZENQ STORE v1.0.20",
+            releaseNotes = "",
+            publishedAt = "",
+            assetName = StoreUpdateRepository.EXPECTED_ASSET_NAME,
+            downloadUrl = BrandConfig.ZENQ_LATEST_APK_URL,
+            sizeBytes = fullPayload.size.toLong(),
+            expectedSha256 = digest,
+            htmlUrl = BrandConfig.ZENQ_LATEST_RELEASE_URL,
+        )
+
+        // Attempt 1 downloads 400 bytes, retries internally once via Range: bytes=400-, verifies SHA-256,
+        // and proceeds to APK structure validation (which rejects synthetic bytes after SHA succeeds).
+        val result = repo.downloadAndVerify(release)
+        assertTrue(result is StoreDownloadState.Failed)
+        assertFalse((result as StoreDownloadState.Failed).message.contains("SHA-256"))
+        assertTrue(observedRanges.contains("bytes=400-"))
+    }
+
+    @Test
     fun storeUpdateWorker_schedulesAndCancelsIndependently() {
         val config = Configuration.Builder().build()
         WorkManagerTestInitHelper.initializeTestWorkManager(context, config)
