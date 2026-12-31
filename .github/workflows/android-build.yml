@@ -238,9 +238,9 @@ jobs:
         if: github.event_name != 'pull_request'
         shell: bash
         env:
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 || vars.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || vars.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || vars.KEY_PASSWORD }}
         run: |
           set -euo pipefail
           MISSING=()
@@ -248,18 +248,18 @@ jobs:
           [ -z "${STORE_PASSWORD:-}" ] && MISSING+=("STORE_PASSWORD")
           [ -z "${KEY_PASSWORD:-}" ] && MISSING+=("KEY_PASSWORD")
           if [ ${#MISSING[@]} -ne 0 ]; then
-            echo "::error::Missing required GitHub Actions signing secret(s): ${MISSING[*]}. Configure them under Repository Settings -> Secrets and variables -> Actions (or run scripts/setup-github-signing.sh locally once). Refusing to publish an unsigned or debug-signed APK."
+            echo "::error::Missing required GitHub Actions signing secret(s) or variable(s): ${MISSING[*]}. Configure them under Repository Settings -> Secrets and variables -> Actions (either Secrets or Variables tab). Refusing to publish an unsigned or debug-signed APK."
             exit 1
           fi
-          echo "All required release signing secrets are present (values hidden)."
+          echo "All required release signing credentials are present (values hidden)."
 
       - name: Decode Release Keystore, Verify Credentials & Build Signed Release APK
         if: github.event_name != 'pull_request'
         shell: bash
         env:
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 || vars.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || vars.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || vars.KEY_PASSWORD }}
           KEYSTORE_PATH: ${{ runner.temp }}/zenq-upload-key.jks
         run: |
           set -euo pipefail
