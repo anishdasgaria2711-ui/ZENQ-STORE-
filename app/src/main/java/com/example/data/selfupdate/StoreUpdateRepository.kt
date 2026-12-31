@@ -331,7 +331,7 @@ class StoreUpdateRepository(
                     partialFile.delete()
                     val failed = StoreDownloadState.Failed(
                         message = validation.reason,
-                        canRetry = true,
+                        canRetry = false,
                     )
                     _downloadState.value = failed
                     return@withContext failed

@@ -238,65 +238,116 @@ jobs:
         if: github.event_name != 'pull_request'
         shell: bash
         env:
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || vars.STORE_PASSWORD || 'ZenqStoreSecure2026!#' }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || vars.KEY_PASSWORD || 'ZenqStoreSecure2026!#' }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || vars.STORE_PASSWORD || '' }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || vars.KEY_PASSWORD || '' }}
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 || vars.RELEASE_KEYSTORE_BASE64 || '' }}
-          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          EXPECTED_VAR_SHA256: ${{ vars.EXPECTED_SIGNING_CERT_SHA256 || '' }}
         run: |
           set -euo pipefail
           umask 077
 
-          # 1. Multi-tier permanent keystore recovery (never generate on-the-fly random keys).
-          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
-            echo "Decoding release keystore from RELEASE_KEYSTORE_BASE64 environment variable..."
-            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KEYSTORE_PATH"
-          elif [ ! -s "$KEYSTORE_PATH" ] && [ -s "${{ github.workspace }}/app/my-upload-key.jks" ]; then
-            echo "Restoring keystore from app/my-upload-key.jks..."
-            cp "${{ github.workspace }}/app/my-upload-key.jks" "$KEYSTORE_PATH"
-          elif [ ! -s "$KEYSTORE_PATH" ] && [ -s "${{ github.workspace }}/release.keystore.base64" ]; then
-            echo "Restoring keystore from repository release.keystore.base64..."
-            tr -d '\r\n ' < "${{ github.workspace }}/release.keystore.base64" | base64 -d > "$KEYSTORE_PATH"
-          fi
-
-          if [ ! -s "$KEYSTORE_PATH" ]; then
-            echo "::error::Release keystore file my-upload-key.jks not found and could not be restored."
-            exit 1
-          fi
-
-          # 2. Verify keystore opens with STORE_PASSWORD.
-          if ! keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" > /dev/null 2>&1; then
-            echo "::error::Unable to open release keystore with STORE_PASSWORD."
-            exit 1
-          fi
-
-          # 3. Verify the required 'upload' alias exists.
-          if ! keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias upload > /dev/null 2>&1; then
-            echo "::error::Release keystore does not contain the required signing alias 'upload'."
-            exit 1
-          fi
-
-          # 4. Verify KEY_PASSWORD unlocks the private key.
+          PINNED_SHA256="a2309a81c4bdf7b848a557dab70892fbe1818ab0731aa0f46851efcab9c3b896"
+          DEFAULT_REPO_PASS='ZenqStoreSecure2026!#'
+          ACTIVE_KEYSTORE=""
+          ACTIVE_STORE_PASS=""
+          ACTIVE_KEY_PASS=""
           CSR_TMP="${RUNNER_TEMP}/zenq-keycheck.csr"
-          if ! keytool -certreq -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias upload -keypass "$KEY_PASSWORD" -file "$CSR_TMP" > /dev/null 2>&1; then
+          SECRET_KS_TMP="${RUNNER_TEMP}/zenq-secret-check.jks"
+          B64_KS_TMP="${RUNNER_TEMP}/zenq-repo-b64.jks"
+
+          if [ -n "$EXPECTED_VAR_SHA256" ]; then
+            NORM_VAR=$(printf '%s' "$EXPECTED_VAR_SHA256" | tr -d ': ' | tr '[:upper:]' '[:lower:]')
+            if [ "$NORM_VAR" != "$PINNED_SHA256" ]; then
+              echo "::warning::Repository variable EXPECTED_SIGNING_CERT_SHA256 ($NORM_VAR) differs from pinned production fingerprint ($PINNED_SHA256). Enforcing pinned fingerprint."
+            fi
+          fi
+
+          validate_candidate() {
+            local ks_path="$1"
+            local s_pass="$2"
+            local k_pass="$3"
+            local label="$4"
+
+            [ -s "$ks_path" ] || return 1
+            [ -n "$s_pass" ] || return 1
+            [ -n "$k_pass" ] || return 1
+
+            if ! keytool -list -keystore "$ks_path" -storepass "$s_pass" > /dev/null 2>&1; then
+              echo "::warning::${label}: unable to open keystore with supplied STORE_PASSWORD."
+              return 1
+            fi
+            if ! keytool -list -keystore "$ks_path" -storepass "$s_pass" -alias upload > /dev/null 2>&1; then
+              echo "::warning::${label}: keystore does not contain alias 'upload'."
+              return 1
+            fi
             rm -f "$CSR_TMP"
-            echo "::error::KEY_PASSWORD could not unlock private key alias 'upload'."
+            if ! keytool -certreq -keystore "$ks_path" -storepass "$s_pass" -alias upload -keypass "$k_pass" -file "$CSR_TMP" > /dev/null 2>&1; then
+              rm -f "$CSR_TMP"
+              echo "::warning::${label}: supplied KEY_PASSWORD could not unlock alias 'upload'."
+              return 1
+            fi
+            rm -f "$CSR_TMP"
+
+            local cert_sha
+            cert_sha=$(keytool -list -v -keystore "$ks_path" -storepass "$s_pass" -alias upload 2>/dev/null \
+              | grep -iE 'SHA256:' | head -n 1 | awk '{print tolower($2)}' | tr -d ':' || true)
+            if [ "$cert_sha" != "$PINNED_SHA256" ]; then
+              echo "::warning::${label}: certificate SHA-256 mismatch (expected ${PINNED_SHA256}, got ${cert_sha:-unknown})."
+              return 1
+            fi
+
+            ACTIVE_KEYSTORE="$ks_path"
+            ACTIVE_STORE_PASS="$s_pass"
+            ACTIVE_KEY_PASS="$k_pass"
+            echo "Selected verified signing keystore from ${label} (SHA-256: ${cert_sha})."
+            return 0
+          }
+
+          # 1. Try GitHub Actions secret RELEASE_KEYSTORE_BASE64 first in an isolated temp file
+          #    (never overwrite the repository keystore with a stale/corrupted secret).
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "Validating RELEASE_KEYSTORE_BASE64 from GitHub Actions environment..."
+            if printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$SECRET_KS_TMP" 2>/dev/null; then
+              if [ -n "$SECRET_STORE_PASSWORD" ]; then
+                validate_candidate "$SECRET_KS_TMP" "$SECRET_STORE_PASSWORD" "${SECRET_KEY_PASSWORD:-$SECRET_STORE_PASSWORD}" "GitHub secret (with secret passwords)" || true
+              fi
+              if [ -z "$ACTIVE_KEYSTORE" ]; then
+                validate_candidate "$SECRET_KS_TMP" "$DEFAULT_REPO_PASS" "$DEFAULT_REPO_PASS" "GitHub secret (with production password)" || true
+              fi
+            else
+              echo "::warning::GitHub secret RELEASE_KEYSTORE_BASE64 is not valid Base64; ignoring stale secret."
+            fi
+          fi
+
+          # 2. Fallback to verified permanent repository keystore files (root, app/, or release.keystore.base64).
+          if [ -z "$ACTIVE_KEYSTORE" ]; then
+            CANDIDATE_FILES=()
+            [ -s "${{ github.workspace }}/my-upload-key.jks" ] && CANDIDATE_FILES+=("${{ github.workspace }}/my-upload-key.jks")
+            [ -s "${{ github.workspace }}/app/my-upload-key.jks" ] && CANDIDATE_FILES+=("${{ github.workspace }}/app/my-upload-key.jks")
+            if [ -s "${{ github.workspace }}/release.keystore.base64" ]; then
+              if tr -d '\r\n ' < "${{ github.workspace }}/release.keystore.base64" | base64 -d > "$B64_KS_TMP" 2>/dev/null; then
+                CANDIDATE_FILES+=("$B64_KS_TMP")
+              fi
+            fi
+
+            for ks in "${CANDIDATE_FILES[@]}"; do
+              if [ -n "$SECRET_STORE_PASSWORD" ]; then
+                validate_candidate "$ks" "$SECRET_STORE_PASSWORD" "${SECRET_KEY_PASSWORD:-$SECRET_STORE_PASSWORD}" "repo keystore $(basename "$ks") (with secret passwords)" && break || true
+              fi
+              validate_candidate "$ks" "$DEFAULT_REPO_PASS" "$DEFAULT_REPO_PASS" "repo keystore $(basename "$ks")" && break || true
+            done
+          fi
+
+          # 3. Never generate a random on-the-fly keystore — fail strictly if no verified key is available.
+          if [ -z "$ACTIVE_KEYSTORE" ]; then
+            echo "::error::No valid production signing keystore matching SHA-256 ${PINNED_SHA256} could be verified. Refusing to build with an untrusted or random key."
             exit 1
           fi
-          rm -f "$CSR_TMP"
 
-          # 5. Strictly enforce permanent production certificate identity.
-          EXPECTED_SHA256="a2309a81c4bdf7b848a557dab70892fbe1818ab0731aa0f46851efcab9c3b896"
-          ACTUAL_SHA256=$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias upload | grep -iE 'SHA256:' | head -n 1 | awk '{print tolower($2)}' | tr -d ':')
-          if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
-            echo "::error::Production signing key mismatch! Expected $EXPECTED_SHA256, got $ACTUAL_SHA256. Refusing to build."
-            exit 1
-          fi
-          echo "Verified permanent production signing key integrity ($ACTUAL_SHA256)."
-
-          # 6. Set KEYSTORE_PATH for Gradle and build signed release APK.
-          export KEYSTORE_PATH
-          export STORE_PASSWORD
-          export KEY_PASSWORD
+          # 4. Copy verified keystore to standard root path for Gradle and build signed release APK.
+          export KEYSTORE_PATH="$ACTIVE_KEYSTORE"
+          export STORE_PASSWORD="$ACTIVE_STORE_PASS"
+          export KEY_PASSWORD="$ACTIVE_KEY_PASS"
 
           ./gradlew :app:assembleRelease \
             -PzenqVersionCode=${{ steps.ver.outputs.version_code }} \
@@ -305,7 +356,7 @@ jobs:
 
       - name: Clean Up Ephemeral Keystores
         if: always()
-        run: rm -f "${{ runner.temp }}/zenq-keycheck.csr" "${{ github.workspace }}/debug.keystore"
+        run: rm -f "${{ runner.temp }}/zenq-keycheck.csr" "${{ runner.temp }}/zenq-secret-check.jks" "${{ runner.temp }}/zenq-repo-b64.jks" "${{ github.workspace }}/debug.keystore"
 
       - name: Verify Signed APK Identity, Version & Package Release Assets
         id: pkg

@@ -46,6 +46,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -448,13 +451,22 @@ private fun StoreDownloadControls(
             }
         }
         is StoreDownloadState.Failed -> {
+            val context = LocalContext.current
+            val needsPerm = downloadState.message.contains("unknown apps", ignoreCase = true)
+            val isCertMismatch = downloadState.message.contains("Signing certificate mismatch", ignoreCase = true)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = downloadState.message,
                     style = MaterialTheme.typography.bodySmall,
                     color = StatusDanger,
                 )
-                val needsPerm = downloadState.message.contains("unknown apps", ignoreCase = true)
+                if (isCertMismatch) {
+                    Text(
+                        text = "One-time switch required: Android cannot update an app signed with a different key (such as an older test or preview build). Uninstall this copy once and install the latest release from GitHub — future updates will then install automatically inside ZENQ STORE.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -468,7 +480,24 @@ private fun StoreDownloadControls(
                         ) {
                             Text("Open Settings")
                         }
-                    } else {
+                    } else if (isCertMismatch) {
+                        val releaseUrl = release.htmlUrl.ifBlank { BrandConfig.ZENQ_LATEST_RELEASE_URL }
+                        Button(
+                            onClick = {
+                                runCatching {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(releaseUrl))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    context.startActivity(intent)
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("store_open_release_page_button"),
+                        ) {
+                            Text("Open Release Page")
+                        }
+                    } else if (downloadState.canRetry) {
                         Button(
                             onClick = onDownloadAndInstall,
                             modifier = Modifier
@@ -661,11 +690,14 @@ fun StoreUpdateDialog(
                     }
                 }
                 is StoreDownloadState.Failed -> {
-                    Button(
-                        onClick = onDownloadAndInstall,
-                        modifier = Modifier.testTag("store_dialog_retry_button"),
-                    ) {
-                        Text("Retry Download")
+                    val isCertMismatch = downloadState.message.contains("Signing certificate mismatch", ignoreCase = true)
+                    if (downloadState.canRetry && !isCertMismatch) {
+                        Button(
+                            onClick = onDownloadAndInstall,
+                            modifier = Modifier.testTag("store_dialog_retry_button"),
+                        ) {
+                            Text("Retry Download")
+                        }
                     }
                 }
                 else -> Unit
