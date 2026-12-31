@@ -685,6 +685,9 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     fun checkStoreUpdate(force: Boolean = true, notifyUser: Boolean = false) {
         viewModelScope.launch {
             if (!settings.value.autoCheckUpdates && !force) return@launch
+            if (force) {
+                container.storeUpdateRepository.resetDownloadState()
+            }
             val result = container.storeUpdateRepository.checkForUpdate(
                 notifyUser = notifyUser,
                 bypassCache = force,
@@ -703,6 +706,7 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
 
     fun downloadAndInstallStoreUpdate(release: StoreReleaseInfo) {
         viewModelScope.launch {
+            container.storeUpdateRepository.resetDownloadState()
             val result = container.storeUpdateRepository.downloadAndVerify(release)
             when (result) {
                 is StoreDownloadState.ReadyToInstall -> installReadyStoreUpdate(result.filePath)

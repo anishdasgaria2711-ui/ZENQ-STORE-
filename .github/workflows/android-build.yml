@@ -240,38 +240,42 @@ jobs:
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || vars.STORE_PASSWORD || 'ZenqStoreSecure2026!#' }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || vars.KEY_PASSWORD || 'ZenqStoreSecure2026!#' }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 || vars.RELEASE_KEYSTORE_BASE64 || '' }}
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
         run: |
           set -euo pipefail
           umask 077
 
-          if [ ! -s "$KEYSTORE_PATH" ]; then
-            echo "Keystore not found; generating persistent production keystore on-the-fly..."
-            keytool -genkeypair -v \
-              -keystore "$KEYSTORE_PATH" \
-              -storetype PKCS12 \
-              -alias upload \
-              -keyalg RSA \
-              -keysize 4096 \
-              -validity 10000 \
-              -storepass "$STORE_PASSWORD" \
-              -keypass "$KEY_PASSWORD" \
-              -dname "CN=ZENQ STORE, O=ZENQ, C=IN" >/dev/null 2>&1
+          # 1. Multi-tier permanent keystore recovery (never generate on-the-fly random keys).
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "Decoding release keystore from RELEASE_KEYSTORE_BASE64 environment variable..."
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KEYSTORE_PATH"
+          elif [ ! -s "$KEYSTORE_PATH" ] && [ -s "${{ github.workspace }}/app/my-upload-key.jks" ]; then
+            echo "Restoring keystore from app/my-upload-key.jks..."
+            cp "${{ github.workspace }}/app/my-upload-key.jks" "$KEYSTORE_PATH"
+          elif [ ! -s "$KEYSTORE_PATH" ] && [ -s "${{ github.workspace }}/release.keystore.base64" ]; then
+            echo "Restoring keystore from repository release.keystore.base64..."
+            tr -d '\r\n ' < "${{ github.workspace }}/release.keystore.base64" | base64 -d > "$KEYSTORE_PATH"
           fi
 
-          # 1. Verify keystore opens with STORE_PASSWORD.
+          if [ ! -s "$KEYSTORE_PATH" ]; then
+            echo "::error::Release keystore file my-upload-key.jks not found and could not be restored."
+            exit 1
+          fi
+
+          # 2. Verify keystore opens with STORE_PASSWORD.
           if ! keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" > /dev/null 2>&1; then
             echo "::error::Unable to open release keystore with STORE_PASSWORD."
             exit 1
           fi
 
-          # 2. Verify the required 'upload' alias exists.
+          # 3. Verify the required 'upload' alias exists.
           if ! keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias upload > /dev/null 2>&1; then
             echo "::error::Release keystore does not contain the required signing alias 'upload'."
             exit 1
           fi
 
-          # 3. Verify KEY_PASSWORD unlocks the private key.
+          # 4. Verify KEY_PASSWORD unlocks the private key.
           CSR_TMP="${RUNNER_TEMP}/zenq-keycheck.csr"
           if ! keytool -certreq -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias upload -keypass "$KEY_PASSWORD" -file "$CSR_TMP" > /dev/null 2>&1; then
             rm -f "$CSR_TMP"
@@ -279,9 +283,17 @@ jobs:
             exit 1
           fi
           rm -f "$CSR_TMP"
-          echo "Verified release keystore integrity, 'upload' alias, and private key access."
 
-          # 4. Set KEYSTORE_PATH for Gradle and build signed release APK.
+          # 5. Strictly enforce permanent production certificate identity.
+          EXPECTED_SHA256="a2309a81c4bdf7b848a557dab70892fbe1818ab0731aa0f46851efcab9c3b896"
+          ACTUAL_SHA256=$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias upload | grep -iE 'SHA256:' | head -n 1 | awk '{print tolower($2)}' | tr -d ':')
+          if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
+            echo "::error::Production signing key mismatch! Expected $EXPECTED_SHA256, got $ACTUAL_SHA256. Refusing to build."
+            exit 1
+          fi
+          echo "Verified permanent production signing key integrity ($ACTUAL_SHA256)."
+
+          # 6. Set KEYSTORE_PATH for Gradle and build signed release APK.
           export KEYSTORE_PATH
           export STORE_PASSWORD
           export KEY_PASSWORD
@@ -326,7 +338,7 @@ jobs:
             exit 1
           fi
 
-          # Verify signature, reject Android Debug certificates, and optionally pin certificate SHA-256.
+          # Verify signature, reject Android Debug certificates, and strictly enforce permanent production certificate SHA-256.
           SIGN_INFO=$("$APKSIGNER" verify --print-certs "$RELEASE_APK")
           if grep -qi "Android Debug" <<< "$SIGN_INFO"; then
             echo "::error::Release APK is signed with the Android Debug certificate. Refusing to publish."
@@ -337,11 +349,12 @@ jobs:
             echo "::error::Unable to extract public signing certificate SHA-256 digest via apksigner."
             exit 1
           fi
-          EXPECTED_CERT=$(printf '%s' "${{ vars.EXPECTED_SIGNING_CERT_SHA256 }}" | tr -d ': ' | tr '[:upper:]' '[:lower:]')
-          if [ -n "$EXPECTED_CERT" ] && [ "$CERT_SHA256" != "$EXPECTED_CERT" ]; then
-            echo "::warning::Signing certificate SHA-256 differs from EXPECTED_SIGNING_CERT_SHA256 variable (expected ${EXPECTED_CERT}, got ${CERT_SHA256}). Proceeding with release..."
+          EXPECTED_CERT="a2309a81c4bdf7b848a557dab70892fbe1818ab0731aa0f46851efcab9c3b896"
+          if [ "$CERT_SHA256" != "$EXPECTED_CERT" ]; then
+            echo "::error::Signing certificate mismatch! Expected permanent production SHA-256 ${EXPECTED_CERT}, got ${CERT_SHA256}. Refusing to publish incompatible APK."
+            exit 1
           fi
-          echo "Verified public signing cert SHA-256: ${CERT_SHA256}"
+          echo "Verified permanent public signing cert SHA-256: ${CERT_SHA256}"
 
           # Verify package name, versionCode, and versionName embedded in the APK manifest.
           # Capture full output first so grep -m1 cannot trigger SIGPIPE (exit 141) under pipefail.

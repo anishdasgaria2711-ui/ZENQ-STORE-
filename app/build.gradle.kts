@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Base64
 
 plugins {
   alias(libs.plugins.android.application)
@@ -29,8 +30,15 @@ android {
       val envPath = System.getenv("KEYSTORE_PATH")
       val rootKey = file("${rootDir}/my-upload-key.jks")
       val projectKey = file("${project.projectDir}/my-upload-key.jks")
+      val base64Key = file("${rootDir}/release.keystore.base64")
+      if (!rootKey.exists() && !projectKey.exists() && base64Key.exists()) {
+        try {
+          val cleanB64 = base64Key.readText().replace("\\s".toRegex(), "")
+          rootKey.writeBytes(Base64.getDecoder().decode(cleanB64))
+        } catch (_: Exception) {}
+      }
       storeFile = when {
-        !envPath.isNullOrBlank() -> file(envPath)
+        !envPath.isNullOrBlank() && file(envPath).exists() -> file(envPath)
         rootKey.exists() -> rootKey
         else -> projectKey
       }

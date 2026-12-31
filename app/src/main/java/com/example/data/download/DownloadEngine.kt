@@ -111,37 +111,46 @@ class DownloadEngine(
         iconUrl: String = "",
         expectedSha256: String = "",
     ): DownloadTask {
-        // Prevent duplicate active downloads for the same URL or same active app/package
-        val existing = _tasks.value.firstOrNull { task ->
-            val isActive = task.status == DownloadStatus.QUEUED || task.status == DownloadStatus.DOWNLOADING
-            isActive && (
-                task.url == url ||
-                    (appId.isNotBlank() && task.appId == appId) ||
-                    (packageName.isNotBlank() && task.packageName == packageName)
-                )
-        }
-        if (existing != null) return existing
+        val task = synchronized(taskLock) {
+            // Prevent duplicate downloads for the same URL or active app/package
+            val existing = _tasks.value.firstOrNull { task ->
+                val isRunning = task.status == DownloadStatus.QUEUED || task.status == DownloadStatus.DOWNLOADING
+                val isCompletedWithFile = task.status == DownloadStatus.COMPLETED && File(task.filePath).exists()
+                (isRunning || isCompletedWithFile) && (
+                    task.url == url ||
+                        (appId.isNotBlank() && task.appId == appId) ||
+                        (packageName.isNotBlank() && task.packageName == packageName)
+                    )
+            }
+            if (existing != null) return@synchronized existing
 
-        val safeFileName = fileName.replace(Regex("[^A-Za-z0-9._\\-]"), "_").ifBlank { "${appId}.apk" }
-        val targetFile = File(downloadDir, "${System.currentTimeMillis()}_$safeFileName")
-        val task = DownloadTask(
-            id = UUID.randomUUID().toString(),
-            appId = appId,
-            appName = appName,
-            packageName = packageName,
-            version = version,
-            url = url,
-            fileName = safeFileName,
-            filePath = targetFile.absolutePath,
-            status = DownloadStatus.QUEUED,
-            downloadedBytes = 0L,
-            totalBytes = expectedSize,
-            expectedSha256 = expectedSha256.trim().lowercase(),
-            iconUrl = iconUrl,
-        )
-        controlActions.remove(task.id)
-        upsertTask(task)
-        startJob(task.id)
+            val safeFileName = fileName.replace(Regex("[^A-Za-z0-9._\\-]"), "_").ifBlank { "${appId}.apk" }
+            val targetFile = File(downloadDir, "${System.currentTimeMillis()}_$safeFileName")
+            val newTask = DownloadTask(
+                id = UUID.randomUUID().toString(),
+                appId = appId,
+                appName = appName,
+                packageName = packageName,
+                version = version,
+                url = url,
+                fileName = safeFileName,
+                filePath = targetFile.absolutePath,
+                status = DownloadStatus.QUEUED,
+                downloadedBytes = 0L,
+                totalBytes = expectedSize,
+                expectedSha256 = expectedSha256.trim().lowercase(),
+                iconUrl = iconUrl,
+            )
+            controlActions.remove(newTask.id)
+            replaceTaskLocked(newTask)
+            newTask
+        }
+
+        // If an existing task was returned, we don't start a duplicate job
+        if (task.status == DownloadStatus.QUEUED && !activeJobs.containsKey(task.id)) {
+            scope.launch { runCatching { downloadDao.upsert(task.toEntity()) } }
+            startJob(task.id)
+        }
         return task
     }
 
@@ -286,6 +295,7 @@ class DownloadEngine(
                 } else {
                     activeJobs.remove(taskId)
                 }
+                activeCalls.remove(taskId)
                 refreshNotification()
             }
         }

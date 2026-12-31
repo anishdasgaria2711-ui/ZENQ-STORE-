@@ -468,7 +468,7 @@ private fun StoreDownloadControls(
                         ) {
                             Text("Open Settings")
                         }
-                    } else if (downloadState.canRetry) {
+                    } else {
                         Button(
                             onClick = onDownloadAndInstall,
                             modifier = Modifier
@@ -658,6 +658,14 @@ fun StoreUpdateDialog(
                         colors = ButtonDefaults.buttonColors(containerColor = StatusSafe),
                     ) {
                         Text("Install Update")
+                    }
+                }
+                is StoreDownloadState.Failed -> {
+                    Button(
+                        onClick = onDownloadAndInstall,
+                        modifier = Modifier.testTag("store_dialog_retry_button"),
+                    ) {
+                        Text("Retry Download")
                     }
                 }
                 else -> Unit

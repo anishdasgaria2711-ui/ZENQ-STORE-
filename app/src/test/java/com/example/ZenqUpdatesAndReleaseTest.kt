@@ -41,6 +41,10 @@ import com.example.ui.ZenqViewModel
 import com.example.ui.components.CardActionButton
 import com.example.ui.screens.UpdatesScreen
 import com.example.ui.theme.ZenqStoreTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -52,6 +56,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -470,9 +475,9 @@ class ZenqUpdatesAndReleaseTest {
             assertEquals(okTask.id, dupTask.id)
 
             // Wait for coroutine download completion
-            repeat(40) {
+            for (i in 0 until 100) {
                 val cur = engine.tasks.value.firstOrNull { it.id == okTask.id }
-                if (cur?.status == DownloadStatus.COMPLETED || cur?.status == DownloadStatus.FAILED) return@repeat
+                if (cur?.status == DownloadStatus.COMPLETED || cur?.status == DownloadStatus.FAILED) break
                 delay(50)
             }
             val finishedOk = engine.tasks.value.first { it.id == okTask.id }
@@ -491,15 +496,132 @@ class ZenqUpdatesAndReleaseTest {
                 expectedSize = payloadBytes.size.toLong(),
                 expectedSha256 = "f".repeat(64),
             )
-            repeat(40) {
+            for (i in 0 until 100) {
                 val cur = engine.tasks.value.firstOrNull { it.id == badTask.id }
-                if (cur?.status == DownloadStatus.COMPLETED || cur?.status == DownloadStatus.FAILED) return@repeat
+                if (cur?.status == DownloadStatus.COMPLETED || cur?.status == DownloadStatus.FAILED) break
                 delay(50)
             }
             val finishedBad = engine.tasks.value.first { it.id == badTask.id }
             assertEquals(DownloadStatus.FAILED, finishedBad.status)
             assertTrue(finishedBad.errorMessage.orEmpty().contains("SHA-256", ignoreCase = true))
             assertFalse(File(finishedBad.filePath).exists())
+        } finally {
+            engine.shutdown()
+            delay(50)
+        }
+    }
+
+    @Test
+    fun downloadEngine_regressionSuite_coversConcurrencyRetryCancellationAndMissingChecksums() = runBlocking {
+        val payloadBytes = ByteArray(512) { idx -> if (idx == 0) 0x50 else if (idx == 1) 0x4B else (idx and 0xFF).toByte() }
+        val actualSha = MessageDigest.getInstance("SHA-256").digest(payloadBytes).joinToString("") { "%02x".format(it) }
+
+        val client = NetworkClient(context, Interceptor { chain ->
+            Response.Builder()
+                .request(chain.request())
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .header("Content-Type", "application/vnd.android.package-archive")
+                .header("Content-Length", payloadBytes.size.toString())
+                .body(payloadBytes.toResponseBody("application/vnd.android.package-archive".toMediaType()))
+                .build()
+        })
+        val engine = DownloadEngine(context, client, db.downloadDao())
+        try {
+            // Test 1: Concurrent enqueue requests share a single task without duplicates
+            val concurrentResults = coroutineScope {
+                (0 until 10).map {
+                    async(Dispatchers.IO) {
+                        engine.enqueue(
+                            appId = "concurrent_app",
+                            appName = "Concurrent App",
+                            packageName = "org.zenq.concurrent",
+                            version = "1.0.0",
+                            url = "https://example.com/concurrent.apk",
+                            fileName = "concurrent.apk",
+                            expectedSize = payloadBytes.size.toLong(),
+                            expectedSha256 = actualSha,
+                        )
+                    }
+                }.awaitAll()
+            }
+            val firstId = concurrentResults.first().id
+            assertTrue(concurrentResults.all { it.id == firstId })
+            assertEquals(1, engine.tasks.value.count { it.appId == "concurrent_app" })
+
+            // Test 2: Missing/empty checksum succeeds and completes normally
+            val noShaTask = engine.enqueue(
+                appId = "no_sha_app",
+                appName = "No Sha App",
+                packageName = "org.zenq.nosha",
+                version = "1.0.0",
+                url = "https://example.com/nosha.apk",
+                fileName = "nosha.apk",
+                expectedSize = payloadBytes.size.toLong(),
+                expectedSha256 = "",
+            )
+            for (i in 0 until 100) {
+                val cur = engine.tasks.value.firstOrNull { it.id == noShaTask.id }
+                if (cur?.status == DownloadStatus.COMPLETED || cur?.status == DownloadStatus.FAILED) break
+                delay(50)
+            }
+            val finishedNoSha = engine.tasks.value.first { it.id == noShaTask.id }
+            assertEquals(DownloadStatus.COMPLETED, finishedNoSha.status)
+            assertEquals(actualSha, finishedNoSha.sha256)
+            assertTrue(File(finishedNoSha.filePath).exists())
+
+            // Test 3: Failed task allows a new retry attempt
+            val failTask = engine.enqueue(
+                appId = "retry_app",
+                appName = "Retry App",
+                packageName = "org.zenq.retry",
+                version = "1.0.0",
+                url = "https://example.com/retry.apk",
+                fileName = "retry.apk",
+                expectedSha256 = "0".repeat(64), // intentional mismatch
+            )
+            for (i in 0 until 100) {
+                val cur = engine.tasks.value.firstOrNull { it.id == failTask.id }
+                if (cur?.status == DownloadStatus.COMPLETED || cur?.status == DownloadStatus.FAILED) break
+                delay(50)
+            }
+            val failedTask = engine.tasks.value.first { it.id == failTask.id }
+            assertEquals(DownloadStatus.FAILED, failedTask.status)
+
+            // Re-enqueuing with correct SHA allows a new attempt
+            val retriedTask = engine.enqueue(
+                appId = "retry_app",
+                appName = "Retry App",
+                packageName = "org.zenq.retry",
+                version = "1.0.0",
+                url = "https://example.com/retry.apk",
+                fileName = "retry.apk",
+                expectedSha256 = actualSha,
+            )
+            assertNotEquals(failedTask.id, retriedTask.id)
+            for (i in 0 until 100) {
+                val cur = engine.tasks.value.firstOrNull { it.id == retriedTask.id }
+                if (cur?.status == DownloadStatus.COMPLETED || cur?.status == DownloadStatus.FAILED) break
+                delay(50)
+            }
+            val finishedRetry = engine.tasks.value.first { it.id == retriedTask.id }
+            assertEquals(DownloadStatus.COMPLETED, finishedRetry.status)
+            assertTrue(File(finishedRetry.filePath).exists())
+
+            // Test 4: Cancellation marks CANCELLED and removes file
+            val cancelTask = engine.enqueue(
+                appId = "cancel_app",
+                appName = "Cancel App",
+                packageName = "org.zenq.cancel",
+                version = "1.0.0",
+                url = "https://example.com/cancel.apk",
+                fileName = "cancel.apk",
+            )
+            engine.cancel(cancelTask.id)
+            val cancelledTask = engine.tasks.value.first { it.id == cancelTask.id }
+            assertEquals(DownloadStatus.CANCELLED, cancelledTask.status)
+            assertFalse(File(cancelledTask.filePath).exists())
         } finally {
             engine.shutdown()
             delay(50)
