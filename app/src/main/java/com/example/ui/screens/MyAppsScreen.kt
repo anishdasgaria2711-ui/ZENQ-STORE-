@@ -463,10 +463,11 @@ private fun DownloadTaskCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = if (task.totalBytes > 0L) {
-                            "${VersionUtils.formatBytes(task.downloadedBytes)} / ${VersionUtils.formatBytes(task.totalBytes)}"
-                        } else {
-                            VersionUtils.formatBytes(task.downloadedBytes)
+                        text = when {
+                            task.status == DownloadStatus.QUEUED -> "Queued…"
+                            task.totalBytes > 0L -> "${(task.progress * 100).toInt()}% • ${VersionUtils.formatBytes(task.downloadedBytes)} / ${VersionUtils.formatBytes(task.totalBytes)}"
+                            task.downloadedBytes > 0L -> VersionUtils.formatBytes(task.downloadedBytes)
+                            else -> "Connecting…"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

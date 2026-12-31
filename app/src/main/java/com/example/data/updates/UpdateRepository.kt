@@ -438,8 +438,8 @@ class UpdateRepository(
         downloadCount = downloadCount,
         sizeLabel = sizeLabel,
         isNonFree = isNonFree,
-        tags = tagsJoined.split(',').filter { it.isNotBlank() },
-        aliases = aliasesJoined.split(',').filter { it.isNotBlank() },
+        tags = tagsJoined.split('\n').filter { it.isNotBlank() },
+        aliases = aliasesJoined.split('\n').filter { it.isNotBlank() },
     )
 
     companion object {

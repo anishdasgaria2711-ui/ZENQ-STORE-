@@ -83,7 +83,7 @@ class UpdateChecker(
                                 app = app,
                                 preferredForge = null,
                                 preferredAbi = currentSettings.preferredAbi,
-                                preferLiveUpstream = true,
+                                preferLiveUpstream = bypassCache,
                                 bypassCache = bypassCache,
                             ).also { releaseMemo[memoKey] = it }
                         }

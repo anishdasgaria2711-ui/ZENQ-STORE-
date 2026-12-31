@@ -450,13 +450,26 @@ private fun UpdateEntryItemCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val progressLabel = when {
+                        matchingTask.status == DownloadStatus.QUEUED -> "Queued…"
+                        matchingTask.totalBytes > 0L -> buildString {
+                            append("${(matchingTask.progress * 100).toInt()}% • ${VersionUtils.formatBytes(matchingTask.downloadedBytes)} / ${VersionUtils.formatBytes(matchingTask.totalBytes)}")
+                            if (matchingTask.speedBytesPerSec > 0L) append(" • ${VersionUtils.formatSpeed(matchingTask.speedBytesPerSec)}")
+                        }
+                        else -> buildString {
+                            append("Downloading… ${VersionUtils.formatBytes(matchingTask.downloadedBytes)}")
+                            if (matchingTask.speedBytesPerSec > 0L) append(" • ${VersionUtils.formatSpeed(matchingTask.speedBytesPerSec)}")
+                        }
+                    }
                     Text(
-                        text = if (matchingTask.totalBytes > 0L) {
-                            "${(matchingTask.progress * 100).toInt()}% • ${VersionUtils.formatBytes(matchingTask.downloadedBytes)}"
-                        } else if (matchingTask.status == DownloadStatus.QUEUED) "Queued…" else "Downloading…",
+                        text = progressLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
+                    Spacer(Modifier.width(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = onPause,

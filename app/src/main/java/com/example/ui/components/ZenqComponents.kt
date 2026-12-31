@@ -384,10 +384,11 @@ fun CardActionButton(
             MaterialTheme.colorScheme.primary,
         )
         is CardActionStatus.Downloading -> {
-            val pct = if (status.task.totalBytes > 0L) {
-                "${(status.task.progress * 100).toInt()}%"
-            } else {
-                "…"
+            val pct = when {
+                status.task.status == com.example.domain.DownloadStatus.QUEUED -> "Wait"
+                status.task.totalBytes > 0L -> "${(status.task.progress * 100).toInt()}%"
+                status.task.downloadedBytes > 0L -> com.example.domain.VersionUtils.formatBytes(status.task.downloadedBytes)
+                else -> "…"
             }
             Quad(
                 pct,

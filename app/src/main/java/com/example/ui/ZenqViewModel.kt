@@ -59,6 +59,7 @@ import com.google.firebase.ai.type.content
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -66,6 +67,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -175,6 +177,8 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
 
     private val autoInstallTaskIds = ConcurrentHashMap.newKeySet<String>()
     private val autoPromptedVersions = ConcurrentHashMap.newKeySet<String>()
+    private var loadReleaseJob: Job? = null
+    private var lockedVariantJob: Job? = null
 
     // All cached apps combined
     val allApps: StateFlow<List<StoreApp>> = container.catalogueRepository.cachedApps
@@ -662,23 +666,27 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                 val lastAt = container.preferences.getLastUpdateCheckAt()
                 if (System.currentTimeMillis() - lastAt < AUTO_CHECK_COOLDOWN_MS) return@launch
             }
-            runUpdateCheck(notifyUser = notifyUser, showResultBanner = force)
+            runUpdateCheck(notifyUser = notifyUser, showResultBanner = force, bypassCache = force)
         }
     }
 
     fun checkAllUpdates() {
         viewModelScope.launch {
-            runUpdateCheck(notifyUser = false, showResultBanner = true)
+            runUpdateCheck(notifyUser = false, showResultBanner = true, bypassCache = true)
         }
     }
 
-    private suspend fun runUpdateCheck(notifyUser: Boolean, showResultBanner: Boolean) {
+    private suspend fun runUpdateCheck(
+        notifyUser: Boolean,
+        showResultBanner: Boolean,
+        bypassCache: Boolean = true,
+    ) {
         if (_updateCheckState.value.isChecking) return
         _updateCheckState.value = _updateCheckState.value.copy(isChecking = true, errorMessage = null)
         try {
             val summary = container.updateChecker.checkForUpdates(
                 notifyUser = notifyUser,
-                bypassCache = true,
+                bypassCache = bypassCache,
             )
             _updateCheckState.value = UpdateCheckState(
                 isChecking = false,
@@ -816,7 +824,8 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
 
     // Release resolution for AppDetail (uses fresh upstream check so Download Latest always targets newest release)
     fun loadReleaseForApp(app: StoreApp, overrideForge: ForgeType? = null) {
-        viewModelScope.launch {
+        loadReleaseJob?.cancel()
+        loadReleaseJob = viewModelScope.launch {
             _activeRelease.value = LoadState.Loading
             if (overrideForge != null) {
                 container.preferences.setPreferredForge(app.id, overrideForge.name)
@@ -830,12 +839,17 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                 bypassCache = overrideForge != null,
             )
                 .onSuccess { release -> _activeRelease.value = LoadState.Success(release) }
-                .onFailure { e -> _activeRelease.value = LoadState.Error(e.localizedMessage ?: "Failed to fetch release metadata.") }
+                .onFailure { e ->
+                    if (e !is CancellationException) {
+                        _activeRelease.value = LoadState.Error(e.localizedMessage ?: "Failed to fetch release metadata.")
+                    }
+                }
         }
     }
 
     fun loadLockedVariant(appId: String) {
-        viewModelScope.launch {
+        lockedVariantJob?.cancel()
+        lockedVariantJob = viewModelScope.launch {
             container.preferences.observeLockedVariant(appId).collect { _lockedVariant.value = it }
         }
     }
@@ -936,13 +950,7 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val prefAbi = settings.value.preferredAbi
                 val locked = withContext(Dispatchers.IO) {
-                    container.preferences.observeLockedVariant(app.id).let { flow ->
-                        var valOut: String? = null
-                        kotlinx.coroutines.withTimeoutOrNull(250L) {
-                            flow.collect { v -> valOut = v; throw CancellationException("read") }
-                        }
-                        valOut
-                    }
+                    container.preferences.observeLockedVariant(app.id).first()
                 }
                 container.forgeResolver.resolveLatestRelease(
                     app = app,
@@ -1047,6 +1055,10 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
             }
             container.appInstaller.installFile(task.filePath, task.appName, task.packageName)
         }
+    }
+
+    fun installViaSystemInstaller(filePath: String, appName: String, packageName: String) {
+        container.appInstaller.installViaSystemIntent(filePath, appName, packageName)
     }
 
     fun openInstallUnknownAppsSettings() = container.appInstaller.openInstallPermissionSettings()

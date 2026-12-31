@@ -254,6 +254,7 @@ class ForgeReleaseResolver(private val networkClient: NetworkClient) {
             }
         }
         try {
+            var listFetchError: Throwable? = null
             val releasesJson = runCatching {
                 networkClient.getString(
                     url = "https://api.github.com/repos/$clean/releases?per_page=10",
@@ -261,7 +262,13 @@ class ForgeReleaseResolver(private val networkClient: NetworkClient) {
                     forge = ForgeType.GITHUB,
                     maxRetries = 1,
                 )
+            }.onFailure { err ->
+                listFetchError = err
             }.getOrNull()
+
+            if (listFetchError?.message?.contains("rate limit", ignoreCase = true) == true) {
+                return@withContext Result.failure(listFetchError!!)
+            }
 
             val parsedList = mutableListOf<ReleaseInfo>()
             if (!releasesJson.isNullOrBlank() && releasesJson.trimStart().startsWith("[")) {
@@ -441,7 +448,7 @@ class ForgeReleaseResolver(private val networkClient: NetworkClient) {
             val a = assetsArr.optJSONObject(i) ?: continue
             val name = a.optString("name")
             val dl = a.optString("browser_download_url")
-            if (dl.isBlank() || !OrionCatalogProcessor.isInstallerAsset(name, dl) || !VersionUtils.isInstallableAsset(name.ifBlank { dl })) continue
+            if (dl.isBlank() || !VersionUtils.isInstallableAsset(name.ifBlank { dl })) continue
             val arch = VersionUtils.detectArchitecture(name)
             val digestRaw = a.optString("digest").trim()
             val expectedSha = when {

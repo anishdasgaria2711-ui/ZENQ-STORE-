@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -102,11 +103,13 @@ import com.example.domain.AppTab
 import com.example.domain.DownloadStatus
 import com.example.domain.InstallState
 import com.example.domain.ZenqRoute
+import com.example.platform.InstallStatusBus
 import com.example.platform.configureAppCheck
 import com.example.ui.ZenqViewModel
 import com.example.ui.icons.LocalNetworkRetryEpoch
 import com.example.ui.icons.ZenqImageLoaderFactory
 import com.example.ui.icons.rememberNetworkRetryEpoch
+import com.example.ui.motion.ZenqAnimatedProgressBar
 import com.example.ui.motion.ZenqLottieOrFallback
 import com.example.ui.motion.ZenqMotionTokens
 import com.example.ui.motion.zenqPressScale
@@ -859,8 +862,106 @@ private fun ZenqStoreApp(
                 }
             }
 
-            // Native PackageInstaller result feedback dialog
+            // Launch PackageInstaller confirmation from foreground Activity when OS requires user action
+            LaunchedEffect(installState) {
+                if (installState is InstallState.PendingUserAction) {
+                    val pending = InstallStatusBus.peekPendingConfirmIntent()
+                    if (pending != null) {
+                        runCatching { context.startActivity(pending) }
+                    }
+                }
+            }
+
+            // Native PackageInstaller live progress & result feedback dialog
             when (val state = installState) {
+                is InstallState.Installing -> {
+                    val pct = if (state.progress in 0f..1f) (state.progress * 100f).toInt() else -1
+                    AlertDialog(
+                        onDismissRequest = { /* Keep visible while staging/installing */ },
+                        title = {
+                            Text(
+                                text = buildString {
+                                    append(state.stageLabel.ifBlank { "Installing" })
+                                    if (state.appName.isNotBlank()) append(" • ${state.appName}")
+                                },
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            )
+                        },
+                        text = {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                if (pct in 0..100) {
+                                    ZenqAnimatedProgressBar(
+                                        progress = state.progress,
+                                        height = 8.dp,
+                                    )
+                                } else {
+                                    androidx.compose.material3.LinearProgressIndicator(
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = state.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (pct in 0..100) {
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = "$pct%",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = vm::dismissInstallState) {
+                                Text("Hide")
+                            }
+                        },
+                    )
+                }
+                is InstallState.PendingUserAction -> {
+                    val label = state.appName.ifBlank { state.packageName.ifBlank { "this app" } }
+                    AlertDialog(
+                        onDismissRequest = vm::dismissInstallState,
+                        title = { Text("Confirm Installation") },
+                        text = {
+                            Text(
+                                "Tap 'Open Prompt' if the Android install dialog for $label did not appear automatically."
+                            )
+                        },
+                        confirmButton = {
+                            Button(onClick = {
+                                val pending = InstallStatusBus.peekPendingConfirmIntent()
+                                if (pending != null) {
+                                    runCatching { context.startActivity(pending) }
+                                } else {
+                                    vm.dismissInstallState()
+                                }
+                            }) {
+                                Text("Open Prompt")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = vm::dismissInstallState) {
+                                Text("Close")
+                            }
+                        },
+                    )
+                }
                 is InstallState.Success -> {
                     AlertDialog(
                         onDismissRequest = vm::dismissInstallState,
@@ -888,6 +989,17 @@ private fun ZenqStoreApp(
                                 vm.dismissInstallState()
                             }) { Text("Done") }
                         },
+                        dismissButton = if (state.packageName.isNotBlank()) {
+                            {
+                                TextButton(onClick = {
+                                    vm.refreshInstalledApps()
+                                    vm.dismissInstallState()
+                                    vm.launchInstalledApp(state.packageName)
+                                }) {
+                                    Text("Open App")
+                                }
+                            }
+                        } else null,
                     )
                 }
                 is InstallState.Failed -> {
@@ -897,21 +1009,33 @@ private fun ZenqStoreApp(
                         title = { Text("Installation Status") },
                         text = { Text(state.reason) },
                         confirmButton = {
-                            if (needsPermission) {
-                                Button(onClick = {
-                                    vm.dismissInstallState()
-                                    vm.openInstallUnknownAppsSettings()
-                                }) { Text("Open Settings") }
-                            } else {
-                                Button(onClick = vm::dismissInstallState) { Text("OK") }
+                            when {
+                                needsPermission -> {
+                                    Button(onClick = {
+                                        vm.dismissInstallState()
+                                        vm.openInstallUnknownAppsSettings()
+                                    }) { Text("Open Settings") }
+                                }
+                                state.canTrySystemInstaller && state.filePath.isNotBlank() -> {
+                                    Button(onClick = {
+                                        val fp = state.filePath
+                                        val name = state.appName
+                                        val pkg = state.packageName
+                                        vm.dismissInstallState()
+                                        vm.installViaSystemInstaller(fp, name, pkg)
+                                    }) { Text("Try System Installer") }
+                                }
+                                else -> {
+                                    Button(onClick = vm::dismissInstallState) { Text("OK") }
+                                }
                             }
                         },
-                        dismissButton = if (needsPermission) {
+                        dismissButton = if (needsPermission || (state.canTrySystemInstaller && state.filePath.isNotBlank())) {
                             { TextButton(onClick = vm::dismissInstallState) { Text("Cancel") } }
                         } else null,
                     )
                 }
-                else -> {}
+                InstallState.Idle -> {}
             }
 
             // Missing dependency confirmation for Home card quick downloads

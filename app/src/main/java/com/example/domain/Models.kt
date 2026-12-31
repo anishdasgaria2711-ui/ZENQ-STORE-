@@ -386,10 +386,26 @@ data class UserProgress(
 
 sealed interface InstallState {
     data object Idle : InstallState
-    data class Installing(val packageName: String, val message: String) : InstallState
-    data class PendingUserAction(val packageName: String) : InstallState
+    data class Installing(
+        val packageName: String,
+        val message: String,
+        val appName: String = "",
+        val progress: Float = -1f,
+        val stageLabel: String = "",
+    ) : InstallState
+    data class PendingUserAction(
+        val packageName: String,
+        val appName: String = "",
+        val canLaunchConfirm: Boolean = true,
+    ) : InstallState
     data class Success(val packageName: String, val appName: String) : InstallState
-    data class Failed(val packageName: String, val reason: String) : InstallState
+    data class Failed(
+        val packageName: String,
+        val reason: String,
+        val appName: String = "",
+        val filePath: String = "",
+        val canTrySystemInstaller: Boolean = false,
+    ) : InstallState
 }
 
 data class ReleaseNoteEntry(

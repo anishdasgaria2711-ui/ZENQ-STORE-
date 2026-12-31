@@ -174,9 +174,9 @@ object VersionUtils {
     fun detectArchitecture(fileName: String): String {
         val lower = fileName.lowercase(Locale.US)
         return when {
-            "arm64-v8a" in lower || "arm64" in lower || "aarch64" in lower || "v8a" in lower -> "arm64-v8a"
-            "armeabi-v7a" in lower || "armv7" in lower || "arm32" in lower || "armeabi" in lower || "v7a" in lower -> "armeabi-v7a"
-            "x86_64" in lower || "x64" in lower || "amd64" in lower -> "x86_64"
+            "arm64-v8a" in lower || "arm64_v8a" in lower || "arm64" in lower || "aarch64" in lower || "armv8" in lower || "arm-v8a" in lower || "v8a" in lower -> "arm64-v8a"
+            "armeabi-v7a" in lower || "armeabi_v7a" in lower || "armv7" in lower || "arm-v7a" in lower || "arm32" in lower || "armeabi" in lower || "v7a" in lower -> "armeabi-v7a"
+            "x86_64" in lower || "x86-64" in lower || "x64" in lower || "amd64" in lower -> "x86_64"
             Regex("""(?:^|[-_.])x86(?:[-_.]|$)""").containsMatchIn(lower) -> "x86"
             "universal" in lower || "all" in lower -> "universal"
             else -> "universal"
