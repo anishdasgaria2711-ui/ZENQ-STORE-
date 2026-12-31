@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import com.example.branding.BrandConfig
 import com.example.domain.UserProgress
 import com.example.domain.ZenqRoute
+import com.example.ui.components.CreatorBrandingCard
 import com.example.ui.motion.zenqPressScale
 import com.example.ui.motion.zenqStaggerEntrance
 import com.example.ui.theme.StatusInfo
@@ -245,7 +246,13 @@ fun XtraScreen(
                 onClick = { onNavigate(ZenqRoute.About) },
             )
         }
-        item { Spacer(Modifier.height(88.dp)) }
+        item {
+            Spacer(Modifier.height(4.dp))
+        }
+        item {
+            CreatorBrandingCard()
+        }
+        item { Spacer(Modifier.height(116.dp)) }
     }
 }
 

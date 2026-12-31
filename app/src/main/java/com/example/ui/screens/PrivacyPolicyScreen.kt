@@ -58,6 +58,7 @@ import coil.compose.AsyncImage
 import com.example.branding.BrandConfig
 import com.example.domain.AnimationMode
 import com.example.ui.theme.LocalAnimationMode
+import com.example.ui.components.CreatorBrandingCard
 import com.example.ui.components.SubScreenTopBar
 
 @Composable
@@ -169,7 +170,7 @@ fun PrivacyPolicyScreen(
 
             // 6. FINAL CREATOR BRANDING CARD AT THE VERY BOTTOM (With Heartbeat Animation)
             item {
-                AnimatedCreatorBrandingCard()
+                CreatorBrandingCard()
             }
 
             item {
@@ -249,124 +250,5 @@ private fun PolicyBullet(title: String, description: String) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-    }
-}
-
-@Composable
-private fun AnimatedCreatorBrandingCard() {
-    val animMode = LocalAnimationMode.current
-    val infiniteTransition = rememberInfiniteTransition(label = "creator_heart")
-    val heartScale by if (animMode == AnimationMode.OFF) {
-        remember { mutableStateOf(1f) }
-    } else {
-        infiniteTransition.animateFloat(
-            initialValue = 1f,
-            targetValue = 1.18f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(850, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "heart_scale_anim",
-        )
-    }
-
-    val previewLogo = if (LocalInspectionMode.current) {
-        painterResource(BrandConfig.LogoDrawableRes)
-    } else null
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("creator_branding_card"),
-        shape = RoundedCornerShape(26.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.95f)
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
-        border = BorderStroke(
-            width = 1.5.dp,
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-        ),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            // Indian Tricolour Accent Bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp)),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-            ) {
-                Box(modifier = Modifier.weight(1f).fillMaxWidth().background(Color(0xFFFF9933)))
-                Box(modifier = Modifier.weight(1f).fillMaxWidth().background(Color(0xFFFFFFFF)))
-                Box(modifier = Modifier.weight(1f).fillMaxWidth().background(Color(0xFF138808)))
-            }
-
-            Spacer(Modifier.height(4.dp))
-
-            AsyncImage(
-                model = BrandConfig.LogoDrawableRes,
-                contentDescription = "${BrandConfig.APP_NAME} Logo",
-                placeholder = previewLogo,
-                error = previewLogo,
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(RoundedCornerShape(18.dp)),
-                contentScale = ContentScale.Crop,
-            )
-
-            Text(
-                text = BrandConfig.APP_NAME,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = "Made with",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Icon(
-                    imageVector = Icons.Rounded.Favorite,
-                    contentDescription = "Love",
-                    tint = Color(0xFFEF4444),
-                    modifier = Modifier
-                        .size(20.dp)
-                        .graphicsLayer(
-                            scaleX = heartScale,
-                            scaleY = heartScale,
-                        ),
-                )
-                Text(
-                    text = "in India",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            Text(
-                text = "by Anish Das",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-            )
-
-            Text(
-                text = "${BrandConfig.APP_NAME} v${BrandConfig.VERSION_NAME} • Open Source",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-            )
-        }
     }
 }
