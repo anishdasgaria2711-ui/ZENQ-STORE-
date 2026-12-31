@@ -85,4 +85,15 @@ class AppContainer(context: Context) {
             onDownloadCompleted = { task -> onDownloadCompleteCallback?.invoke(task) },
         )
     }
+
+    companion object {
+        @Volatile
+        private var instance: AppContainer? = null
+
+        fun getInstance(context: Context): AppContainer {
+            return instance ?: synchronized(this) {
+                instance ?: AppContainer(context.applicationContext).also { instance = it }
+            }
+        }
+    }
 }

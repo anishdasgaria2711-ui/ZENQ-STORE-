@@ -90,6 +90,87 @@ class NetworkClient(
         }
     }
 
+    sealed interface ConditionalGetResult {
+        data class NotModified(
+            val etag: String,
+            val lastModified: String,
+        ) : ConditionalGetResult
+
+        data class Body(
+            val body: String,
+            val etag: String,
+            val lastModified: String,
+        ) : ConditionalGetResult
+    }
+
+    suspend fun getConditional(
+        url: String,
+        accept: String = "application/json",
+        etag: String = "",
+        lastModified: String = "",
+        bypassCache: Boolean = false,
+        forge: ForgeType? = null,
+        maxRetries: Int = 2,
+    ): ConditionalGetResult = withContext(Dispatchers.IO) {
+        var lastException: Exception? = null
+        for (attempt in 0..maxRetries) {
+            try {
+                val builder = Request.Builder()
+                    .url(url)
+                    .get()
+                    .header("Accept", accept)
+                if (etag.isNotBlank()) {
+                    builder.header("If-None-Match", etag)
+                }
+                if (lastModified.isNotBlank()) {
+                    builder.header("If-Modified-Since", lastModified)
+                }
+                if (bypassCache) {
+                    // Force origin revalidation while still allowing ETag/304 conditional responses.
+                    builder.header("Cache-Control", "max-age=0")
+                }
+                httpClient.newCall(builder.build()).execute().use { response ->
+                    if (forge != null) recordRateLimit(forge, response)
+                    val respEtag = response.header("ETag").orEmpty().ifBlank { etag }
+                    val respLastMod = response.header("Last-Modified").orEmpty().ifBlank { lastModified }
+                    if (response.code == 304) {
+                        return@withContext ConditionalGetResult.NotModified(
+                            etag = respEtag,
+                            lastModified = respLastMod,
+                        )
+                    }
+                    if (!response.isSuccessful) {
+                        val code = response.code
+                        if (code == 403 || code == 429) {
+                            val remain = response.header("X-RateLimit-Remaining")
+                            if (remain == "0" || code == 429) {
+                                throw IOException("API rate limit reached ($code) on ${forge?.label ?: url}. Try again later.")
+                            }
+                        }
+                        if ((code == 500 || code == 502 || code == 503 || code == 504) && attempt < maxRetries) {
+                            throw IOException("HTTP $code while fetching ${url.substringAfterLast('/')}")
+                        }
+                        throw NonRetryableHttpException(code, "HTTP $code while fetching ${url.substringAfterLast('/')}")
+                    }
+                    return@withContext ConditionalGetResult.Body(
+                        body = response.body?.string().orEmpty(),
+                        etag = respEtag,
+                        lastModified = respLastMod,
+                    )
+                }
+            } catch (e: NonRetryableHttpException) {
+                throw e
+            } catch (e: IOException) {
+                lastException = e
+                if (e.message?.contains("rate limit", ignoreCase = true) == true) throw e
+                if (attempt < maxRetries) {
+                    delay(350L * (1 shl attempt))
+                }
+            }
+        }
+        throw lastException ?: IOException("Network request failed")
+    }
+
     suspend fun getString(
         url: String,
         headers: Map<String, String> = emptyMap(),
@@ -119,7 +200,7 @@ class NetworkClient(
                 lastException = e
                 if (e.message?.contains("rate limit", ignoreCase = true) == true) throw e
                 if (attempt < maxRetries) {
-                    delay(220L * (attempt + 1))
+                    delay(300L * (1 shl attempt))
                 }
             }
         }
@@ -131,4 +212,6 @@ class NetworkClient(
     fun clearCache() {
         runCatching { cache.evictAll() }
     }
+
+    private class NonRetryableHttpException(val code: Int, message: String) : IOException(message)
 }

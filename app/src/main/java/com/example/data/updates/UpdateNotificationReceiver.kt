@@ -51,7 +51,7 @@ class UpdateNotificationReceiver : BroadcastReceiver() {
                 val pending = goAsync()
                 CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                     try {
-                        val container = AppContainer(context.applicationContext)
+                        val container = AppContainer.getInstance(context.applicationContext)
                         val cachedApp = container.updateRepository.getAllCachedAppsOnce()
                             .firstOrNull { it.id == appId || (pkg.isNotBlank() && it.packageName == pkg) }
                         container.updateRepository.recordPendingInstall(
@@ -81,7 +81,7 @@ class UpdateNotificationReceiver : BroadcastReceiver() {
                 val pending = goAsync()
                 CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                     try {
-                        val container = AppContainer(context.applicationContext)
+                        val container = AppContainer.getInstance(context.applicationContext)
                         val updates = container.database.cachedUpdateDao().getAllOnce()
                         val cachedApps = container.updateRepository.getAllCachedAppsOnce().associateBy { it.id }
                         updates.forEach { row ->

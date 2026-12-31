@@ -41,6 +41,9 @@ class ZenqPreferences(private val context: Context) {
         val LAST_STORE_UPDATE_CHECK_AT = longPreferencesKey("last_store_update_check_at")
         val DISMISSED_STORE_UPDATE_KEY = stringPreferencesKey("dismissed_store_update_key")
         val LAST_NOTIFIED_STORE_UPDATE_KEY = stringPreferencesKey("last_notified_store_update_key")
+        val CACHED_STORE_RELEASE_JSON = stringPreferencesKey("cached_store_release_json")
+        val VERIFIED_STORE_APK_META_JSON = stringPreferencesKey("verified_store_apk_meta_json")
+        val PENDING_STORE_INSTALL_JSON = stringPreferencesKey("pending_store_install_json")
         fun lockedVariant(appId: String) = stringPreferencesKey("locked_variant_$appId")
         fun preferredForge(appId: String) = stringPreferencesKey("preferred_forge_$appId")
     }
@@ -234,6 +237,36 @@ class ZenqPreferences(private val context: Context) {
 
     suspend fun updateLastNotifiedStoreUpdateKey(key: String) {
         context.zenqDataStore.edit { it[Keys.LAST_NOTIFIED_STORE_UPDATE_KEY] = key }
+    }
+
+    suspend fun getCachedStoreReleaseJson(): String =
+        context.zenqDataStore.data.first()[Keys.CACHED_STORE_RELEASE_JSON].orEmpty()
+
+    suspend fun updateCachedStoreReleaseJson(json: String) {
+        context.zenqDataStore.edit {
+            if (json.isBlank()) it.remove(Keys.CACHED_STORE_RELEASE_JSON)
+            else it[Keys.CACHED_STORE_RELEASE_JSON] = json
+        }
+    }
+
+    suspend fun getVerifiedStoreApkMetaJson(): String =
+        context.zenqDataStore.data.first()[Keys.VERIFIED_STORE_APK_META_JSON].orEmpty()
+
+    suspend fun updateVerifiedStoreApkMetaJson(json: String) {
+        context.zenqDataStore.edit {
+            if (json.isBlank()) it.remove(Keys.VERIFIED_STORE_APK_META_JSON)
+            else it[Keys.VERIFIED_STORE_APK_META_JSON] = json
+        }
+    }
+
+    suspend fun getPendingStoreInstallJson(): String =
+        context.zenqDataStore.data.first()[Keys.PENDING_STORE_INSTALL_JSON].orEmpty()
+
+    suspend fun updatePendingStoreInstallJson(json: String) {
+        context.zenqDataStore.edit {
+            if (json.isBlank()) it.remove(Keys.PENDING_STORE_INSTALL_JSON)
+            else it[Keys.PENDING_STORE_INSTALL_JSON] = json
+        }
     }
 
     companion object {

@@ -23,7 +23,7 @@ class UpdateWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val container = AppContainer(applicationContext)
+        val container = AppContainer.getInstance(applicationContext)
         val settings = container.preferences.settings.first()
         if (!settings.autoCheckUpdates) {
             return Result.success()
@@ -32,7 +32,7 @@ class UpdateWorker(
         return try {
             val summary = container.updateChecker.checkForUpdates(
                 notifyUser = true,
-                bypassCache = true,
+                bypassCache = false,
             )
             if (summary.checkedCount > 0 && summary.failedCount == summary.checkedCount) {
                 Result.retry()

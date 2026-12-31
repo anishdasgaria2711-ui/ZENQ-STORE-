@@ -325,14 +325,15 @@ class AppInstaller(private val context: Context) {
             return@withContext
         }
 
-        // Ignore duplicate rapid taps while the exact same file is actively staging.
+        // Ignore duplicate rapid taps while the exact same file is actively staging or awaiting confirmation.
         if (activeInstallPath == filePath && installMutex.isLocked) {
-            val current = InstallStatusBus.state.value
-            if (current is InstallState.PendingUserAction) {
-                InstallStatusBus.peekPendingConfirmIntent()?.let { pending ->
-                    runCatching { context.startActivity(pending) }
-                }
-            }
+            return@withContext
+        }
+        val currentState = InstallStatusBus.state.value
+        if (currentState is InstallState.PendingUserAction &&
+            packageName.isNotBlank() &&
+            currentState.packageName == packageName
+        ) {
             return@withContext
         }
 
@@ -444,7 +445,7 @@ class AppInstaller(private val context: Context) {
 
                 verifiedPkgName = archiveInfo?.packageName?.takeIf { it.isNotBlank() }.orEmpty()
                 effectivePkgName = verifiedPkgName.ifBlank { packageName }
-                val isUpdatingExisting = effectivePkgName.isNotBlank() && isPackageInstalled(effectivePkgName)
+                val canAutoUpdate = effectivePkgName.isNotBlank() && canUpdateWithoutUserAction(effectivePkgName)
 
                 val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
                     // Only pin package name when confirmed directly from the APK's own manifest!
@@ -457,10 +458,10 @@ class AppInstaller(private val context: Context) {
                         setInstallReason(PackageManager.INSTALL_REASON_USER)
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        // Updates to apps owned by ZENQ STORE skip redundant confirmation prompts automatically;
-                        // if not eligible, Android safely sends STATUS_PENDING_USER_ACTION.
+                        // Only request USER_ACTION_NOT_REQUIRED when ZENQ STORE is the verified installer/update owner;
+                        // otherwise request confirmation upfront to avoid OEM PackageInstaller stalls.
                         setRequireUserAction(
-                            if (isUpdatingExisting) {
+                            if (canAutoUpdate) {
                                 PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED
                             } else {
                                 PackageInstaller.SessionParams.USER_ACTION_REQUIRED
@@ -485,7 +486,7 @@ class AppInstaller(private val context: Context) {
 
                 var copiedTotal = 0L
                 var lastEmitTime = 0L
-                val buffer = ByteArray(1024 * 1024)
+                val buffer = ByteArray(2 * 1024 * 1024)
 
                 fun emitStagingProgress(force: Boolean = false) {
                     val now = System.currentTimeMillis()
@@ -517,7 +518,6 @@ class AppInstaller(private val context: Context) {
                                     emitStagingProgress(force = copiedTotal >= totalBytes)
                                 }
                                 output.flush()
-                                session.fsync(output)
                             }
                         }
                     } else {
@@ -535,7 +535,6 @@ class AppInstaller(private val context: Context) {
                                     emitStagingProgress()
                                 }
                                 output.flush()
-                                session.fsync(output)
                             }
                         }
                         val extraEntries = selectedBundleEntries.filterNot { it === baseEntry }
@@ -623,19 +622,38 @@ class AppInstaller(private val context: Context) {
     ) {
         watchdogJob?.cancel()
         watchdogJob = watchdogScope.launch {
-            delay(1_200L)
+            delay(4_500L)
             if (currentSessionId != sessionId) return@launch
             val current = InstallStatusBus.state.value
             if (current is InstallState.Installing && isSingleApk) {
                 InstallStatusBus.emit(
                     current.copy(
-                        message = "Waiting on Android PackageInstaller… Tap System Installer below for immediate install.",
+                        message = "Waiting on Android PackageInstaller… Tap System Installer below if needed.",
                         filePath = filePath,
                         canTrySystemInstaller = true,
                     )
                 )
             }
         }
+    }
+
+    fun canUpdateWithoutUserAction(packageName: String): Boolean {
+        if (packageName.isBlank()) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+        return runCatching {
+            val pm = context.packageManager
+            val installerPkg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val srcInfo = pm.getInstallSourceInfo(packageName)
+                val ownerPkg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    srcInfo.updateOwnerPackageName
+                } else null
+                ownerPkg ?: srcInfo.installingPackageName
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstallerPackageName(packageName)
+            }
+            installerPkg == context.packageName
+        }.getOrDefault(false)
     }
 
     private fun isPackageInstalled(packageName: String): Boolean = runCatching {

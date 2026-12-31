@@ -9,6 +9,7 @@ import com.example.domain.ReleaseAsset
 import com.example.domain.ReleaseInfo
 import com.example.domain.StoreApp
 import com.example.domain.VersionUtils
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -22,15 +23,29 @@ import java.util.concurrent.ConcurrentHashMap
 
 class ForgeReleaseResolver(private val networkClient: NetworkClient) {
 
+    private data class ConditionalReleaseCache(
+        val etag: String,
+        val lastModified: String,
+        val fetchedAt: Long,
+        val releases: List<ReleaseInfo>,
+    )
+
     // In-memory cache of fetched Orion data-plane shard JSON payloads keyed by shard URL (timestamp -> json)
     private val bucketCache = ConcurrentHashMap<String, Pair<Long, String>>()
 
     // Short-lived per-repo fresh upstream release cache to avoid duplicate network bursts within a check cycle
     private val freshReleaseCache = ConcurrentHashMap<String, Pair<Long, List<ReleaseInfo>>>()
 
+    // Conditional ETag/Last-Modified cache for GitHub releases endpoints
+    private val githubConditionalCache = ConcurrentHashMap<String, ConditionalReleaseCache>()
+
+    // Single-flight deduplication for concurrent GitHub release requests
+    private val inFlightGitHub = ConcurrentHashMap<String, Deferred<Result<ReleaseInfo>>>()
+
     fun clearShardCache() {
         bucketCache.clear()
         freshReleaseCache.clear()
+        githubConditionalCache.clear()
     }
 
     private suspend fun fetchShardRelease(
@@ -267,13 +282,53 @@ class ForgeReleaseResolver(private val networkClient: NetworkClient) {
                 }
             }
         }
-        try {
+
+        // Single-flight: share an already in-flight GitHub request for the same repo/keyword/ABI.
+        val existingDeferred = inFlightGitHub[cacheKey]
+        if (existingDeferred != null && existingDeferred.isActive) {
+            return@withContext existingDeferred.await()
+        }
+
+        coroutineScope {
+            val createdDeferred = async {
+                fetchGitHubReleaseNetwork(clean, cacheKey, releaseKeyword, preferredAbi, bypassCache)
+            }
+            val winner = inFlightGitHub.putIfAbsent(cacheKey, createdDeferred)
+            val target = if (winner != null && winner.isActive) {
+                createdDeferred.cancel()
+                winner
+            } else {
+                inFlightGitHub[cacheKey] = createdDeferred
+                createdDeferred
+            }
+            try {
+                target.await()
+            } finally {
+                inFlightGitHub.remove(cacheKey, target)
+            }
+        }
+    }
+
+    private suspend fun fetchGitHubReleaseNetwork(
+        clean: String,
+        cacheKey: String,
+        releaseKeyword: String,
+        preferredAbi: String,
+        bypassCache: Boolean,
+    ): Result<ReleaseInfo> {
+        return try {
             var listFetchError: Throwable? = null
             val perPage = if (releaseKeyword.isBlank()) 6 else 10
-            val releasesJson = runCatching {
-                networkClient.getString(
-                    url = "https://api.github.com/repos/$clean/releases?per_page=$perPage",
-                    headers = mapOf("Accept" to "application/vnd.github+json"),
+            val listUrl = "https://api.github.com/repos/$clean/releases?per_page=$perPage"
+            val cachedCond = githubConditionalCache[cacheKey]
+
+            val condResult = runCatching {
+                networkClient.getConditional(
+                    url = listUrl,
+                    accept = "application/vnd.github+json",
+                    etag = cachedCond?.etag.orEmpty(),
+                    lastModified = cachedCond?.lastModified.orEmpty(),
+                    bypassCache = bypassCache,
                     forge = ForgeType.GITHUB,
                     maxRetries = 1,
                 )
@@ -281,10 +336,24 @@ class ForgeReleaseResolver(private val networkClient: NetworkClient) {
                 listFetchError = err
             }.getOrNull()
 
-            if (listFetchError?.message?.contains("rate limit", ignoreCase = true) == true) {
-                return@withContext Result.failure(listFetchError!!)
+            if (condResult is NetworkClient.ConditionalGetResult.NotModified && cachedCond != null && cachedCond.releases.isNotEmpty()) {
+                val refreshed = cachedCond.copy(
+                    etag = condResult.etag,
+                    lastModified = condResult.lastModified,
+                    fetchedAt = System.currentTimeMillis(),
+                )
+                githubConditionalCache[cacheKey] = refreshed
+                freshReleaseCache[cacheKey] = refreshed.fetchedAt to refreshed.releases
+                val primary = refreshed.releases.first()
+                return Result.success(primary.copy(alternateVersions = refreshed.releases.drop(1).take(10)))
             }
 
+            if (listFetchError?.message?.contains("rate limit", ignoreCase = true) == true) {
+                return Result.failure(listFetchError!!)
+            }
+
+            val bodyResult = condResult as? NetworkClient.ConditionalGetResult.Body
+            val releasesJson = bodyResult?.body
             val parsedList = mutableListOf<ReleaseInfo>()
             if (!releasesJson.isNullOrBlank() && releasesJson.trimStart().startsWith("[")) {
                 val arr = JSONArray(releasesJson)
@@ -310,11 +379,20 @@ class ForgeReleaseResolver(private val networkClient: NetworkClient) {
             }
 
             if (parsedList.isEmpty()) {
-                return@withContext Result.failure(IllegalStateException("No installable APK releases found on GitHub for $clean"))
+                return Result.failure(IllegalStateException("No installable APK releases found on GitHub for $clean"))
             }
 
             val ordered = orderReleasesByStabilityAndVersion(parsedList)
-            freshReleaseCache[cacheKey] = System.currentTimeMillis() to ordered
+            val now = System.currentTimeMillis()
+            freshReleaseCache[cacheKey] = now to ordered
+            if (bodyResult != null && (bodyResult.etag.isNotBlank() || bodyResult.lastModified.isNotBlank())) {
+                githubConditionalCache[cacheKey] = ConditionalReleaseCache(
+                    etag = bodyResult.etag,
+                    lastModified = bodyResult.lastModified,
+                    fetchedAt = now,
+                    releases = ordered,
+                )
+            }
             val primary = ordered.first()
             Result.success(primary.copy(alternateVersions = ordered.drop(1).take(10)))
         } catch (e: Exception) {

@@ -23,12 +23,13 @@ class StoreUpdateWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val container = AppContainer(applicationContext)
+        val container = AppContainer.getInstance(applicationContext)
         val settings = container.preferences.settings.first()
         if (!settings.autoCheckUpdates) return Result.success()
 
         return try {
-            when (container.storeUpdateRepository.checkForUpdate(notifyUser = true, bypassCache = true)) {
+            container.storeUpdateRepository.initialize()
+            when (container.storeUpdateRepository.checkForUpdate(notifyUser = true, bypassCache = false)) {
                 is StoreUpdateCheckStatus.Error -> Result.retry()
                 else -> Result.success()
             }

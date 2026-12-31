@@ -113,15 +113,20 @@ class DownloadEngine(
         expectedSha256: String = "",
     ): DownloadTask {
         val task = synchronized(taskLock) {
-            // Prevent duplicate downloads for the same URL or active app/package
             val existing = _tasks.value.firstOrNull { task ->
                 val isRunning = task.status == DownloadStatus.QUEUED || task.status == DownloadStatus.DOWNLOADING
-                val isCompletedWithFile = task.status == DownloadStatus.COMPLETED && File(task.filePath).exists()
-                (isRunning || isCompletedWithFile) && (
+                if (isRunning) {
+                    val sameVersion = version.isBlank() || task.version.isBlank() || task.version == version
                     task.url == url ||
-                        (appId.isNotBlank() && task.appId == appId) ||
-                        (packageName.isNotBlank() && task.packageName == packageName)
-                    )
+                        (appId.isNotBlank() && task.appId == appId && sameVersion) ||
+                        (packageName.isNotBlank() && task.packageName == packageName && sameVersion)
+                } else if (task.status == DownloadStatus.COMPLETED) {
+                    val file = File(task.filePath)
+                    val versionMatch = version.isBlank() || task.version == version
+                    val shaMatch = expectedSha256.isBlank() || task.expectedSha256.isBlank() ||
+                        task.expectedSha256.equals(expectedSha256, ignoreCase = true)
+                    file.exists() && file.length() > 0L && task.url == url && versionMatch && shaMatch
+                } else false
             }
             if (existing != null) return@synchronized existing
 
@@ -400,7 +405,7 @@ class DownloadEngine(
                                 activeCalls.remove(initial.id, call)
                                 if (attempt < maxAttempts) {
                                     attempt++
-                                    kotlinx.coroutines.delay(250L * attempt)
+                                    kotlinx.coroutines.delay(350L * (1 shl (attempt - 1)))
                                     continue
                                 }
                                 break
@@ -461,8 +466,8 @@ class DownloadEngine(
                                 ?: initial.copy(status = DownloadStatus.DOWNLOADING)
 
                             body.byteStream().use { input ->
-                                BufferedOutputStream(FileOutputStream(file, isResumeAccepted), 512 * 1024).use { output ->
-                                    val buffer = ByteArray(256 * 1024)
+                                BufferedOutputStream(FileOutputStream(file, isResumeAccepted), 1024 * 1024).use { output ->
+                                    val buffer = ByteArray(512 * 1024)
                                     while (coroutineContext.isActive && controlActions[initial.id] == null) {
                                         val read = input.read(buffer)
                                         if (read == -1) break
@@ -596,7 +601,7 @@ class DownloadEngine(
                         activeCalls.remove(initial.id)
                         if (attempt < maxAttempts) {
                             attempt++
-                            kotlinx.coroutines.delay(250L * attempt)
+                            kotlinx.coroutines.delay(350L * (1 shl (attempt - 1)))
                             continue
                         }
                         break
