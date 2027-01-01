@@ -110,6 +110,5 @@ cd ZENQ-STORE-
 ### Made with ❤️ in India by Anish Das
 
 **ZENQ STORE** is free and open-source software licensed under the **[GNU General Public License v3.0](LICENSE)**.  
-Includes open-source architectural foundations and catalogue processing from **[Orion Store](https://github.com/RookieEnough/Orion-Store)** and **[Orion-Data](https://github.com/RookieEnough/Orion-Data)**.
 
 </div>
