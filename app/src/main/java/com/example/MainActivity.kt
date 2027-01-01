@@ -366,6 +366,8 @@ private fun ZenqStoreApp(
     val unifiedSearchSnapshot by vm.unifiedSearchSnapshot.collectAsStateWithLifecycle()
     val genuineCatalogueState by vm.genuineCatalogueState.collectAsStateWithLifecycle()
     val moddedCatalogueState by vm.moddedCatalogueState.collectAsStateWithLifecycle()
+    val registeredSources by vm.registeredSources.collectAsStateWithLifecycle()
+    val refreshingSourceIds by vm.refreshingSourceIds.collectAsStateWithLifecycle()
     val resolvingCatalogueIds by vm.resolvingCatalogueAppIds.collectAsStateWithLifecycle()
     val catalogueDownloadErrors by vm.catalogueDownloadErrors.collectAsStateWithLifecycle()
     val marketplaceUpdateState by vm.marketplaceUpdateState.collectAsStateWithLifecycle()
@@ -553,6 +555,11 @@ private fun ZenqStoreApp(
                                 onSearch = vm::searchGenuineApps,
                                 onSelectSource = vm::selectGenuineSource,
                                 onSelectCategory = vm::selectGenuineCategory,
+                                onSelectSort = vm::selectGenuineSort,
+                                onToggleDirectOnly = vm::toggleGenuineDirectOnly,
+                                onToggleVerifiedOnly = vm::toggleGenuineVerifiedOnly,
+                                onResetFilters = vm::resetGenuineFilters,
+                                onOpenSourcesTransparency = { vm.navigateTo(ZenqRoute.SourceTransparency) },
                                 onLoadMore = vm::loadMoreGenuineApps,
                                 onOpenDetail = { app -> vm.navigateTo(ZenqRoute.CatalogueAppDetail(app.stableId)) },
                                 onDownload = { app ->
@@ -570,6 +577,11 @@ private fun ZenqStoreApp(
                                 onRefresh = vm::refreshStoreCatalogue,
                                 onSearch = vm::searchModdedApps,
                                 onSelectCategory = vm::selectModdedCategory,
+                                onSelectModCollection = vm::selectModdedCollection,
+                                onSelectSort = vm::selectModdedSort,
+                                onToggleDirectOnly = vm::toggleModdedDirectOnly,
+                                onResetFilters = vm::resetModdedFilters,
+                                onOpenSourcesTransparency = { vm.navigateTo(ZenqRoute.SourceTransparency) },
                                 onOpenDetail = { app -> vm.navigateTo(ZenqRoute.CatalogueAppDetail(app.stableId)) },
                                 onDownload = { app ->
                                     requestNotifPermissionIfNeeded()
@@ -964,6 +976,12 @@ private fun ZenqStoreApp(
                                 },
                                 onInstallTask = vm::installDownloadedTask,
                                 onOpenExternalUrl = vm::openExternalUrl,
+                                onPauseDownload = vm::pauseDownload,
+                                onResumeDownload = { id ->
+                                    requestNotifPermissionIfNeeded()
+                                    vm.resumeDownload(id)
+                                },
+                                onCancelDownload = vm::cancelDownload,
                             )
                         }
 
@@ -975,6 +993,19 @@ private fun ZenqStoreApp(
                                 vm.popBack()
                                 vm.switchTab(AppTab.STORE)
                             },
+                        )
+
+                        ZenqRoute.SourceTransparency -> com.example.ui.screens.SourceTransparencyScreen(
+                            sources = registeredSources,
+                            refreshingSourceIds = refreshingSourceIds,
+                            onBack = { vm.popBack() },
+                            onToggleEnabled = vm::toggleSourceEnabled,
+                            onRefreshSource = vm::refreshSingleSource,
+                            onRefreshAll = {
+                                vm.refreshGenuineCatalogue(force = true)
+                                vm.refreshStoreCatalogue()
+                            },
+                            onOpenExternalUrl = vm::openExternalUrl,
                         )
                     }
                 }

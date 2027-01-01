@@ -6,7 +6,10 @@ import com.example.core.store.SourceStatus
 import com.example.core.store.StoreId
 import com.example.core.store.StoreSourceIds
 import com.example.core.store.UnifiedListing
+import com.example.data.download.DownloadSourceVerification
+import com.example.data.download.VerificationTrustStatus
 import com.example.data.orion.OrionCatalogProcessor
+import com.example.domain.ForgeType
 import com.example.domain.StoreApp
 import com.example.domain.StoreCollectionFilter
 import org.json.JSONArray
@@ -18,6 +21,32 @@ enum class AppClassification(val label: String, val badgeLabel: String) {
     MODDED("Modded Apps", "MODDED"),
     UNKNOWN("Community Hub", "COMMUNITY"),
 }
+
+enum class CatalogueSortMode(val label: String) {
+    DISCOVERY("Recommended"),
+    RECENTLY_UPDATED("Recently Updated"),
+    POPULAR("Popular & Active"),
+    NEWEST("New Arrivals"),
+    NAME("Name (A–Z)"),
+}
+
+enum class ModCollectionFilter(val label: String) {
+    ALL("All Mods"),
+    REVANCED("ReVanced"),
+    MORPHE("Morphe"),
+    PATCHED("Patched"),
+}
+
+@Immutable
+data class MarketplaceDiscoverySections(
+    val featured: List<CatalogueApp> = emptyList(),
+    val popularOrTrending: List<CatalogueApp> = emptyList(),
+    val recentlyUpdated: List<CatalogueApp> = emptyList(),
+    val newlyAdded: List<CatalogueApp> = emptyList(),
+    val categoryPicks: List<Pair<String, List<CatalogueApp>>> = emptyList(),
+    val revancedPicks: List<CatalogueApp> = emptyList(),
+    val morphePicks: List<CatalogueApp> = emptyList(),
+)
 
 @Immutable
 data class CatalogueApp(
@@ -49,9 +78,26 @@ data class CatalogueApp(
     val stars: Int? = null,
     val patches: List<String> = emptyList(),
     val backingStoreApp: StoreApp? = null,
+    val lastUpdatedMs: Long = 0L,
+    val addedAtMs: Long = 0L,
+    val sizeBytes: Long = 0L,
+    val expectedSignerSha256: String = "",
+    val minSdkVersion: Int = 0,
+    val supportedAbis: List<String> = emptyList(),
+    val screenshots: List<String> = emptyList(),
+    val originalProjectUrl: String = "",
+    val downloadCount: Long? = null,
 ) {
     val canDownloadDirectly: Boolean
         get() = supportsDirectDownload && !externalHandoffOnly
+
+    val verificationStatus: VerificationTrustStatus
+        get() = DownloadSourceVerification.classifyListingTrust(
+            sourceId = sourceId,
+            externalHandoffOnly = externalHandoffOnly,
+            expectedSha256 = expectedSha256,
+            expectedSignerSha256 = expectedSignerSha256,
+        )
 
     fun toUnifiedListing(): UnifiedListing = UnifiedListing(
         stableId = stableId,
@@ -107,6 +153,15 @@ data class CatalogueApp(
         put("isFeatured", isFeatured)
         if (stars != null) put("stars", stars)
         put("patches", JSONArray(patches))
+        put("lastUpdatedMs", lastUpdatedMs)
+        put("addedAtMs", addedAtMs)
+        put("sizeBytes", sizeBytes)
+        put("expectedSignerSha256", expectedSignerSha256)
+        put("minSdkVersion", minSdkVersion)
+        put("supportedAbis", JSONArray(supportedAbis))
+        put("screenshots", JSONArray(screenshots))
+        put("originalProjectUrl", originalProjectUrl)
+        if (downloadCount != null) put("downloadCount", downloadCount)
     }
 
     companion object {
@@ -116,18 +171,21 @@ data class CatalogueApp(
             val sourceId = obj.optString("sourceId").trim()
             val sourceName = obj.optString("sourceName").trim()
             if (stableId.isBlank() || name.isBlank() || sourceId.isBlank()) return null
-            val patchesArr = obj.optJSONArray("patches")
-            val patches = buildList {
-                if (patchesArr != null) {
-                    for (i in 0 until patchesArr.length()) {
-                        val p = patchesArr.optString(i).trim()
-                        if (p.isNotBlank()) add(p)
+
+            fun readStringList(key: String): List<String> {
+                val arr = obj.optJSONArray(key) ?: return emptyList()
+                return buildList {
+                    for (i in 0 until arr.length()) {
+                        val s = arr.optString(i).trim()
+                        if (s.isNotBlank()) add(s)
                     }
                 }
             }
+
             val classification = runCatching {
                 AppClassification.valueOf(obj.optString("classification"))
             }.getOrDefault(AppClassification.UNKNOWN)
+
             return CatalogueApp(
                 stableId = stableId,
                 packageName = obj.optString("packageName").trim(),
@@ -155,7 +213,16 @@ data class CatalogueApp(
                 capabilityNote = obj.optString("capabilityNote").trim(),
                 isFeatured = obj.optBoolean("isFeatured", false),
                 stars = if (obj.has("stars")) obj.optInt("stars") else null,
-                patches = patches,
+                patches = readStringList("patches"),
+                lastUpdatedMs = obj.optLong("lastUpdatedMs", 0L),
+                addedAtMs = obj.optLong("addedAtMs", 0L),
+                sizeBytes = obj.optLong("sizeBytes", 0L),
+                expectedSignerSha256 = obj.optString("expectedSignerSha256").trim(),
+                minSdkVersion = obj.optInt("minSdkVersion", 0),
+                supportedAbis = readStringList("supportedAbis"),
+                screenshots = readStringList("screenshots").mapNotNull { SafeUrlValidator.sanitizeExternalUrl(it) },
+                originalProjectUrl = SafeUrlValidator.sanitizeExternalUrl(obj.optString("originalProjectUrl")).orEmpty(),
+                downloadCount = if (obj.has("downloadCount")) obj.optLong("downloadCount") else null,
             )
         }
     }
@@ -191,6 +258,11 @@ data class MarketplaceCatalogueState(
     val isRateLimited: Boolean = false,
     val lastRefreshedMs: Long = 0L,
     val canLoadMore: Boolean = false,
+    val sortMode: CatalogueSortMode = CatalogueSortMode.DISCOVERY,
+    val onlyDirectDownload: Boolean = false,
+    val onlyVerifiedProvenance: Boolean = false,
+    val selectedModCollection: ModCollectionFilter = ModCollectionFilter.ALL,
+    val sections: MarketplaceDiscoverySections = MarketplaceDiscoverySections(),
 ) {
     val availableCategories: List<String>
         get() = listOf("All") + apps
@@ -198,11 +270,58 @@ data class MarketplaceCatalogueState(
             .distinctBy { it.lowercase(Locale.US) }
             .sorted()
 
+    val activeFilterCount: Int
+        get() = listOfNotNull(
+            selectedSourceId,
+            selectedCategory.takeIf { it != "All" },
+            true.takeIf { onlyDirectDownload },
+            true.takeIf { onlyVerifiedProvenance },
+            selectedModCollection.takeIf { it != ModCollectionFilter.ALL },
+            sortMode.takeIf { it != CatalogueSortMode.DISCOVERY },
+        ).size
+
+    val hasActiveFilters: Boolean
+        get() = activeFilterCount > 0 || query.isNotBlank()
+
     val filteredApps: List<CatalogueApp>
-        get() = apps.filter { app ->
-            val srcMatch = selectedSourceId == null || app.sourceId == selectedSourceId
-            val catMatch = selectedCategory == "All" || app.category.equals(selectedCategory, ignoreCase = true)
-            srcMatch && catMatch
+        get() {
+            val base = apps.filter { app ->
+                val srcMatch = selectedSourceId == null || app.sourceId == selectedSourceId
+                val catMatch = selectedCategory == "All" || app.category.equals(selectedCategory, ignoreCase = true)
+                val directMatch = !onlyDirectDownload || app.canDownloadDirectly
+                val verifiedMatch = !onlyVerifiedProvenance || (
+                    app.verificationStatus == VerificationTrustStatus.VERIFIED ||
+                        app.verificationStatus == VerificationTrustStatus.SOURCE_AUTHENTICATED
+                    )
+                val modMatch = when (selectedModCollection) {
+                    ModCollectionFilter.ALL -> true
+                    ModCollectionFilter.REVANCED -> app.sourceName.contains("ReVanced", ignoreCase = true)
+                    ModCollectionFilter.MORPHE -> app.sourceName.contains("Morphe", ignoreCase = true)
+                    ModCollectionFilter.PATCHED -> !app.sourceName.contains("ReVanced", ignoreCase = true) &&
+                        !app.sourceName.contains("Morphe", ignoreCase = true)
+                }
+                srcMatch && catMatch && directMatch && verifiedMatch && modMatch
+            }
+            return when (sortMode) {
+                CatalogueSortMode.DISCOVERY -> base
+                CatalogueSortMode.RECENTLY_UPDATED -> base.sortedWith(
+                    compareByDescending<CatalogueApp> { it.lastUpdatedMs }
+                        .thenByDescending { CatalogueNormalizer.metadataQualityScore(it) }
+                        .thenBy { it.name.lowercase(Locale.US) }
+                )
+                CatalogueSortMode.POPULAR -> base.sortedWith(
+                    compareByDescending<CatalogueApp> { (it.stars ?: 0).toLong() * 5L + (it.downloadCount ?: 0L) }
+                        .thenByDescending { it.isFeatured }
+                        .thenByDescending { CatalogueNormalizer.metadataQualityScore(it) }
+                        .thenBy { it.name.lowercase(Locale.US) }
+                )
+                CatalogueSortMode.NEWEST -> base.sortedWith(
+                    compareByDescending<CatalogueApp> { maxOf(it.addedAtMs, it.lastUpdatedMs) }
+                        .thenByDescending { CatalogueNormalizer.metadataQualityScore(it) }
+                        .thenBy { it.name.lowercase(Locale.US) }
+                )
+                CatalogueSortMode.NAME -> base.sortedBy { it.name.lowercase(Locale.US) }
+            }
         }
 }
 
@@ -213,19 +332,38 @@ data class ResolvedPackageVersion(
     val directApkUrl: String,
     val fileFormat: String = "APK",
     val sha256: String = "",
+    val sizeBytes: Long = 0L,
+    val signerSha256: String = "",
+    val minSdkVersion: Int = 0,
+    val nativeAbis: List<String> = emptyList(),
+    val whatsNew: String = "",
+    val lastUpdatedMs: Long = 0L,
 )
 
 object AppClassificationPolicy {
 
-    const val SOURCE_FDROID = "genuine_fdroid"
-    const val SOURCE_IZZYONDROID = "genuine_izzyondroid"
-    const val SOURCE_APKMIRROR_RSS = "genuine_apkmirror_rss"
+    const val SOURCE_FDROID = StoreSourceIds.FDROID
+    const val SOURCE_IZZYONDROID = StoreSourceIds.IZZYONDROID
+    const val SOURCE_GUARDIAN_PROJECT = StoreSourceIds.GUARDIAN_PROJECT
+    const val SOURCE_MICROG = StoreSourceIds.MICROG
+    const val SOURCE_DIVESTOS = StoreSourceIds.DIVESTOS
+    const val SOURCE_OFFICIAL_DEV_RELEASES = StoreSourceIds.OFFICIAL_DEV_RELEASES
+    const val SOURCE_APKMIRROR_RSS = StoreSourceIds.APKMIRROR_RSS
     const val SOURCE_REVANCED_MORPHE = StoreSourceIds.REVANCED_MORPHE
     const val SOURCE_APKPURE_UNAVAILABLE = StoreSourceIds.APKPURE
     const val SOURCE_UPTODOWN_UNAVAILABLE = StoreSourceIds.UPTODOWN
 
     private val MODDED_EXPLICIT_TAGS = setOf(
         "revanced", "morphe", "mod", "modded", "patched", "microg-patched", "revanced-extended", "rvx",
+    )
+
+    private val GENUINE_EXPLICIT_ORIGINS = setOf(
+        "F-Droid",
+        "IzzyOnDroid",
+        "Guardian Project",
+        "microG Official",
+        "DivestOS Official",
+        "Official Developer",
     )
 
     fun classifyStoreApp(app: StoreApp): AppClassification {
@@ -240,6 +378,13 @@ object AppClassificationPolicy {
 
         if (hasPatches || hasModdedTag || inRevancedOrMorphe) {
             return AppClassification.MODDED
+        }
+
+        val hasGenuineTag = app.tags.any { it.trim().equals("genuine", ignoreCase = true) }
+        val isGenuineOrigin = app.sourceOrigin in GENUINE_EXPLICIT_ORIGINS ||
+            app.sourceOrigin.startsWith("Official Dev (", ignoreCase = true)
+        if (hasGenuineTag || isGenuineOrigin) {
+            return AppClassification.GENUINE
         }
         return AppClassification.UNKNOWN
     }
@@ -264,17 +409,17 @@ object AppClassificationPolicy {
             }
         }
         val canDirectDownload = app.availableForges.any {
-            it == com.example.domain.ForgeType.GITHUB ||
-                it == com.example.domain.ForgeType.GITLAB ||
-                it == com.example.domain.ForgeType.CODEBERG ||
-                it == com.example.domain.ForgeType.DIRECT
+            it == ForgeType.GITHUB ||
+                it == ForgeType.GITLAB ||
+                it == ForgeType.CODEBERG ||
+                it == ForgeType.DIRECT
         }
         val compatParts = buildList {
             if (app.platform.isNotBlank()) add(app.platform)
             if (app.requiresMicroG) add("Requires MicroG / GmsCore")
         }
         return CatalogueApp(
-            stableId = "modded:${SOURCE_REVANCED_MORPHE}:${app.id}",
+            stableId = "modded:$SOURCE_REVANCED_MORPHE:${app.id}",
             packageName = app.packageName,
             name = app.name,
             summary = app.description,
@@ -282,7 +427,7 @@ object AppClassificationPolicy {
             versionName = app.latestVersion,
             iconUrl = app.iconUrl,
             developer = app.developer.ifBlank { app.author },
-            category = app.category.ifBlank { "Patched" },
+            category = CatalogueNormalizer.normalizeCategory(app.category.ifBlank { "Patched" }),
             sourceId = SOURCE_REVANCED_MORPHE,
             sourceName = sourceLabel,
             classification = AppClassification.MODDED,
@@ -298,13 +443,15 @@ object AppClassificationPolicy {
             stars = app.stars,
             patches = app.patches,
             backingStoreApp = app,
+            screenshots = app.screenshots,
+            originalProjectUrl = SafeUrlValidator.sanitizeExternalUrl(app.officialSite).orEmpty().ifBlank { webUrl },
+            downloadCount = app.downloadCount,
         )
     }
 
     fun deduplicate(items: List<CatalogueApp>): List<CatalogueApp> {
-        val seen = LinkedHashSet<String>()
+        val seen = LinkedHashMap<String, CatalogueApp>(items.size)
         val seenIds = HashSet<String>()
-        val result = ArrayList<CatalogueApp>(items.size)
         for (item in items) {
             val pkg = item.packageName.trim().lowercase(Locale.US)
             val normId = item.stableId.lowercase(Locale.US)
@@ -313,10 +460,15 @@ object AppClassificationPolicy {
                     "${item.classification.name}|${item.sourceId}|pkg:$pkg"
                 else -> "${item.classification.name}|${item.sourceId}|id:$normId"
             }
-            if (seen.add(key) && seenIds.add(normId)) {
-                result.add(item)
+            val existing = seen[key]
+            if (existing == null) {
+                if (seenIds.add(normId)) {
+                    seen[key] = item
+                }
+            } else if (CatalogueNormalizer.metadataQualityScore(item) > CatalogueNormalizer.metadataQualityScore(existing)) {
+                seen[key] = item
             }
         }
-        return result
+        return seen.values.toList()
     }
 }

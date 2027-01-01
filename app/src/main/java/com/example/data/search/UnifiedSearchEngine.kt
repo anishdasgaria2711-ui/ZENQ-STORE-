@@ -30,6 +30,7 @@ class UnifiedSearchEngine(
     private val marketplaceConnectors: List<StoreConnector>,
     private val perSourceTimeoutMs: Long = 6_000L,
     private val genuineRemoteConnectors: List<StoreConnector> = emptyList(),
+    private val isSourceEnabled: (String) -> Boolean = { true },
 ) {
     fun search(
         query: String,
@@ -77,10 +78,10 @@ class UnifiedSearchEngine(
 
         val activeConnectors = buildList {
             if (scope == UnifiedSearchScope.ALL || scope == UnifiedSearchScope.COMMUNITY_HUB) {
-                addAll(communityRemoteConnectors)
+                addAll(communityRemoteConnectors.filter { isSourceEnabled(it.descriptor.id) })
             }
             if (includeMarketplace) {
-                addAll(genuineRemoteConnectors)
+                addAll(genuineRemoteConnectors.filter { isSourceEnabled(it.descriptor.id) })
             }
         }
         val shouldQueryRemote = enableRemote && trimmed.length >= 2 && activeConnectors.isNotEmpty()

@@ -45,7 +45,16 @@ class IzzyOnDroidGenuineAdapter(
     private var cachedIndex: List<CatalogueApp> = emptyList()
 
     @Volatile
+    private var cachedRichResolved: Map<String, ResolvedPackageVersion> = emptyMap()
+
+    @Volatile
     private var cachedIndexAtMs: Long = 0L
+
+    @Volatile
+    private var indexEtag: String = ""
+
+    @Volatile
+    private var indexLastModified: String = ""
 
     suspend fun fetchIndex(force: Boolean = false): Result<List<CatalogueApp>> = withContext(Dispatchers.IO) {
         indexMutex.withLock {
@@ -53,6 +62,67 @@ class IzzyOnDroidGenuineAdapter(
             if (!force && cachedIndex.isNotEmpty() && now - cachedIndexAtMs < INDEX_TTL_MS) {
                 return@withContext Result.success(cachedIndex)
             }
+            val cleanRepo = repoBaseUrl.trimEnd('/')
+            // 1. Prefer full F-Droid repo index-v2.json / index-v1.json for real descriptions, icons, versions, hashes & timestamps
+            val richCandidates = listOf(
+                "$cleanRepo/index-v2.json" to true,
+                "$cleanRepo/index-v1.json" to false,
+            )
+            for ((url, isV2) in richCandidates) {
+                try {
+                    val res = networkClient.getConditional(
+                        url = url,
+                        accept = "application/json",
+                        etag = indexEtag,
+                        lastModified = indexLastModified,
+                        bypassCache = force,
+                        maxRetries = 0,
+                    )
+                    when (res) {
+                        is NetworkClient.ConditionalGetResult.NotModified -> {
+                            indexEtag = res.etag
+                            indexLastModified = res.lastModified
+                            cachedIndexAtMs = now
+                            if (cachedIndex.isNotEmpty()) {
+                                return@withContext Result.success(cachedIndex)
+                            }
+                        }
+                        is NetworkClient.ConditionalGetResult.Body -> {
+                            val parsed = if (isV2) {
+                                FDroidCompatRepoAdapter.parseIndexV2(
+                                    rawJson = res.body,
+                                    sourceId = AppClassificationPolicy.SOURCE_IZZYONDROID,
+                                    sourceName = "IzzyOnDroid",
+                                    repoBaseUrl = cleanRepo,
+                                    webBaseUrl = "https://apt.izzysoft.de/fdroid/index/apk",
+                                )
+                            } else {
+                                FDroidCompatRepoAdapter.parseIndexV1(
+                                    rawJson = res.body,
+                                    sourceId = AppClassificationPolicy.SOURCE_IZZYONDROID,
+                                    sourceName = "IzzyOnDroid",
+                                    repoBaseUrl = cleanRepo,
+                                    webBaseUrl = "https://apt.izzysoft.de/fdroid/index/apk",
+                                )
+                            }
+                            if (parsed.apps.isNotEmpty()) {
+                                indexEtag = res.etag
+                                indexLastModified = res.lastModified
+                                cachedIndex = parsed.apps
+                                cachedRichResolved = parsed.resolvedByPkg
+                                cachedIndexAtMs = now
+                                return@withContext Result.success(parsed.apps)
+                            }
+                        }
+                    }
+                } catch (rl: NetworkClient.RateLimitException) {
+                    return@withContext if (cachedIndex.isNotEmpty()) Result.success(cachedIndex) else Result.failure(rl)
+                } catch (_: Exception) {
+                    // Fall through to next rich endpoint or namesApiUrl
+                }
+            }
+
+            // 2. Fallback to lightweight /api/v1/names index when full index is unavailable
             runCatching {
                 val raw = networkClient.getString(namesApiUrl, maxRetries = 1)
                 val parsed = parseNamesIndex(raw, repoBaseUrl)
@@ -77,7 +147,9 @@ class IzzyOnDroidGenuineAdapter(
         return fetchIndex(force = false).map { all ->
             all.filter { app ->
                 app.name.lowercase(Locale.US).contains(clean) ||
-                    app.packageName.lowercase(Locale.US).contains(clean)
+                    app.packageName.lowercase(Locale.US).contains(clean) ||
+                    app.summary.lowercase(Locale.US).contains(clean) ||
+                    app.developer.lowercase(Locale.US).contains(clean)
             }.take(limit)
         }
     }
@@ -88,6 +160,7 @@ class IzzyOnDroidGenuineAdapter(
         withContext(Dispatchers.IO) {
             val safePkg = SafeUrlValidator.sanitizePackageName(packageName)
                 ?: return@withContext Result.failure(IllegalArgumentException("Invalid package name: $packageName"))
+            cachedRichResolved[safePkg]?.let { return@withContext Result.success(it) }
             runCatching {
                 val url = "${packageApiBaseUrl.trimEnd('/')}/$safePkg"
                 val raw = networkClient.getString(url, maxRetries = 1)
@@ -136,16 +209,16 @@ class IzzyOnDroidGenuineAdapter(
                 val rawPkg = keys.next()
                 val pkg = SafeUrlValidator.sanitizePackageName(rawPkg) ?: continue
                 val displayName = root.optString(rawPkg).trim()
-                if (displayName.isBlank()) continue
+                if (displayName.isBlank() || CatalogueNormalizer.isPlaceholderOrArtifactName(displayName)) continue
                 out.add(
                     CatalogueApp(
                         stableId = "genuine:${AppClassificationPolicy.SOURCE_IZZYONDROID}:$pkg",
                         packageName = pkg,
                         name = displayName,
-                        summary = "Developer-signed Android app indexed on IzzyOnDroid.",
+                        summary = "Signed open-source Android app ($pkg) on IzzyOnDroid.",
                         description = "Original developer-signed APK hosted by the IzzyOnDroid F-Droid repository ($pkg).",
                         iconUrl = "$cleanBase/$pkg/en-US/icon.png",
-                        category = "IzzyOnDroid",
+                        category = "Open Source",
                         sourceId = AppClassificationPolicy.SOURCE_IZZYONDROID,
                         sourceName = "IzzyOnDroid",
                         classification = AppClassification.GENUINE,
@@ -159,7 +232,10 @@ class IzzyOnDroidGenuineAdapter(
                     )
                 )
             }
-            return out.sortedBy { it.name.lowercase(Locale.US) }
+            return out.sortedWith(
+                compareByDescending<CatalogueApp> { it.name.firstOrNull()?.isLetter() == true }
+                    .thenBy { it.name.lowercase(Locale.US) }
+            )
         }
 
         fun parsePackageVersionJson(
@@ -173,31 +249,57 @@ class IzzyOnDroidGenuineAdapter(
             val packages = root.optJSONArray("packages") ?: return null
             if (packages.length() == 0) return null
 
-            var chosenName = ""
+            var chosenObj: JSONObject? = null
             var chosenCode = -1L
             for (i in 0 until packages.length()) {
                 val p = packages.optJSONObject(i) ?: continue
                 val vc = p.optString("versionCode").toLongOrNull() ?: p.optLong("versionCode", -1L)
-                val vn = p.optString("versionName").trim()
                 if (vc <= 0L) continue
                 if (vc == suggestedCode) {
                     chosenCode = vc
-                    chosenName = vn
+                    chosenObj = p
                     break
                 }
                 if (vc > chosenCode) {
                     chosenCode = vc
-                    chosenName = vn
+                    chosenObj = p
                 }
             }
-            if (chosenCode <= 0L) return null
+            if (chosenCode <= 0L || chosenObj == null) return null
+            val chosenName = chosenObj.optString("versionName").trim()
+            val apkName = chosenObj.optString("apkName").trim()
             val cleanBase = repoBaseUrl.trimEnd('/')
+            val directUrl = if (apkName.isNotBlank()) {
+                "$cleanBase/${apkName.trimStart('/')}"
+            } else {
+                "$cleanBase/${packageName}_${chosenCode}.apk"
+            }
+            val hashType = chosenObj.optString("hashType").trim()
+            val hash = chosenObj.optString("hash").trim()
+                .takeIf { hashType.isBlank() || hashType.equals("sha256", ignoreCase = true) }.orEmpty()
+            val size = chosenObj.optLong("size", 0L)
+            val minSdk = chosenObj.optInt("minSdkVersion", 0)
+            val signer = chosenObj.optString("signer").trim()
+            val abisArr = chosenObj.optJSONArray("nativecode")
+            val abis = buildList {
+                if (abisArr != null) {
+                    for (i in 0 until abisArr.length()) {
+                        val a = abisArr.optString(i).trim()
+                        if (a.isNotBlank()) add(a)
+                    }
+                }
+            }
             return ResolvedPackageVersion(
                 packageName = packageName,
                 versionName = chosenName.ifBlank { chosenCode.toString() },
                 versionCode = chosenCode,
-                directApkUrl = "$cleanBase/${packageName}_${chosenCode}.apk",
+                directApkUrl = directUrl,
                 fileFormat = "APK",
+                sha256 = hash,
+                sizeBytes = size,
+                signerSha256 = signer,
+                minSdkVersion = minSdk,
+                nativeAbis = abis,
             )
         }
     }

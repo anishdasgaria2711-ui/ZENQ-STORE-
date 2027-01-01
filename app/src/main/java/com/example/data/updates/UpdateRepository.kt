@@ -77,6 +77,19 @@ class UpdateRepository(
                 val inst = instByPkg[row.packageName] ?: return@mapNotNull null
                 if (ignored[row.packageName] == row.latestVersion) return@mapNotNull null
                 if (!VersionUtils.isUpdateAvailable(inst.versionName, row.latestVersion)) return@mapNotNull null
+                val isGenuineId = row.appId.startsWith("genuine:", ignoreCase = true)
+                val genuineOrigin = if (isGenuineId) {
+                    val srcKey = row.appId.removePrefix("genuine:").substringBefore(':')
+                    when (srcKey) {
+                        com.example.core.store.StoreSourceIds.FDROID -> "F-Droid"
+                        com.example.core.store.StoreSourceIds.IZZYONDROID -> "IzzyOnDroid"
+                        com.example.core.store.StoreSourceIds.GUARDIAN_PROJECT -> "Guardian Project"
+                        com.example.core.store.StoreSourceIds.MICROG -> "microG Official"
+                        com.example.core.store.StoreSourceIds.DIVESTOS -> "DivestOS Official"
+                        com.example.core.store.StoreSourceIds.OFFICIAL_DEV_RELEASES -> "Official Developer"
+                        else -> "F-Droid"
+                    }
+                } else "Orion-Data"
                 val storeApp = (appById[row.appId] ?: appByPkg[row.packageName])?.toDomain()
                     ?: StoreApp(
                             id = row.appId.ifBlank { row.packageName },
@@ -91,11 +104,13 @@ class UpdateRepository(
                             releaseKeyword = "",
                             packageName = row.packageName,
                             category = "Utility",
-                            author = "",
+                            author = if (isGenuineId) genuineOrigin else "",
                             downloadUrl = row.assetUrl,
                             screenshots = emptyList(),
                             platform = "Android",
                             latestVersion = row.latestVersion,
+                            sourceOrigin = genuineOrigin,
+                            tags = if (isGenuineId) listOf("genuine") else emptyList(),
                         )
                 val forge = runCatching { ForgeType.valueOf(row.forge) }.getOrDefault(storeApp.primaryForge)
                 val asset = if (row.assetUrl.isNotBlank()) {

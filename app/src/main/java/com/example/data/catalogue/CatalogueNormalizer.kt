@@ -1,0 +1,153 @@
+package com.example.data.catalogue
+
+import com.example.core.store.SafeUrlValidator
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+/**
+ * Validates, sanitizes, and scores catalogue entries before UI rendering.
+ * Rejects placeholder/corrupt names ("Unknown", "Unknown App", "Untitled", "N/A"),
+ * repository artifact filenames (.sha256, .asc, .json, .jar, .txt, .xml, .pom),
+ * invalid package names, and direct-download listings missing a usable URL or resolver.
+ */
+object CatalogueNormalizer {
+
+    private val PLACEHOLDER_NAMES = setOf(
+        "unknown",
+        "unknown app",
+        "untitled",
+        "n/a",
+        "na",
+        "none",
+        "null",
+        "app",
+        "test",
+        "apk",
+    )
+
+    private val ARTIFACT_SUFFIXES = listOf(
+        ".sha256", ".sha512", ".sha1", ".md5", ".asc", ".sig", ".minisig",
+        ".json", ".xml", ".pom", ".jar", ".aar", ".txt", ".yml", ".yaml",
+        ".tar", ".gz", ".xz", ".exe", ".msi", ".dmg", ".appimage", ".deb", ".rpm",
+    )
+
+    private val DIRECT_RESOLVABLE_SOURCES = setOf(
+        AppClassificationPolicy.SOURCE_FDROID,
+        AppClassificationPolicy.SOURCE_IZZYONDROID,
+        AppClassificationPolicy.SOURCE_GUARDIAN_PROJECT,
+        AppClassificationPolicy.SOURCE_MICROG,
+        AppClassificationPolicy.SOURCE_DIVESTOS,
+    )
+
+    fun isPlaceholderOrArtifactName(rawName: String): Boolean {
+        val clean = rawName.trim()
+        if (clean.length < 2) return true
+        val lower = clean.lowercase(Locale.US)
+        if (lower in PLACEHOLDER_NAMES) return true
+        if (ARTIFACT_SUFFIXES.any { lower.endsWith(it) }) return true
+        if (lower.startsWith("index-v") || lower.startsWith("repo.")) return true
+        return false
+    }
+
+    fun validateAndNormalize(app: CatalogueApp): CatalogueApp? {
+        if (isPlaceholderOrArtifactName(app.name)) return null
+
+        val rawPkg = app.packageName.trim()
+        val safePkg = if (rawPkg.isBlank()) "" else SafeUrlValidator.sanitizePackageName(rawPkg) ?: return null
+
+        val safeWeb = SafeUrlValidator.sanitizeExternalUrl(app.webUrl).orEmpty()
+        val safeDirect = SafeUrlValidator.sanitizeExternalUrl(app.directDownloadUrl).orEmpty()
+        val safeIcon = SafeUrlValidator.sanitizeExternalUrl(app.iconUrl).orEmpty()
+        val safeOrig = SafeUrlValidator.sanitizeExternalUrl(app.originalProjectUrl).orEmpty()
+        val safeScreenshots = app.screenshots.mapNotNull { SafeUrlValidator.sanitizeExternalUrl(it) }.distinct()
+
+        // Must have at least a valid web page or direct APK/resolver
+        val hasPackageResolver = safePkg.isNotBlank() && app.sourceId in DIRECT_RESOLVABLE_SOURCES
+        val hasBackingResolver = app.backingStoreApp != null && app.backingStoreApp.availableForges.isNotEmpty()
+        if (app.supportsDirectDownload && !app.externalHandoffOnly) {
+            if (safeDirect.isBlank() && !hasPackageResolver && !hasBackingResolver) {
+                return null
+            }
+        } else if (safeWeb.isBlank()) {
+            return null
+        }
+
+        val cleanSha = app.expectedSha256.trim().lowercase(Locale.US)
+            .takeIf { it.matches(Regex("^[a-f0-9]{64}$")) }.orEmpty()
+        val cleanSigner = app.expectedSignerSha256.trim().lowercase(Locale.US)
+            .takeIf { it.matches(Regex("^[a-f0-9]{64}$")) }.orEmpty()
+
+        val updatedLabel = app.lastUpdatedLabel.ifBlank {
+            if (app.lastUpdatedMs > 0L) formatDateLabel(app.lastUpdatedMs) else ""
+        }
+
+        return app.copy(
+            packageName = safePkg,
+            name = app.name.trim(),
+            summary = app.summary.trim().take(240),
+            description = app.description.trim(),
+            category = normalizeCategory(app.category),
+            iconUrl = safeIcon,
+            webUrl = safeWeb,
+            directDownloadUrl = safeDirect,
+            expectedSha256 = cleanSha,
+            expectedSignerSha256 = cleanSigner,
+            lastUpdatedLabel = updatedLabel,
+            screenshots = safeScreenshots,
+            originalProjectUrl = safeOrig,
+        )
+    }
+
+    fun normalizeList(apps: List<CatalogueApp>): List<CatalogueApp> {
+        val valid = apps.mapNotNull(::validateAndNormalize)
+        return AppClassificationPolicy.deduplicate(valid)
+    }
+
+    fun metadataQualityScore(app: CatalogueApp): Int {
+        var score = 0
+        if (app.summary.length >= 16) score += 20
+        if (app.description.length >= 40) score += 10
+        if (app.iconUrl.isNotBlank()) score += 20
+        if (app.versionName.isNotBlank()) score += 15
+        if (app.expectedSha256.isNotBlank()) score += 15
+        if (app.lastUpdatedMs > 0L) score += 10
+        if (app.developer.isNotBlank()) score += 5
+        if (app.canDownloadDirectly) score += 15
+        if (app.screenshots.isNotEmpty()) score += 10
+        if (app.sizeBytes > 0L) score += 5
+        return score
+    }
+
+    fun normalizeCategory(raw: String): String {
+        val clean = raw.trim()
+        if (clean.isBlank()) return "Tools & Utilities"
+        val lower = clean.lowercase(Locale.US)
+        return when {
+            lower in setOf("internet", "browser", "browsers", "connectivity", "web") -> "Browsers & Net"
+            lower in setOf("security", "privacy", "security & privacy", "vpn", "password") -> "Security & Privacy"
+            lower in setOf("communication", "messaging", "chat", "social", "email", "phone & sms") -> "Communication"
+            lower in setOf("multimedia", "media", "music", "audio", "video", "media & entertainment", "reading", "podcast") -> "Media & Audio"
+            lower in setOf("office", "productivity", "notes", "time", "writing", "finance", "money") -> "Productivity"
+            lower in setOf("education", "science & education", "science", "reference", "dictionary") -> "Education"
+            lower in setOf("graphics", "photography", "camera") -> "Photography"
+            lower in setOf("theming", "customization", "launcher", "wallpaper") -> "Customization"
+            lower in setOf("navigation", "maps", "travel", "sports & health", "health") -> "Navigation & Life"
+            lower in setOf("development", "system", "tools", "utility", "utilities", "tools & utilities", "file") -> "Tools & Utilities"
+            lower in setOf("games", "game") -> "Games"
+            lower in setOf("patched", "revanced", "morphe") -> "Patched"
+            lower in setOf("latest releases") -> "Latest Releases"
+            else -> clean.replaceFirstChar { it.titlecase(Locale.US) }
+        }
+    }
+
+    fun formatDateLabel(epochMs: Long): String {
+        if (epochMs <= 0L) return ""
+        return runCatching {
+            val fmt = SimpleDateFormat("dd MMM yyyy", Locale.US)
+            fmt.timeZone = TimeZone.getTimeZone("UTC")
+            fmt.format(Date(epochMs))
+        }.getOrDefault("")
+    }
+}

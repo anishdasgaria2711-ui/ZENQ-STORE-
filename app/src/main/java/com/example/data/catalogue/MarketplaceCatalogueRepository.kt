@@ -1,7 +1,9 @@
 package com.example.data.catalogue
 
 import android.content.Context
+import com.example.core.store.SourceRegistry
 import com.example.core.store.SourceStatus
+import com.example.core.store.StoreSourceIds
 import com.example.data.network.NetworkClient
 import com.example.domain.StoreApp
 import kotlinx.coroutines.CancellationException
@@ -28,6 +30,9 @@ class MarketplaceCatalogueRepository(
     private val cacheTtlMs: Long = DEFAULT_CACHE_TTL_MS,
     private val perSourceTimeoutMs: Long = 10_000L,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val sourceRegistry: SourceRegistry? = null,
+    val compatRepoAdapters: List<FDroidCompatRepoAdapter> = emptyList(),
+    val officialDevAdapter: OfficialDeveloperReleaseAdapter? = null,
 ) {
     private val cacheDir: File by lazy {
         File(context.cacheDir, "zenq_marketplace_cache").apply { mkdirs() }
@@ -49,30 +54,41 @@ class MarketplaceCatalogueRepository(
     private var izzyLoadedOffset = 0
     private var lastCommunitySnapshot: List<StoreApp> = emptyList()
 
+    private fun isSourceEnabled(sourceId: String): Boolean = sourceRegistry?.isEnabled(sourceId) ?: true
+
     suspend fun loadGenuineApps(force: Boolean = false): MarketplaceCatalogueState = withContext(Dispatchers.IO) {
         val cached = readGenuineCache()
         val now = clockMs()
-        val currentQuery = _genuineState.value.query
+        val prev = _genuineState.value
+        val currentQuery = prev.query
 
         if (!force && cached != null && cached.apps.isNotEmpty() && now - cached.savedAtMs < cacheTtlMs && currentQuery.isBlank()) {
-            val state = MarketplaceCatalogueState(
+            val normalizedCached = CatalogueNormalizer.normalizeList(cached.apps)
+                .filter { isSourceEnabled(it.sourceId) }
+            val state = prev.copy(
                 classification = AppClassification.GENUINE,
                 isLoading = false,
-                apps = cached.apps,
+                apps = normalizedCached,
                 sources = cached.sources + unavailableThirdPartySources(),
                 lastRefreshedMs = cached.savedAtMs,
-                canLoadMore = izzyLoadedOffset < izzyAdapter.totalIndexedCount(),
+                canLoadMore = isSourceEnabled(AppClassificationPolicy.SOURCE_IZZYONDROID) &&
+                    izzyLoadedOffset < izzyAdapter.totalIndexedCount(),
+                sections = TrendingDiscoveryEngine.buildGenuineSections(normalizedCached),
             )
             _genuineState.value = state
             return@withContext state
         }
 
-        _genuineState.value = _genuineState.value.copy(
+        val initialCachedApps = if (cached != null && currentQuery.isBlank()) {
+            CatalogueNormalizer.normalizeList(cached.apps).filter { isSourceEnabled(it.sourceId) }
+        } else prev.apps
+
+        _genuineState.value = prev.copy(
             isLoading = true,
             errorMessage = null,
             isOffline = false,
             isRateLimited = false,
-            apps = if (cached != null && currentQuery.isBlank()) cached.apps else _genuineState.value.apps,
+            apps = initialCachedApps,
         )
 
         val statuses = mutableListOf<SourceCatalogueStatus>()
@@ -81,44 +97,91 @@ class MarketplaceCatalogueRepository(
         var allFailedOffline = true
 
         supervisorScope {
-            val fdroidDeferred = async {
-                fetchWithIsolation(
-                    sourceId = AppClassificationPolicy.SOURCE_FDROID,
-                    sourceName = "F-Droid",
-                    supportsDirectDownload = true,
-                    externalFallbackUrl = "https://f-droid.org/",
-                    capabilitySummary = "Official FOSS API • Direct APK downloads",
-                ) {
-                    fdroidAdapter.fetchBrowseCatalogue(limit = 35)
+            val jobs = buildList {
+                if (isSourceEnabled(AppClassificationPolicy.SOURCE_FDROID)) {
+                    add(
+                        async {
+                            fetchWithIsolation(
+                                sourceId = AppClassificationPolicy.SOURCE_FDROID,
+                                sourceName = "F-Droid",
+                                supportsDirectDownload = true,
+                                externalFallbackUrl = "https://f-droid.org/",
+                                capabilitySummary = "Official FOSS API • Direct APK downloads",
+                            ) {
+                                fdroidAdapter.fetchBrowseCatalogue(limit = 50)
+                            }
+                        }
+                    )
                 }
-            }
-            val izzyDeferred = async {
-                fetchWithIsolation(
-                    sourceId = AppClassificationPolicy.SOURCE_IZZYONDROID,
-                    sourceName = "IzzyOnDroid",
-                    supportsDirectDownload = true,
-                    externalFallbackUrl = "https://apt.izzysoft.de/fdroid/",
-                    capabilitySummary = "Developer-signed index • Direct APK downloads",
-                ) {
-                    izzyAdapter.fetchPage(offset = 0, limit = IZZY_PAGE_SIZE, force = force).also { res ->
-                        if (res.isSuccess) izzyLoadedOffset = res.getOrDefault(emptyList()).size
+                if (isSourceEnabled(AppClassificationPolicy.SOURCE_IZZYONDROID)) {
+                    add(
+                        async {
+                            fetchWithIsolation(
+                                sourceId = AppClassificationPolicy.SOURCE_IZZYONDROID,
+                                sourceName = "IzzyOnDroid",
+                                supportsDirectDownload = true,
+                                externalFallbackUrl = "https://apt.izzysoft.de/fdroid/",
+                                capabilitySummary = "Developer-signed index • Direct APK downloads",
+                            ) {
+                                izzyAdapter.fetchPage(offset = 0, limit = IZZY_PAGE_SIZE, force = force).also { res ->
+                                    if (res.isSuccess) izzyLoadedOffset = res.getOrDefault(emptyList()).size
+                                }
+                            }
+                        }
+                    )
+                }
+                for (compat in compatRepoAdapters) {
+                    if (isSourceEnabled(compat.sourceId)) {
+                        add(
+                            async {
+                                fetchWithIsolation(
+                                    sourceId = compat.sourceId,
+                                    sourceName = compat.sourceName,
+                                    supportsDirectDownload = true,
+                                    externalFallbackUrl = compat.webBaseUrl,
+                                    capabilitySummary = "${compat.sourceName} index • Verified SHA-256 & signer",
+                                ) {
+                                    compat.fetchCatalogue(force = force, limit = 35)
+                                }
+                            }
+                        )
                     }
                 }
-            }
-            val apkMirrorDeferred = async {
-                fetchWithIsolation(
-                    sourceId = AppClassificationPolicy.SOURCE_APKMIRROR_RSS,
-                    sourceName = "APKMirror RSS",
-                    supportsDirectDownload = false,
-                    externalFallbackUrl = "https://www.apkmirror.com/",
-                    capabilitySummary = "Latest releases RSS metadata only • Browser download",
-                    successStatus = SourceStatus.WEB_HANDOFF,
-                ) {
-                    apkMirrorRssAdapter.fetchRecentReleases(limit = 20)
+                val official = officialDevAdapter
+                if (official != null && isSourceEnabled(StoreSourceIds.OFFICIAL_DEV_RELEASES)) {
+                    add(
+                        async {
+                            fetchWithIsolation(
+                                sourceId = StoreSourceIds.OFFICIAL_DEV_RELEASES,
+                                sourceName = "Official Dev Releases",
+                                supportsDirectDownload = true,
+                                externalFallbackUrl = "https://github.com/",
+                                capabilitySummary = "Direct official developer GitHub / Codeberg releases",
+                            ) {
+                                official.fetchCatalogue(force = force)
+                            }
+                        }
+                    )
+                }
+                if (isSourceEnabled(AppClassificationPolicy.SOURCE_APKMIRROR_RSS)) {
+                    add(
+                        async {
+                            fetchWithIsolation(
+                                sourceId = AppClassificationPolicy.SOURCE_APKMIRROR_RSS,
+                                sourceName = "APKMirror RSS",
+                                supportsDirectDownload = false,
+                                externalFallbackUrl = "https://www.apkmirror.com/",
+                                capabilitySummary = "Latest releases RSS metadata only • Browser download",
+                                successStatus = SourceStatus.WEB_HANDOFF,
+                            ) {
+                                apkMirrorRssAdapter.fetchRecentReleases(limit = 20)
+                            }
+                        }
+                    )
                 }
             }
 
-            val outcomes = awaitAll(fdroidDeferred, izzyDeferred, apkMirrorDeferred)
+            val outcomes = jobs.awaitAll()
             for ((apps, status) in outcomes) {
                 collected.addAll(apps)
                 statuses.add(status)
@@ -132,37 +195,37 @@ class MarketplaceCatalogueRepository(
         }
 
         val allSources = statuses + unavailableThirdPartySources()
-        val deduped = AppClassificationPolicy.deduplicate(collected)
+        val normalized = CatalogueNormalizer.normalizeList(collected)
         val finishedAt = clockMs()
 
-        val finalApps = if (deduped.isNotEmpty()) {
-            writeGenuineCache(deduped, statuses, finishedAt)
-            deduped
+        val finalApps = if (normalized.isNotEmpty()) {
+            writeGenuineCache(normalized, statuses, finishedAt)
+            normalized
         } else {
-            cached?.apps.orEmpty()
+            cached?.apps?.let { CatalogueNormalizer.normalizeList(it).filter { a -> isSourceEnabled(a.sourceId) } }.orEmpty()
         }
 
         val errorMsg = when {
             finalApps.isEmpty() && anyRateLimited -> "Sources are rate limited. Please retry shortly."
             finalApps.isEmpty() && allFailedOffline -> "Offline or unable to reach Genuine Apps sources. Check your connection and retry."
-            finalApps.isEmpty() -> "No apps returned from Genuine Apps sources."
+            finalApps.isEmpty() -> "No apps returned from enabled Genuine Apps sources."
             else -> null
         }
 
-        val next = MarketplaceCatalogueState(
+        val next = _genuineState.value.copy(
             classification = AppClassification.GENUINE,
             isLoading = false,
             isSearching = false,
             apps = finalApps,
             sources = allSources,
             query = "",
-            selectedSourceId = _genuineState.value.selectedSourceId,
-            selectedCategory = _genuineState.value.selectedCategory,
             errorMessage = errorMsg,
             isOffline = finalApps.isEmpty() && allFailedOffline,
             isRateLimited = finalApps.isEmpty() && anyRateLimited,
-            lastRefreshedMs = if (deduped.isNotEmpty()) finishedAt else cached?.savedAtMs ?: 0L,
-            canLoadMore = izzyLoadedOffset < izzyAdapter.totalIndexedCount(),
+            lastRefreshedMs = if (normalized.isNotEmpty()) finishedAt else cached?.savedAtMs ?: 0L,
+            canLoadMore = isSourceEnabled(AppClassificationPolicy.SOURCE_IZZYONDROID) &&
+                izzyLoadedOffset < izzyAdapter.totalIndexedCount(),
+            sections = TrendingDiscoveryEngine.buildGenuineSections(finalApps),
         )
         _genuineState.value = next
         next
@@ -170,7 +233,9 @@ class MarketplaceCatalogueRepository(
 
     suspend fun loadMoreGenuineApps(): MarketplaceCatalogueState = withContext(Dispatchers.IO) {
         val current = _genuineState.value
-        if (current.isLoading || current.query.isNotBlank()) return@withContext current
+        if (current.isLoading || current.query.isNotBlank() || !isSourceEnabled(AppClassificationPolicy.SOURCE_IZZYONDROID)) {
+            return@withContext current
+        }
         val nextPage = izzyAdapter.fetchPage(offset = izzyLoadedOffset, limit = IZZY_PAGE_SIZE, force = false)
             .getOrDefault(emptyList())
         if (nextPage.isEmpty()) {
@@ -179,10 +244,11 @@ class MarketplaceCatalogueRepository(
             return@withContext done
         }
         izzyLoadedOffset += nextPage.size
-        val merged = AppClassificationPolicy.deduplicate(current.apps + nextPage)
+        val merged = CatalogueNormalizer.normalizeList(current.apps + nextPage)
         val updated = current.copy(
             apps = merged,
             canLoadMore = izzyLoadedOffset < izzyAdapter.totalIndexedCount(),
+            sections = TrendingDiscoveryEngine.buildGenuineSections(merged),
         )
         _genuineState.value = updated
         updated
@@ -200,65 +266,173 @@ class MarketplaceCatalogueRepository(
         val statuses = mutableListOf<SourceCatalogueStatus>()
 
         supervisorScope {
-            val fdroidJob = async {
-                fetchWithIsolation(
-                    sourceId = AppClassificationPolicy.SOURCE_FDROID,
-                    sourceName = "F-Droid",
-                    supportsDirectDownload = true,
-                    externalFallbackUrl = "https://f-droid.org/",
-                    capabilitySummary = "Official FOSS API • Direct APK downloads",
-                ) {
-                    fdroidAdapter.searchCatalogue(clean, limit = 25)
+            val jobs = buildList {
+                if (isSourceEnabled(AppClassificationPolicy.SOURCE_FDROID)) {
+                    add(
+                        async {
+                            fetchWithIsolation(
+                                sourceId = AppClassificationPolicy.SOURCE_FDROID,
+                                sourceName = "F-Droid",
+                                supportsDirectDownload = true,
+                                externalFallbackUrl = "https://f-droid.org/",
+                                capabilitySummary = "Official FOSS API • Direct APK downloads",
+                            ) {
+                                fdroidAdapter.searchCatalogue(clean, limit = 25)
+                            }
+                        }
+                    )
+                }
+                if (isSourceEnabled(AppClassificationPolicy.SOURCE_IZZYONDROID)) {
+                    add(
+                        async {
+                            fetchWithIsolation(
+                                sourceId = AppClassificationPolicy.SOURCE_IZZYONDROID,
+                                sourceName = "IzzyOnDroid",
+                                supportsDirectDownload = true,
+                                externalFallbackUrl = "https://apt.izzysoft.de/fdroid/",
+                                capabilitySummary = "Developer-signed index • Direct APK downloads",
+                            ) {
+                                izzyAdapter.searchCatalogue(clean, limit = 25)
+                            }
+                        }
+                    )
+                }
+                for (compat in compatRepoAdapters) {
+                    if (isSourceEnabled(compat.sourceId)) {
+                        add(
+                            async {
+                                fetchWithIsolation(
+                                    sourceId = compat.sourceId,
+                                    sourceName = compat.sourceName,
+                                    supportsDirectDownload = true,
+                                    externalFallbackUrl = compat.webBaseUrl,
+                                    capabilitySummary = "${compat.sourceName} index • Verified APK downloads",
+                                ) {
+                                    compat.searchCatalogue(clean, limit = 20)
+                                }
+                            }
+                        )
+                    }
+                }
+                val official = officialDevAdapter
+                if (official != null && isSourceEnabled(StoreSourceIds.OFFICIAL_DEV_RELEASES)) {
+                    add(
+                        async {
+                            fetchWithIsolation(
+                                sourceId = StoreSourceIds.OFFICIAL_DEV_RELEASES,
+                                sourceName = "Official Dev Releases",
+                                supportsDirectDownload = true,
+                                externalFallbackUrl = "https://github.com/",
+                                capabilitySummary = "Direct official developer GitHub / Codeberg releases",
+                            ) {
+                                official.searchCatalogue(clean, limit = 20)
+                            }
+                        }
+                    )
                 }
             }
-            val izzyJob = async {
-                fetchWithIsolation(
-                    sourceId = AppClassificationPolicy.SOURCE_IZZYONDROID,
-                    sourceName = "IzzyOnDroid",
-                    supportsDirectDownload = true,
-                    externalFallbackUrl = "https://apt.izzysoft.de/fdroid/",
-                    capabilitySummary = "Developer-signed index • Direct APK downloads",
-                ) {
-                    izzyAdapter.searchCatalogue(clean, limit = 25)
+
+            for ((apps, st) in jobs.awaitAll()) {
+                collected.addAll(apps)
+                statuses.add(st)
+            }
+
+            if (isSourceEnabled(AppClassificationPolicy.SOURCE_APKMIRROR_RSS)) {
+                val apkMirrorLocalMatches = _genuineState.value.apps.filter {
+                    it.sourceId == AppClassificationPolicy.SOURCE_APKMIRROR_RSS &&
+                        (it.name.contains(clean, ignoreCase = true) || it.developer.contains(clean, ignoreCase = true))
                 }
-            }
-            val apkMirrorLocalMatches = _genuineState.value.apps.filter {
-                it.sourceId == AppClassificationPolicy.SOURCE_APKMIRROR_RSS &&
-                    (it.name.contains(clean, ignoreCase = true) || it.developer.contains(clean, ignoreCase = true))
-            }
-            val (fApps, fStatus) = fdroidJob.await()
-            val (iApps, iStatus) = izzyJob.await()
-            collected.addAll(fApps)
-            collected.addAll(iApps)
-            collected.addAll(apkMirrorLocalMatches)
-            statuses.add(fStatus)
-            statuses.add(iStatus)
-            statuses.add(
-                SourceCatalogueStatus(
-                    sourceId = AppClassificationPolicy.SOURCE_APKMIRROR_RSS,
-                    sourceName = "APKMirror RSS",
-                    classification = AppClassification.GENUINE,
-                    status = SourceStatus.WEB_HANDOFF,
-                    itemCount = apkMirrorLocalMatches.size,
-                    supportsDirectDownload = false,
-                    externalFallbackUrl = "https://www.apkmirror.com/?post_type=app_release&searchtype=apk&s=${java.net.URLEncoder.encode(clean, "UTF-8")}",
-                    capabilitySummary = "Search RSS unavailable • filtered latest feed locally",
+                collected.addAll(apkMirrorLocalMatches)
+                statuses.add(
+                    SourceCatalogueStatus(
+                        sourceId = AppClassificationPolicy.SOURCE_APKMIRROR_RSS,
+                        sourceName = "APKMirror RSS",
+                        classification = AppClassification.GENUINE,
+                        status = SourceStatus.WEB_HANDOFF,
+                        itemCount = apkMirrorLocalMatches.size,
+                        supportsDirectDownload = false,
+                        externalFallbackUrl = "https://www.apkmirror.com/?post_type=app_release&searchtype=apk&s=${java.net.URLEncoder.encode(clean, "UTF-8")}",
+                        capabilitySummary = "Search RSS unavailable • filtered latest feed locally",
+                    )
                 )
-            )
+            }
         }
 
-        val deduped = AppClassificationPolicy.deduplicate(collected)
+        val normalized = CatalogueNormalizer.normalizeList(collected)
         val next = _genuineState.value.copy(
             isSearching = false,
             isLoading = false,
-            apps = deduped,
+            apps = normalized,
             sources = statuses + unavailableThirdPartySources(),
             query = clean,
             canLoadMore = false,
-            errorMessage = if (deduped.isEmpty()) "No genuine apps found for \"$clean\"." else null,
+            errorMessage = if (normalized.isEmpty()) "No genuine apps found for \"$clean\"." else null,
+            sections = MarketplaceDiscoverySections(),
         )
         _genuineState.value = next
         next
+    }
+
+    suspend fun refreshSingleSource(sourceId: String): Result<Int> = withContext(Dispatchers.IO) {
+        val compat = compatRepoAdapters.firstOrNull { it.sourceId == sourceId }
+        val result: Pair<List<CatalogueApp>, SourceCatalogueStatus> = when {
+            sourceId == AppClassificationPolicy.SOURCE_FDROID -> fetchWithIsolation(
+                sourceId = sourceId,
+                sourceName = "F-Droid",
+                supportsDirectDownload = true,
+                externalFallbackUrl = "https://f-droid.org/",
+                capabilitySummary = "Official FOSS API • Direct APK downloads",
+            ) { fdroidAdapter.fetchBrowseCatalogue(limit = 50) }
+            sourceId == AppClassificationPolicy.SOURCE_IZZYONDROID -> fetchWithIsolation(
+                sourceId = sourceId,
+                sourceName = "IzzyOnDroid",
+                supportsDirectDownload = true,
+                externalFallbackUrl = "https://apt.izzysoft.de/fdroid/",
+                capabilitySummary = "Developer-signed index • Direct APK downloads",
+            ) { izzyAdapter.fetchPage(offset = 0, limit = IZZY_PAGE_SIZE, force = true) }
+            compat != null -> fetchWithIsolation(
+                sourceId = compat.sourceId,
+                sourceName = compat.sourceName,
+                supportsDirectDownload = true,
+                externalFallbackUrl = compat.webBaseUrl,
+                capabilitySummary = "${compat.sourceName} index • Verified APK downloads",
+            ) { compat.fetchCatalogue(force = true, limit = 50) }
+            sourceId == StoreSourceIds.OFFICIAL_DEV_RELEASES && officialDevAdapter != null -> fetchWithIsolation(
+                sourceId = sourceId,
+                sourceName = "Official Dev Releases",
+                supportsDirectDownload = true,
+                externalFallbackUrl = "https://github.com/",
+                capabilitySummary = "Direct official developer GitHub / Codeberg releases",
+            ) { officialDevAdapter.fetchCatalogue(force = true) }
+            sourceId == AppClassificationPolicy.SOURCE_APKMIRROR_RSS -> fetchWithIsolation(
+                sourceId = sourceId,
+                sourceName = "APKMirror RSS",
+                supportsDirectDownload = false,
+                externalFallbackUrl = "https://www.apkmirror.com/",
+                capabilitySummary = "Latest releases RSS metadata only • Browser download",
+                successStatus = SourceStatus.WEB_HANDOFF,
+            ) { apkMirrorRssAdapter.fetchRecentReleases(limit = 20) }
+            sourceId == AppClassificationPolicy.SOURCE_REVANCED_MORPHE -> {
+                refreshModdedFromCommunity(lastCommunitySnapshot)
+                val count = _moddedState.value.apps.size
+                return@withContext Result.success(count)
+            }
+            else -> return@withContext Result.failure(UnsupportedOperationException("Source $sourceId does not support standalone sync."))
+        }
+        val (apps, status) = result
+        if (apps.isNotEmpty()) {
+            val existing = _genuineState.value.apps.filterNot { it.sourceId == sourceId }
+            val merged = CatalogueNormalizer.normalizeList(existing + apps)
+            _genuineState.value = _genuineState.value.copy(
+                apps = merged,
+                sections = if (_genuineState.value.query.isBlank()) TrendingDiscoveryEngine.buildGenuineSections(merged) else MarketplaceDiscoverySections(),
+            )
+        }
+        if (status.errorMessage != null && apps.isEmpty()) {
+            Result.failure(IllegalStateException(status.errorMessage))
+        } else {
+            Result.success(apps.size)
+        }
     }
 
     fun selectGenuineSource(sourceId: String?) {
@@ -269,19 +443,59 @@ class MarketplaceCatalogueRepository(
         _genuineState.value = _genuineState.value.copy(selectedCategory = category)
     }
 
-    suspend fun resolveGenuineDownload(app: CatalogueApp): Result<ResolvedPackageVersion> = when (app.sourceId) {
-        AppClassificationPolicy.SOURCE_FDROID -> fdroidAdapter.resolveLatestPackage(app.packageName)
-        AppClassificationPolicy.SOURCE_IZZYONDROID -> izzyAdapter.resolveLatestPackage(app.packageName)
-        else -> Result.failure(
-            UnsupportedOperationException("${app.sourceName} does not support direct APK downloads inside ZENQ STORE.")
+    fun selectGenuineSort(sortMode: CatalogueSortMode) {
+        _genuineState.value = _genuineState.value.copy(sortMode = sortMode)
+    }
+
+    fun toggleGenuineDirectOnly() {
+        val cur = _genuineState.value
+        _genuineState.value = cur.copy(onlyDirectDownload = !cur.onlyDirectDownload)
+    }
+
+    fun toggleGenuineVerifiedOnly() {
+        val cur = _genuineState.value
+        _genuineState.value = cur.copy(onlyVerifiedProvenance = !cur.onlyVerifiedProvenance)
+    }
+
+    fun resetGenuineFilters() {
+        val cur = _genuineState.value
+        _genuineState.value = cur.copy(
+            selectedSourceId = null,
+            selectedCategory = "All",
+            sortMode = CatalogueSortMode.DISCOVERY,
+            onlyDirectDownload = false,
+            onlyVerifiedProvenance = false,
         )
+    }
+
+    suspend fun resolveGenuineDownload(
+        app: CatalogueApp,
+        preferredAbi: String = "auto",
+    ): Result<ResolvedPackageVersion> {
+        compatRepoAdapters.firstOrNull { it.sourceId == app.sourceId }?.let { compat ->
+            return compat.resolveLatestPackage(app.packageName)
+        }
+        return when (app.sourceId) {
+            AppClassificationPolicy.SOURCE_FDROID -> fdroidAdapter.resolveLatestPackage(app.packageName)
+            AppClassificationPolicy.SOURCE_IZZYONDROID -> izzyAdapter.resolveLatestPackage(app.packageName)
+            StoreSourceIds.OFFICIAL_DEV_RELEASES -> {
+                officialDevAdapter?.resolveLatestPackage(app.packageName, preferredAbi)
+                    ?: Result.failure(UnsupportedOperationException("Official developer release resolver unavailable."))
+            }
+            else -> Result.failure(
+                UnsupportedOperationException("${app.sourceName} does not support direct APK downloads inside ZENQ STORE.")
+            )
+        }
     }
 
     fun refreshModdedFromCommunity(communityApps: List<StoreApp>, query: String = _moddedState.value.query) {
         runCatching {
             lastCommunitySnapshot = communityApps
             val clean = query.trim().lowercase(Locale.US)
-            val classified = communityApps.mapNotNull { AppClassificationPolicy.toModdedCatalogueApp(it) }
+            val enabled = isSourceEnabled(AppClassificationPolicy.SOURCE_REVANCED_MORPHE)
+            val classified = if (enabled) {
+                communityApps.mapNotNull { AppClassificationPolicy.toModdedCatalogueApp(it) }
+            } else emptyList()
             val filtered = if (clean.isEmpty()) {
                 classified
             } else {
@@ -293,21 +507,35 @@ class MarketplaceCatalogueRepository(
                         app.patches.any { it.lowercase(Locale.US).contains(clean) }
                 }
             }
-            val deduped = AppClassificationPolicy.deduplicate(filtered)
+            val deduped = CatalogueNormalizer.normalizeList(filtered)
                 .sortedWith(compareByDescending<CatalogueApp> { it.isFeatured }.thenByDescending { it.stars ?: 0 }.thenBy { it.name.lowercase(Locale.US) })
 
             val revancedCount = deduped.count { it.sourceName.contains("ReVanced", ignoreCase = true) }
             val morpheCount = deduped.count { it.sourceName.contains("Morphe", ignoreCase = true) }
             val otherCount = (deduped.size - revancedCount - morpheCount).coerceAtLeast(0)
+            val statusEnum = when {
+                !enabled -> SourceStatus.REQUIRES_CONFIG
+                classified.isNotEmpty() -> SourceStatus.AVAILABLE
+                else -> SourceStatus.DEGRADED
+            }
+            val now = clockMs()
+            sourceRegistry?.updateRuntimeStatus(
+                sourceId = AppClassificationPolicy.SOURCE_REVANCED_MORPHE,
+                status = statusEnum,
+                itemCount = deduped.size,
+                errorMessage = if (!enabled) "Disabled in Source Transparency" else null,
+                timestampMs = now,
+                isFromCache = true,
+            )
 
             val statuses = listOf(
                 SourceCatalogueStatus(
                     sourceId = AppClassificationPolicy.SOURCE_REVANCED_MORPHE,
                     sourceName = "ReVanced / Morphe (Orion-Data)",
                     classification = AppClassification.MODDED,
-                    status = if (classified.isNotEmpty()) SourceStatus.AVAILABLE else SourceStatus.DEGRADED,
+                    status = statusEnum,
                     itemCount = deduped.size,
-                    lastUpdatedMs = clockMs(),
+                    lastUpdatedMs = now,
                     isFromCache = true,
                     supportsDirectDownload = true,
                     capabilitySummary = "Explicitly tagged community builds ($revancedCount ReVanced • $morpheCount Morphe${if (otherCount > 0) " • $otherCount patched" else ""})",
@@ -320,12 +548,14 @@ class MarketplaceCatalogueRepository(
                 apps = deduped,
                 sources = statuses,
                 query = query,
-                lastRefreshedMs = clockMs(),
-                errorMessage = if (classified.isEmpty()) {
-                    "Waiting for Orion-Data catalogue sync to populate verified modded builds."
-                } else if (deduped.isEmpty() && clean.isNotEmpty()) {
-                    "No modded apps matched \"$query\"."
-                } else null,
+                lastRefreshedMs = now,
+                sections = if (clean.isEmpty()) TrendingDiscoveryEngine.buildModdedSections(deduped) else MarketplaceDiscoverySections(),
+                errorMessage = when {
+                    !enabled -> "ReVanced / Morphe source is disabled in Source Transparency."
+                    classified.isEmpty() -> "Waiting for Orion-Data catalogue sync to populate verified modded builds."
+                    deduped.isEmpty() && clean.isNotEmpty() -> "No modded apps matched \"$query\"."
+                    else -> null
+                },
             )
         }.onFailure { err ->
             android.util.Log.w("MarketplaceRepo", "Failed to classify modded community apps", err)
@@ -334,6 +564,29 @@ class MarketplaceCatalogueRepository(
 
     fun selectModdedCategory(category: String) {
         _moddedState.value = _moddedState.value.copy(selectedCategory = category)
+    }
+
+    fun selectModdedCollection(collection: ModCollectionFilter) {
+        _moddedState.value = _moddedState.value.copy(selectedModCollection = collection)
+    }
+
+    fun selectModdedSort(sortMode: CatalogueSortMode) {
+        _moddedState.value = _moddedState.value.copy(sortMode = sortMode)
+    }
+
+    fun toggleModdedDirectOnly() {
+        val cur = _moddedState.value
+        _moddedState.value = cur.copy(onlyDirectDownload = !cur.onlyDirectDownload)
+    }
+
+    fun resetModdedFilters() {
+        val cur = _moddedState.value
+        _moddedState.value = cur.copy(
+            selectedCategory = "All",
+            selectedModCollection = ModCollectionFilter.ALL,
+            sortMode = CatalogueSortMode.DISCOVERY,
+            onlyDirectDownload = false,
+        )
     }
 
     fun searchModdedApps(query: String) {
@@ -352,7 +605,14 @@ class MarketplaceCatalogueRepository(
         val now = clockMs()
         return try {
             val res = withTimeoutOrNull(perSourceTimeoutMs) { block() }
-                ?: return emptyList<CatalogueApp>() to SourceCatalogueStatus(
+            if (res == null) {
+                sourceRegistry?.updateRuntimeStatus(
+                    sourceId = sourceId,
+                    status = SourceStatus.OFFLINE,
+                    errorMessage = "$sourceName timed out.",
+                    timestampMs = now,
+                )
+                return emptyList<CatalogueApp>() to SourceCatalogueStatus(
                     sourceId = sourceId,
                     sourceName = sourceName,
                     classification = AppClassification.GENUINE,
@@ -363,8 +623,17 @@ class MarketplaceCatalogueRepository(
                     externalFallbackUrl = externalFallbackUrl,
                     capabilitySummary = capabilitySummary,
                 )
+            }
             res.fold(
                 onSuccess = { list ->
+                    sourceRegistry?.updateRuntimeStatus(
+                        sourceId = sourceId,
+                        status = successStatus,
+                        itemCount = list.size,
+                        errorMessage = null,
+                        timestampMs = now,
+                        isFromCache = false,
+                    )
                     list to SourceCatalogueStatus(
                         sourceId = sourceId,
                         sourceName = sourceName,
@@ -383,12 +652,19 @@ class MarketplaceCatalogueRepository(
                         err is UnknownHostException -> SourceStatus.OFFLINE
                         else -> SourceStatus.DEGRADED
                     }
+                    val errMsg = err.localizedMessage ?: "$sourceName unavailable."
+                    sourceRegistry?.updateRuntimeStatus(
+                        sourceId = sourceId,
+                        status = status,
+                        errorMessage = errMsg,
+                        timestampMs = now,
+                    )
                     emptyList<CatalogueApp>() to SourceCatalogueStatus(
                         sourceId = sourceId,
                         sourceName = sourceName,
                         classification = AppClassification.GENUINE,
                         status = status,
-                        errorMessage = err.localizedMessage ?: "$sourceName unavailable.",
+                        errorMessage = errMsg,
                         lastUpdatedMs = now,
                         supportsDirectDownload = supportsDirectDownload,
                         externalFallbackUrl = externalFallbackUrl,
@@ -399,12 +675,19 @@ class MarketplaceCatalogueRepository(
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
+            val errMsg = e.localizedMessage ?: "$sourceName failed."
+            sourceRegistry?.updateRuntimeStatus(
+                sourceId = sourceId,
+                status = SourceStatus.DEGRADED,
+                errorMessage = errMsg,
+                timestampMs = now,
+            )
             emptyList<CatalogueApp>() to SourceCatalogueStatus(
                 sourceId = sourceId,
                 sourceName = sourceName,
                 classification = AppClassification.GENUINE,
                 status = SourceStatus.DEGRADED,
-                errorMessage = e.localizedMessage ?: "$sourceName failed.",
+                errorMessage = errMsg,
                 lastUpdatedMs = now,
                 supportsDirectDownload = supportsDirectDownload,
                 externalFallbackUrl = externalFallbackUrl,

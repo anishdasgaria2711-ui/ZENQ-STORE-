@@ -126,6 +126,7 @@ sealed interface ZenqRoute {
     data object Privacy : ZenqRoute
     data object About : ZenqRoute
     data object Marketplace : ZenqRoute
+    data object SourceTransparency : ZenqRoute
 }
 
 enum class StorePlatform(val label: String) {

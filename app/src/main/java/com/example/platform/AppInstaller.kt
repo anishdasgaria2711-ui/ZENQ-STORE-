@@ -393,6 +393,7 @@ class AppInstaller(private val context: Context) {
         appName: String,
         packageName: String,
         iconUrl: String = "",
+        expectedSignerSha256: String = "",
     ) = withContext(Dispatchers.IO) {
         val file = File(filePath)
         if (!file.exists() || !file.canRead() || file.length() < 256L) {
@@ -553,12 +554,13 @@ class AppInstaller(private val context: Context) {
                 val archiveAbis = if (!isBundle) {
                     PackageCompatibilityChecker.extractArchiveAbis(compatibilityTargetFile)
                 } else emptySet()
+                val archiveCertSha = PackageCompatibilityChecker.readSigningCertSha256(archiveWithSigs)
                 val compatReport = PackageCompatibilityChecker.verifyCompatibility(
                     archivePackageName = archivePkg,
                     expectedPackageName = packageName,
                     archiveVersionCode = PackageCompatibilityChecker.packageVersionCode(archiveWithSigs),
                     installedVersionCode = installedInfo?.let { PackageCompatibilityChecker.packageVersionCode(it) },
-                    archiveCertSha256 = PackageCompatibilityChecker.readSigningCertSha256(archiveWithSigs),
+                    archiveCertSha256 = archiveCertSha,
                     installedCertSha256 = PackageCompatibilityChecker.readSigningCertSha256(installedInfo),
                     minSdk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                         archiveWithSigs?.applicationInfo?.minSdkVersion ?: 0
@@ -576,6 +578,23 @@ class AppInstaller(private val context: Context) {
                         InstallState.Failed(
                             packageName = archivePkg.ifBlank { packageName },
                             reason = primaryIssue.message,
+                            appName = appName,
+                            filePath = filePath,
+                            iconUrl = iconUrl,
+                            canRetry = false,
+                        )
+                    )
+                    return@withLock
+                }
+                val cleanExpectedSigner = expectedSignerSha256.trim().lowercase(Locale.US)
+                if (cleanExpectedSigner.isNotBlank() &&
+                    archiveCertSha.isNotBlank() &&
+                    !archiveCertSha.equals(cleanExpectedSigner, ignoreCase = true)
+                ) {
+                    InstallStatusBus.clearActiveSession(
+                        InstallState.Failed(
+                            packageName = archivePkg.ifBlank { packageName },
+                            reason = "APK signing certificate does not match the upstream repository signer. Installation blocked for safety.",
                             appName = appName,
                             filePath = filePath,
                             iconUrl = iconUrl,

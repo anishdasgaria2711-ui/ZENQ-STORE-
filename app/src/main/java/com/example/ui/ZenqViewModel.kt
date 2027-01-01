@@ -6,11 +6,19 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.branding.BrandConfig
+import com.example.core.store.RegisteredSourceEntry
 import com.example.core.store.SafeUrlValidator
 import com.example.core.store.SourceHealth
 import com.example.core.store.UnifiedSearchScope
 import com.example.core.store.UnifiedSearchSnapshot
 import com.example.data.AppContainer
+import com.example.data.catalogue.AppClassification
+import com.example.data.catalogue.CatalogueApp
+import com.example.data.catalogue.CatalogueRefreshWorker
+import com.example.data.catalogue.CatalogueSortMode
+import com.example.data.catalogue.MarketplaceCatalogueState
+import com.example.data.catalogue.ModCollectionFilter
+import com.example.data.download.DownloadSourceVerification
 import com.example.data.updates.MarketplaceUpdateState
 import com.example.data.ai.AiChatMessage
 import com.example.data.local.FavoriteEntity
@@ -136,16 +144,23 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     private val _releaseNotes = MutableStateFlow<List<ReleaseNoteEntry>>(emptyList())
     val releaseNotes: StateFlow<List<ReleaseNoteEntry>> = _releaseNotes.asStateFlow()
 
-    val genuineCatalogueState: StateFlow<com.example.data.catalogue.MarketplaceCatalogueState> =
+    val genuineCatalogueState: StateFlow<MarketplaceCatalogueState> =
         container.marketplaceCatalogueRepository.genuineState
-    val moddedCatalogueState: StateFlow<com.example.data.catalogue.MarketplaceCatalogueState> =
+    val moddedCatalogueState: StateFlow<MarketplaceCatalogueState> =
         container.marketplaceCatalogueRepository.moddedState
+    val registeredSources: StateFlow<List<RegisteredSourceEntry>> =
+        container.sourceRegistry.sources
+
+    private val _refreshingSourceIds = MutableStateFlow<Set<String>>(emptySet())
+    val refreshingSourceIds: StateFlow<Set<String>> = _refreshingSourceIds.asStateFlow()
 
     private val _resolvingCatalogueAppIds = MutableStateFlow<Set<String>>(emptySet())
     val resolvingCatalogueAppIds: StateFlow<Set<String>> = _resolvingCatalogueAppIds.asStateFlow()
 
     private val _catalogueDownloadErrors = MutableStateFlow<Map<String, String>>(emptyMap())
     val catalogueDownloadErrors: StateFlow<Map<String, String>> = _catalogueDownloadErrors.asStateFlow()
+
+    private val expectedSignerByTaskId = ConcurrentHashMap<String, String>()
 
     // Search & filter state (persisted recent searches via DataStore)
     private val _searchQuery = MutableStateFlow("")
@@ -590,6 +605,7 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                         appName = task.appName,
                         packageName = task.packageName,
                         iconUrl = task.iconUrl,
+                        expectedSignerSha256 = expectedSignerByTaskId[task.id].orEmpty(),
                     )
                 }
             }
@@ -601,9 +617,11 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                     if (s.autoCheckUpdates) {
                         UpdateWorker.schedulePeriodicUpdates(getApplication())
                         StoreUpdateWorker.schedulePeriodicChecks(getApplication())
+                        CatalogueRefreshWorker.schedulePeriodicRefresh(getApplication())
                     } else {
                         UpdateWorker.cancelPeriodicUpdates(getApplication())
                         StoreUpdateWorker.cancelPeriodicChecks(getApplication())
+                        CatalogueRefreshWorker.cancelPeriodicRefresh(getApplication())
                     }
                 }.onFailure { err ->
                     android.util.Log.w(TAG, "Failed to apply settings update", err)
@@ -736,6 +754,22 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         container.marketplaceCatalogueRepository.selectGenuineCategory(category)
     }
 
+    fun selectGenuineSort(sortMode: CatalogueSortMode) {
+        container.marketplaceCatalogueRepository.selectGenuineSort(sortMode)
+    }
+
+    fun toggleGenuineDirectOnly() {
+        container.marketplaceCatalogueRepository.toggleGenuineDirectOnly()
+    }
+
+    fun toggleGenuineVerifiedOnly() {
+        container.marketplaceCatalogueRepository.toggleGenuineVerifiedOnly()
+    }
+
+    fun resetGenuineFilters() {
+        container.marketplaceCatalogueRepository.resetGenuineFilters()
+    }
+
     fun searchModdedApps(query: String) {
         container.marketplaceCatalogueRepository.searchModdedApps(query)
     }
@@ -744,18 +778,62 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         container.marketplaceCatalogueRepository.selectModdedCategory(category)
     }
 
-    fun findCatalogueApp(stableId: String): com.example.data.catalogue.CatalogueApp? {
+    fun selectModdedCollection(collection: ModCollectionFilter) {
+        container.marketplaceCatalogueRepository.selectModdedCollection(collection)
+    }
+
+    fun selectModdedSort(sortMode: CatalogueSortMode) {
+        container.marketplaceCatalogueRepository.selectModdedSort(sortMode)
+    }
+
+    fun toggleModdedDirectOnly() {
+        container.marketplaceCatalogueRepository.toggleModdedDirectOnly()
+    }
+
+    fun resetModdedFilters() {
+        container.marketplaceCatalogueRepository.resetModdedFilters()
+    }
+
+    fun toggleSourceEnabled(sourceId: String, enabled: Boolean) {
+        container.sourceRegistry.setEnabled(sourceId, enabled)
+        val mainApps = allApps.value.filter { it.sourceOrigin == "Orion-Data" }
+        if (mainApps.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.Default) {
+                container.marketplaceCatalogueRepository.refreshModdedFromCommunity(mainApps)
+            }
+        }
+        viewModelScope.launch {
+            container.marketplaceCatalogueRepository.loadGenuineApps(force = enabled)
+        }
+    }
+
+    fun refreshSingleSource(sourceId: String) {
+        if (sourceId in _refreshingSourceIds.value) return
+        viewModelScope.launch {
+            _refreshingSourceIds.value = _refreshingSourceIds.value + sourceId
+            try {
+                val label = container.sourceRegistry.get(sourceId)?.displayName ?: sourceId
+                container.marketplaceCatalogueRepository.refreshSingleSource(sourceId)
+                    .onSuccess { count -> showBanner("$label synced ($count items)") }
+                    .onFailure { err -> showBanner(err.localizedMessage ?: "Failed to refresh $label") }
+            } finally {
+                _refreshingSourceIds.value = _refreshingSourceIds.value - sourceId
+            }
+        }
+    }
+
+    fun findCatalogueApp(stableId: String): CatalogueApp? {
         return genuineCatalogueState.value.apps.firstOrNull { it.stableId == stableId }
             ?: moddedCatalogueState.value.apps.firstOrNull { it.stableId == stableId }
     }
 
-    fun downloadCatalogueApp(app: com.example.data.catalogue.CatalogueApp) {
+    fun downloadCatalogueApp(app: CatalogueApp) {
         if (app.externalHandoffOnly || !app.supportsDirectDownload) {
             if (app.webUrl.isNotBlank()) openExternalUrl(app.webUrl)
             return
         }
         val backing = app.backingStoreApp
-        if (backing != null && app.classification == com.example.data.catalogue.AppClassification.MODDED) {
+        if (backing != null && app.classification == AppClassification.MODDED) {
             onHomeCardPrimaryAction(backing)
             return
         }
@@ -764,22 +842,87 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
             _resolvingCatalogueAppIds.value = _resolvingCatalogueAppIds.value + app.stableId
             _catalogueDownloadErrors.value = _catalogueDownloadErrors.value - app.stableId
             try {
-                val res = container.marketplaceCatalogueRepository.resolveGenuineDownload(app)
+                val res = container.marketplaceCatalogueRepository.resolveGenuineDownload(
+                    app = app,
+                    preferredAbi = settings.value.preferredAbi,
+                )
                 res.onSuccess { resolved ->
-                    val fileName = "${app.packageName.ifBlank { app.name.lowercase().replace(Regex("[^a-z0-9]+"), "_") }}_${resolved.versionCode}.apk"
-                    container.downloadEngine.enqueue(
+                    val effectiveSigner = resolved.signerSha256.ifBlank { app.expectedSignerSha256 }
+                    val effectiveSha = resolved.sha256.ifBlank { app.expectedSha256 }
+                    val preCheck = DownloadSourceVerification.verifyPreDownload(
+                        sourceId = app.sourceId,
+                        downloadUrl = resolved.directApkUrl,
+                        expectedPackageName = resolved.packageName.ifBlank { app.packageName },
+                        expectedSha256 = effectiveSha,
+                        expectedSignerSha256 = effectiveSigner,
+                        fileFormat = resolved.fileFormat,
+                        externalHandoffOnly = false,
+                    )
+                    if (!preCheck.canProceed) {
+                        _catalogueDownloadErrors.value = _catalogueDownloadErrors.value + (app.stableId to preCheck.summary)
+                        showBanner(preCheck.summary)
+                        return@onSuccess
+                    }
+
+                    val targetPkg = resolved.packageName.ifBlank { app.packageName }
+                    if (targetPkg.isNotBlank()) {
+                        val trackingApp = StoreApp(
+                            id = app.stableId,
+                            name = app.name,
+                            description = app.summary.ifBlank { app.description },
+                            iconUrl = app.iconUrl,
+                            repoUrl = app.originalProjectUrl.ifBlank { app.webUrl },
+                            githubRepo = "",
+                            gitlabRepo = "",
+                            gitlabDomain = "",
+                            codebergRepo = "",
+                            releaseKeyword = "",
+                            packageName = targetPkg,
+                            category = app.category.ifBlank { "Utility" },
+                            author = app.developer.ifBlank { app.sourceName },
+                            downloadUrl = preCheck.normalizedUrl,
+                            screenshots = app.screenshots,
+                            platform = "Android",
+                            latestVersion = resolved.versionName,
+                            sourceOrigin = app.sourceName,
+                            developer = app.developer,
+                            license = app.license,
+                            officialSite = app.originalProjectUrl.ifBlank { app.webUrl },
+                            tags = listOf("genuine"),
+                        )
+                        container.updateRepository.recordPendingInstall(
+                            app = trackingApp,
+                            packageName = targetPkg,
+                            appName = app.name,
+                            version = resolved.versionName,
+                            selectedArchitecture = resolved.nativeAbis.firstOrNull() ?: settings.value.preferredAbi,
+                        )
+                    }
+
+                    val fileName = "${targetPkg.ifBlank { app.name.lowercase().replace(Regex("[^a-z0-9]+"), "_") }}_${resolved.versionCode}.apk"
+                    val task = container.downloadEngine.enqueue(
                         appId = app.stableId,
                         appName = app.name,
-                        packageName = resolved.packageName,
+                        packageName = targetPkg,
                         version = resolved.versionName,
-                        url = resolved.directApkUrl,
+                        url = preCheck.normalizedUrl,
                         fileName = fileName,
+                        expectedSize = resolved.sizeBytes.takeIf { it > 0L } ?: app.sizeBytes,
                         iconUrl = app.iconUrl,
-                        expectedSha256 = resolved.sha256,
+                        expectedSha256 = preCheck.expectedSha256,
                         sourceId = app.sourceId,
                         storeId = com.example.core.store.StoreId.APP_MARKETPLACE.name,
+                        expectedSignerSha256 = effectiveSigner,
                     )
-                    showBanner("Queued ${app.name} v${resolved.versionName} from ${app.sourceName}")
+                    if (effectiveSigner.isNotBlank()) {
+                        expectedSignerByTaskId[task.id] = effectiveSigner
+                    }
+                    if (task.status == DownloadStatus.COMPLETED) {
+                        installDownloadedTask(task)
+                    } else {
+                        autoInstallTaskIds.add(task.id)
+                        showBanner("Queued ${app.name} v${resolved.versionName} (${preCheck.status.shortLabel})")
+                    }
                 }.onFailure { err ->
                     val msg = err.localizedMessage ?: "Failed to resolve APK from ${app.sourceName}."
                     _catalogueDownloadErrors.value = _catalogueDownloadErrors.value + (app.stableId to msg)
@@ -1521,6 +1664,7 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                 appName = task.appName,
                 packageName = task.packageName,
                 iconUrl = task.iconUrl.ifBlank { matchedApp?.iconUrl.orEmpty() },
+                expectedSignerSha256 = expectedSignerByTaskId[task.id].orEmpty(),
             )
         }
     }
@@ -1922,9 +2066,11 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         if (enabled) {
             UpdateWorker.schedulePeriodicUpdates(getApplication())
             StoreUpdateWorker.schedulePeriodicChecks(getApplication())
+            CatalogueRefreshWorker.schedulePeriodicRefresh(getApplication())
         } else {
             UpdateWorker.cancelPeriodicUpdates(getApplication())
             StoreUpdateWorker.cancelPeriodicChecks(getApplication())
+            CatalogueRefreshWorker.cancelPeriodicRefresh(getApplication())
         }
     }
     fun setAutoInstallUpdates(enabled: Boolean) = viewModelScope.launch {

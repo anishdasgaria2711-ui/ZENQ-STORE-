@@ -52,6 +52,7 @@ class DownloadEngine(
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val activeCalls = ConcurrentHashMap<String, Call>()
     private val controlActions = ConcurrentHashMap<String, DownloadStatus>()
+    private val expectedSignerByTaskId = ConcurrentHashMap<String, String>()
     private val _tasks = MutableStateFlow<List<DownloadTask>>(emptyList())
     val tasks: StateFlow<List<DownloadTask>> = _tasks.asStateFlow()
 
@@ -132,6 +133,7 @@ class DownloadEngine(
         storeId: String = StoreId.COMMUNITY_HUB.name,
         sourceId: String = StoreSourceIds.ORION_DATA,
         releaseKey: String = "",
+        expectedSignerSha256: String = "",
     ): DownloadTask {
         val computedReleaseKey = releaseKey.ifBlank {
             buildReleaseKey(storeId, sourceId, packageName.ifBlank { appId }, version, url)
@@ -181,6 +183,9 @@ class DownloadEngine(
         }
 
         // If an existing task was returned, we don't start a duplicate job
+        if (expectedSignerSha256.isNotBlank()) {
+            expectedSignerByTaskId[task.id] = expectedSignerSha256.trim().lowercase()
+        }
         if (task.status == DownloadStatus.QUEUED && !activeJobs.containsKey(task.id)) {
             scope.launch {
                 runCatching { downloadDao.upsert(task.toEntity()) }
@@ -626,11 +631,22 @@ class DownloadEngine(
 
                             val sha256 = inlineDigest?.digest()?.joinToString("") { "%02x".format(it) }
                                 ?: computeSha256(file)
-                            if (initial.expectedSha256.isNotBlank() && !sha256.equals(initial.expectedSha256, ignoreCase = true)) {
+                            val resolvedUrl = response.request.url.toString()
+                            val resolvedHost = DownloadSourceVerification.extractHost(resolvedUrl)
+                            val isLoopback = resolvedHost == "127.0.0.1" || resolvedHost == "localhost"
+                            val postVerification = DownloadSourceVerification.verifyPostDownload(
+                                file = file,
+                                sourceId = initial.sourceId,
+                                finalResolvedUrl = resolvedUrl,
+                                expectedPackageName = initial.packageName,
+                                expectedSha256 = initial.expectedSha256,
+                                actualSha256 = sha256,
+                                expectedSignerSha256 = expectedSignerByTaskId[initial.id].orEmpty(),
+                                allowCleartextForTests = isLoopback,
+                            )
+                            if (!postVerification.canInstall) {
                                 runCatching { file.delete() }
-                                throw IOException(
-                                    "SHA-256 verification failed! Expected ${initial.expectedSha256.take(12)}…, got ${sha256.take(12)}…."
-                                )
+                                throw IOException(postVerification.detail)
                             }
                             if (controlActions[initial.id] != null) return
                             // Atomically promote verified .part file to final target path
@@ -659,7 +675,10 @@ class DownloadEngine(
                         val isFatal = msg.contains("SHA-256", ignoreCase = true) ||
                             msg.contains("tiny", ignoreCase = true) ||
                             msg.contains("integrity", ignoreCase = true) ||
-                            msg.contains("web page", ignoreCase = true)
+                            msg.contains("web page", ignoreCase = true) ||
+                            msg.contains("untrusted", ignoreCase = true) ||
+                            msg.contains("insecure", ignoreCase = true) ||
+                            msg.contains("mismatch", ignoreCase = true)
                         if (isFatal) {
                             throw e
                         }

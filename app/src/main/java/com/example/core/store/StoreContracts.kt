@@ -180,7 +180,14 @@ object StoreSourceIds {
     const val ORBIT_CUSTOM = "community_orbit_custom"
     const val REVANCED_MORPHE = "community_revanced_morphe"
 
-    // Store B: App Marketplace
+    // Store B: App Marketplace (Genuine & External Portals)
+    const val FDROID = "genuine_fdroid"
+    const val IZZYONDROID = "genuine_izzyondroid"
+    const val GUARDIAN_PROJECT = "genuine_guardian_project"
+    const val MICROG = "genuine_microg"
+    const val DIVESTOS = "genuine_divestos"
+    const val OFFICIAL_DEV_RELEASES = "genuine_official_dev_releases"
+    const val APKMIRROR_RSS = "genuine_apkmirror_rss"
     const val APKMIRROR = "marketplace_apkmirror"
     const val APKPURE = "marketplace_apkpure"
     const val UPTODOWN = "marketplace_uptodown"
