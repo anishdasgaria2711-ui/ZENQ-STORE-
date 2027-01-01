@@ -9,8 +9,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Cache
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -132,7 +135,7 @@ class NetworkClient(
                     // Force origin revalidation while still allowing ETag/304 conditional responses.
                     builder.header("Cache-Control", "max-age=0")
                 }
-                httpClient.newCall(builder.build()).execute().use { response ->
+                executeCancellable(builder.build()).use { response ->
                     if (forge != null) recordRateLimit(forge, response)
                     val respEtag = response.header("ETag").orEmpty().ifBlank { etag }
                     val respLastMod = response.header("Last-Modified").orEmpty().ifBlank { lastModified }
@@ -185,7 +188,7 @@ class NetworkClient(
             try {
                 val builder = Request.Builder().url(url).get()
                 headers.forEach { (k, v) -> builder.header(k, v) }
-                httpClient.newCall(builder.build()).execute().use { response ->
+                executeCancellable(builder.build()).use { response ->
                     if (forge != null) recordRateLimit(forge, response)
                     if (!response.isSuccessful) {
                         val rateLimitErr = parseRateLimitException(response, forge?.label ?: url)
@@ -214,6 +217,32 @@ class NetworkClient(
         }
         throw lastException ?: IOException("Network request failed")
     }
+
+    private suspend fun executeCancellable(request: Request): Response =
+        suspendCancellableCoroutine { cont ->
+            val call = httpClient.newCall(request)
+            cont.invokeOnCancellation {
+                runCatching { call.cancel() }
+            }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) {
+                        cont.resumeWith(Result.failure(e))
+                    }
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (cont.isActive) {
+                        cont.resumeWith(Result.success(response))
+                        if (!cont.isActive && cont.isCancelled) {
+                            runCatching { response.close() }
+                        }
+                    } else {
+                        runCatching { response.close() }
+                    }
+                }
+            })
+        }
 
     fun cacheSizeBytes(): Long = runCatching { cache.size() }.getOrDefault(0L)
 

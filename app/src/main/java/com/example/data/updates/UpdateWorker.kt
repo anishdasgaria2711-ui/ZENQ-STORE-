@@ -10,12 +10,14 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.data.AppContainer
+import com.example.data.selfupdate.StoreUpdateCheckStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import java.util.concurrent.TimeUnit
 
 /**
- * Periodic WorkManager job checking installed/tracked apps for upstream updates and notifying
- * the user cleanly with exponential backoff on transient failures.
+ * Periodic WorkManager job independently checking installed/tracked apps (Community Hub, Orbit, Genuine)
+ * and ZENQ STORE self-updates for upstream releases with exponential backoff on transient failures.
  */
 class UpdateWorker(
     appContext: Context,
@@ -29,38 +31,64 @@ class UpdateWorker(
             return Result.success()
         }
 
-        return try {
-            val summary = container.updateChecker.checkForUpdates(
+        val appCheckRes = runCatching {
+            container.updateChecker.checkForUpdates(
                 notifyUser = true,
                 bypassCache = false,
             )
-            if (summary.checkedCount > 0 && summary.failedCount == summary.checkedCount) {
-                Result.retry()
-            } else {
-                Result.success()
-            }
-        } catch (_: Exception) {
-            Result.retry()
+        }.onFailure { err ->
+            if (err is CancellationException) throw err
         }
+
+        // Coordinate ZENQ STORE self-update check independently without blocking app update results.
+        runCatching {
+            container.storeUpdateRepository.initialize()
+            container.storeUpdateRepository.checkForUpdate(
+                notifyUser = true,
+                bypassCache = false,
+            )
+        }.onFailure { err ->
+            if (err is CancellationException) throw err
+        }
+
+        return appCheckRes.fold(
+            onSuccess = { summary ->
+                if (summary.checkedCount > 0 && summary.failedCount == summary.checkedCount) {
+                    Result.retry()
+                } else {
+                    Result.success()
+                }
+            },
+            onFailure = {
+                val storeErr = container.storeUpdateRepository.status.value is StoreUpdateCheckStatus.Error
+                if (storeErr) Result.retry() else Result.retry()
+            },
+        )
     }
 
     companion object {
         const val UNIQUE_WORK_NAME = "zenq_periodic_update_check"
+        const val DEFAULT_INTERVAL_HOURS = 6L
 
-        fun schedulePeriodicUpdates(context: Context) {
+        fun schedulePeriodicUpdates(
+            context: Context,
+            intervalHours: Long = DEFAULT_INTERVAL_HOURS,
+            replaceSchedule: Boolean = false,
+        ) {
             runCatching {
+                val safeHours = intervalHours.coerceIn(1L, 24L)
                 val constraints = Constraints.Builder()
                     .setRequiredNetworkType(NetworkType.CONNECTED)
                     .build()
 
-                val request = PeriodicWorkRequestBuilder<UpdateWorker>(6, TimeUnit.HOURS)
+                val request = PeriodicWorkRequestBuilder<UpdateWorker>(safeHours, TimeUnit.HOURS)
                     .setConstraints(constraints)
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
                     .build()
 
                 WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
                     UNIQUE_WORK_NAME,
-                    ExistingPeriodicWorkPolicy.KEEP,
+                    if (replaceSchedule) ExistingPeriodicWorkPolicy.UPDATE else ExistingPeriodicWorkPolicy.KEEP,
                     request,
                 )
             }.onFailure { err ->

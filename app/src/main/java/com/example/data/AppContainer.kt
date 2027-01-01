@@ -217,6 +217,7 @@ class AppContainer(context: Context) {
             preferences = preferences,
             marketplaceCatalogueRepository = marketplaceCatalogueRepository,
             sourceRegistry = sourceRegistry,
+            orbitDao = database.orbitDao(),
         )
     }
 

@@ -261,32 +261,40 @@ class UpdateRepository(
         installedApps: List<InstalledAppInfo>,
         catalogApps: List<StoreApp>,
     ): List<Triple<StoreApp, InstalledAppInfo, Boolean>> {
-        val instByPkg = installedApps.associateBy { it.packageName }
+        val instByPkg = installedApps.associateBy { it.packageName.lowercase() }
         val catalogById = catalogApps.associateBy { it.id }
-        val catalogByPkg = catalogApps
-            .filter { it.sourceOrigin == "Orion-Data" && it.packageName.isNotBlank() }
-            .associateBy { it.packageName }
+        val catalogByPkg = LinkedHashMap<String, StoreApp>()
+        catalogApps
+            .filter { it.packageName.isNotBlank() && it.availableForges.isNotEmpty() }
+            .sortedByDescending { it.sourceOrigin == "Orion-Data" }
+            .forEach { app ->
+                val pkgKey = app.packageName.lowercase()
+                if (!catalogByPkg.containsKey(pkgKey)) {
+                    catalogByPkg[pkgKey] = app
+                }
+            }
 
         val trackedList = trackedInstallDao.getAllOnce()
         val seenPkg = HashSet<String>()
         val result = mutableListOf<Triple<StoreApp, InstalledAppInfo, Boolean>>()
 
         for (tracked in trackedList) {
-            val inst = instByPkg[tracked.packageName] ?: continue
+            val pkgKey = tracked.packageName.lowercase()
+            val inst = instByPkg[pkgKey] ?: continue
             val matched = catalogById[tracked.storeAppId]
-                ?: catalogByPkg[tracked.packageName]
+                ?: catalogByPkg[pkgKey]
                 ?: tracked.toSyntheticStoreApp()
             if (matched.availableForges.isNotEmpty()) {
-                seenPkg.add(tracked.packageName)
+                seenPkg.add(pkgKey)
                 result.add(Triple(matched, inst, tracked.installedThroughZenq))
             }
         }
 
-        for ((pkg, storeApp) in catalogByPkg) {
-            if (pkg in seenPkg) continue
-            val inst = instByPkg[pkg] ?: continue
+        for ((pkgKey, storeApp) in catalogByPkg) {
+            if (pkgKey in seenPkg) continue
+            val inst = instByPkg[pkgKey] ?: continue
             if (storeApp.availableForges.isNotEmpty()) {
-                seenPkg.add(pkg)
+                seenPkg.add(pkgKey)
                 result.add(Triple(storeApp, inst, false))
             }
         }
@@ -303,32 +311,35 @@ class UpdateRepository(
         checkedAt: Long,
         updates: List<UpdateEntry>,
         trackedPackagesChecked: Map<String, Pair<String, String?>>,
+        preservePreviousOnTotalFailure: Boolean = false,
     ) {
-        preferences.updateLastUpdateCheckAt(checkedAt)
-        val entities = updates.map { entry ->
-            CachedUpdateEntity(
-                packageName = entry.app.packageName.ifBlank { entry.installed.packageName },
-                appId = entry.app.id,
-                latestVersion = entry.release.version,
-                installedVersion = entry.installed.versionName,
-                releaseTitle = entry.release.title,
-                changelog = entry.release.changelog.take(2000),
-                publishedAt = entry.release.publishedAt,
-                forge = entry.release.forge.name,
-                htmlUrl = entry.release.htmlUrl,
-                assetName = entry.recommendedAsset?.name.orEmpty(),
-                assetUrl = entry.recommendedAsset?.downloadUrl.orEmpty(),
-                assetSizeBytes = entry.recommendedAsset?.sizeBytes ?: 0L,
-                assetArchitecture = entry.recommendedAsset?.architecture.orEmpty(),
-                assetFormat = entry.recommendedAsset?.packageFormat.orEmpty(),
-                assetSha256 = entry.recommendedAsset?.expectedSha256.orEmpty(),
-                checkedAt = checkedAt,
-                isTrackedByZenq = entry.isTrackedByZenq,
-            )
-        }
-        cachedUpdateDao.clearAll()
-        if (entities.isNotEmpty()) {
-            cachedUpdateDao.upsertAll(entities)
+        if (!preservePreviousOnTotalFailure) {
+            preferences.updateLastUpdateCheckAt(checkedAt)
+            val entities = updates.map { entry ->
+                CachedUpdateEntity(
+                    packageName = entry.app.packageName.ifBlank { entry.installed.packageName },
+                    appId = entry.app.id,
+                    latestVersion = entry.release.version,
+                    installedVersion = entry.installed.versionName,
+                    releaseTitle = entry.release.title,
+                    changelog = entry.release.changelog.take(2000),
+                    publishedAt = entry.release.publishedAt,
+                    forge = entry.release.forge.name,
+                    htmlUrl = entry.release.htmlUrl,
+                    assetName = entry.recommendedAsset?.name.orEmpty(),
+                    assetUrl = entry.recommendedAsset?.downloadUrl.orEmpty(),
+                    assetSizeBytes = entry.recommendedAsset?.sizeBytes ?: 0L,
+                    assetArchitecture = entry.recommendedAsset?.architecture.orEmpty(),
+                    assetFormat = entry.recommendedAsset?.packageFormat.orEmpty(),
+                    assetSha256 = entry.recommendedAsset?.expectedSha256.orEmpty(),
+                    checkedAt = checkedAt,
+                    isTrackedByZenq = entry.isTrackedByZenq,
+                )
+            }
+            cachedUpdateDao.clearAll()
+            if (entities.isNotEmpty()) {
+                cachedUpdateDao.upsertAll(entities)
+            }
         }
         if (trackedPackagesChecked.isNotEmpty()) {
             val trackedByPkg = trackedInstallDao.getAllOnce().associateBy { it.packageName }

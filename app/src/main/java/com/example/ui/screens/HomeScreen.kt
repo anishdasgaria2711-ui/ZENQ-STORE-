@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
@@ -71,12 +72,14 @@ import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.Work
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -116,6 +119,7 @@ import com.example.domain.SortOption
 import com.example.domain.StoreApp
 import com.example.domain.StoreCollectionFilter
 import com.example.domain.StoreConfigData
+import com.example.domain.StoreFilterMode
 import com.example.domain.StorePlatform
 import com.example.domain.UpdateEntry
 import com.example.ui.ZenqViewModel
@@ -182,9 +186,16 @@ fun HomeScreen(
     onDismissStoreUpdate: (com.example.data.selfupdate.StoreReleaseInfo) -> Unit = {},
     onOpenApp: (StoreApp) -> Unit,
     onAppAction: (StoreApp) -> Unit = {},
+    storeFilterMode: StoreFilterMode = StoreFilterMode.ALL,
+    onSelectStoreFilterMode: (StoreFilterMode) -> Unit = {},
+    totalStoreCount: Int = 0,
+    isGenuineSyncing: Boolean = false,
+    canLoadMoreGenuine: Boolean = false,
+    onLoadMoreGenuine: () -> Unit = {},
 ) {
     var showSortFilterDialog by remember { mutableStateOf(false) }
     var showPlatformMenu by remember { mutableStateOf(false) }
+    var showStoreFilterMenu by remember { mutableStateOf(false) }
     var showCollectionsMenu by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var selectedBundleForSheet by remember { mutableStateOf<Pair<CuratedBundle, List<StoreApp>>?>(null) }
@@ -215,10 +226,13 @@ fun HomeScreen(
     val showScrollToTop by remember {
         derivedStateOf { listState.firstVisibleItemIndex >= 2 }
     }
-    val isDrillDown = selectedCategory != "All" || activeDrillSection != null
+    val isDrillDown = selectedCategory != "All" ||
+        activeDrillSection != null ||
+        storeFilterMode != StoreFilterMode.ALL
 
     val exitDrillDown: () -> Unit = {
         activeDrillSection = null
+        if (storeFilterMode != StoreFilterMode.ALL) onSelectStoreFilterMode(StoreFilterMode.ALL)
         if (selectedCategory != "All") onSelectCategory("All")
         if (sortOption != SortOption.RELEVANCE) onSelectSort(SortOption.RELEVANCE)
         coroutineScope.launch { listState.scrollToItem(0) }
@@ -398,7 +412,8 @@ fun HomeScreen(
                             text = when (storeState) {
                                 is LoadState.Success -> {
                                     val mode = if (storeState.isFromCache) "cached" else "live"
-                                    "${storeState.data.size} apps • $mode"
+                                    val displayCount = if (totalStoreCount > 0) totalStoreCount else storeState.data.size
+                                    "$displayCount apps • $mode"
                                 }
                                 is LoadState.Loading -> "Syncing…"
                                 is LoadState.Error -> "Offline"
@@ -434,6 +449,42 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.testTag("platform_tabs"),
                 ) {
+                    // Source / Feed Dropdown Pill
+                    item(key = "home_pill_store_filter") {
+                        Box {
+                            ZenqGlassFilterPill(
+                                label = storeFilterMode.label,
+                                selected = storeFilterMode != StoreFilterMode.ALL,
+                                onClick = { showStoreFilterMenu = true },
+                                leadingIcon = Icons.Rounded.FilterList,
+                                trailingIcon = Icons.Rounded.ArrowDropDown,
+                                modifier = Modifier.testTag("store_filter_mode_dropdown"),
+                            )
+                            DropdownMenu(
+                                expanded = showStoreFilterMenu,
+                                onDismissRequest = { showStoreFilterMenu = false },
+                            ) {
+                                StoreFilterMode.entries.forEach { modeOption ->
+                                    DropdownMenuItem(
+                                        text = { Text(modeOption.label) },
+                                        leadingIcon = {
+                                            if (storeFilterMode == modeOption) {
+                                                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            }
+                                        },
+                                        onClick = {
+                                            activeDrillSection = null
+                                            onSelectStoreFilterMode(modeOption)
+                                            showStoreFilterMenu = false
+                                            coroutineScope.launch { listState.scrollToItem(0) }
+                                        },
+                                        modifier = Modifier.testTag("store_filter_option_${modeOption.name.lowercase()}"),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     // Platform Dropdown Pill
                     item(key = "home_pill_platform") {
                         Box {
@@ -773,7 +824,11 @@ fun HomeScreen(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = activeDrillSection?.title ?: if (selectedCategory == "All") "All Apps" else selectedCategory,
+                            text = activeDrillSection?.title ?: when {
+                                selectedCategory != "All" -> selectedCategory
+                                storeFilterMode != StoreFilterMode.ALL -> storeFilterMode.label
+                                else -> "All Apps"
+                            },
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -880,6 +935,42 @@ fun HomeScreen(
                             }
                         }
                     }
+                    if ((canLoadMoreGenuine || isGenuineSyncing) &&
+                        (storeFilterMode == StoreFilterMode.ALL || storeFilterMode == StoreFilterMode.GENUINE)
+                    ) {
+                        item(key = "home_load_more_genuine") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (isGenuineSyncing) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                        )
+                                        Text(
+                                            text = "Loading open-source catalogue…",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                } else {
+                                    OutlinedButton(
+                                        onClick = onLoadMoreGenuine,
+                                        modifier = Modifier.testTag("home_load_more_genuine_button"),
+                                    ) {
+                                        Text("Load More Apps")
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -920,6 +1011,7 @@ fun HomeScreen(
             onSelectForge = onSelectForge,
             onReset = {
                 activeDrillSection = null
+                onSelectStoreFilterMode(StoreFilterMode.ALL)
                 onSelectSort(SortOption.RELEVANCE)
                 onSelectCategory("All")
                 onSelectForge(null)

@@ -30,6 +30,7 @@ class ZenqPreferences(private val context: Context) {
         val CONCURRENT_DOWNLOADS = intPreferencesKey("concurrent_downloads")
         val WIFI_ONLY = booleanPreferencesKey("wifi_only_downloads")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val UPDATE_CHECK_INTERVAL_HOURS = intPreferencesKey("update_check_interval_hours")
         val AUTO_INSTALL_UPDATES = booleanPreferencesKey("auto_install_updates")
         val SHOW_SOURCE_BADGES = booleanPreferencesKey("show_source_badges")
         val PREFERRED_ABI = stringPreferencesKey("preferred_abi")
@@ -74,6 +75,7 @@ class ZenqPreferences(private val context: Context) {
             concurrentDownloads = (prefs[Keys.CONCURRENT_DOWNLOADS] ?: 2).coerceIn(1, 4),
             wifiOnlyDownloads = prefs[Keys.WIFI_ONLY] ?: false,
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
+            updateCheckIntervalHours = (prefs[Keys.UPDATE_CHECK_INTERVAL_HOURS] ?: 6).coerceIn(1, 24),
             autoInstallUpdates = prefs[Keys.AUTO_INSTALL_UPDATES] ?: false,
             showSourceBadges = prefs[Keys.SHOW_SOURCE_BADGES] ?: true,
             preferredAbi = prefs[Keys.PREFERRED_ABI] ?: "auto",
@@ -124,6 +126,10 @@ class ZenqPreferences(private val context: Context) {
 
     suspend fun updateAutoCheckUpdates(enabled: Boolean) {
         context.zenqDataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
+    }
+
+    suspend fun updateCheckIntervalHours(hours: Int) {
+        context.zenqDataStore.edit { it[Keys.UPDATE_CHECK_INTERVAL_HOURS] = hours.coerceIn(1, 24) }
     }
 
     suspend fun updateAutoInstallUpdates(enabled: Boolean) {

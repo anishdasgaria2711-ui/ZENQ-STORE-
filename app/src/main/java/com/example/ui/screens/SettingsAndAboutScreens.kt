@@ -91,6 +91,7 @@ fun SettingsScreen(
     onConcurrentDownloads: (Int) -> Unit,
     onWifiOnly: (Boolean) -> Unit,
     onAutoCheckUpdates: (Boolean) -> Unit,
+    onUpdateCheckIntervalHours: (Int) -> Unit = {},
     onAutoInstallUpdates: (Boolean) -> Unit = {},
     onPreferredAbi: (String) -> Unit,
     onVirusTotalKey: (String) -> Unit,
@@ -207,6 +208,22 @@ fun SettingsScreen(
                         checked = settings.autoCheckUpdates,
                         onCheckedChange = onAutoCheckUpdates,
                     )
+                    if (settings.autoCheckUpdates) {
+                        Text(
+                            "Background Check Interval: Every ${settings.updateCheckIntervalHours}h",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(listOf(1, 3, 6, 12, 24)) { hrs ->
+                                FilterChip(
+                                    selected = settings.updateCheckIntervalHours == hrs,
+                                    onClick = { onUpdateCheckIntervalHours(hrs) },
+                                    label = { Text("${hrs}h") },
+                                    modifier = Modifier.testTag("update_interval_${hrs}h"),
+                                )
+                            }
+                        }
+                    }
                     SettingsSwitchRow(
                         title = "Auto-Fetch & Install Updates",
                         subtitle = "Automatically download and prompt install for new GitHub releases",

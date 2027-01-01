@@ -98,9 +98,17 @@ enum class ForgeType(val label: String) {
     UNKNOWN("Unknown"),
 }
 
+enum class StoreFilterMode(val label: String) {
+    ALL("All Sources"),
+    GENUINE("Genuine"),
+    COMMUNITY("Community"),
+    RECENTLY_UPDATED("Recently Updated"),
+    TRENDING("Trending"),
+    OPEN_SOURCE("Open Source"),
+}
+
 enum class AppTab(val label: String) {
     STORE("Store"),
-    GENUINE("Genuine"),
     MODDED("Modded"),
     SEARCH("Search"),
     MY_APPS("My Apps"),
@@ -145,11 +153,39 @@ data class UpdateEntry(
     val isTrackedByZenq: Boolean = false,
 )
 
+enum class UpdateCheckPhase(val label: String) {
+    IDLE("Ready"),
+    CHECKING("Checking for updates…"),
+    PROCESSING("Comparing installed versions…"),
+    COMPLETED("Check complete"),
+    FAILED("Check failed"),
+}
+
+enum class SourceCheckPhase {
+    PENDING,
+    CHECKING,
+    DONE,
+    FAILED,
+}
+
+data class UpdateSourceStatus(
+    val sourceId: String,
+    val sourceName: String,
+    val phase: SourceCheckPhase = SourceCheckPhase.PENDING,
+    val checkedCount: Int = 0,
+    val updatesFound: Int = 0,
+    val errorMessage: String? = null,
+)
+
 data class UpdateCheckState(
     val isChecking: Boolean = false,
     val lastCheckedAt: Long = 0L,
     val checkedCount: Int = 0,
     val errorMessage: String? = null,
+    val phase: UpdateCheckPhase = UpdateCheckPhase.IDLE,
+    val updatesFoundCount: Int = 0,
+    val failedCount: Int = 0,
+    val sourceStatuses: List<UpdateSourceStatus> = emptyList(),
 )
 
 sealed interface CardActionStatus {
@@ -442,6 +478,7 @@ data class ZenqSettings(
     val concurrentDownloads: Int = 2,
     val wifiOnlyDownloads: Boolean = false,
     val autoCheckUpdates: Boolean = true,
+    val updateCheckIntervalHours: Int = 6,
     val autoInstallUpdates: Boolean = false,
     val showSourceBadges: Boolean = false,
     val preferredAbi: String = "auto",

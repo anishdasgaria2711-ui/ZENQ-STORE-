@@ -1,11 +1,22 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,20 +33,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +65,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,17 +74,22 @@ import com.example.branding.BrandConfig
 import com.example.data.selfupdate.StoreDownloadState
 import com.example.data.selfupdate.StoreReleaseInfo
 import com.example.data.selfupdate.StoreUpdateCheckStatus
+import com.example.domain.AnimationMode
 import com.example.domain.DownloadStatus
 import com.example.domain.DownloadTask
+import com.example.domain.SourceCheckPhase
 import com.example.domain.StoreApp
+import com.example.domain.UpdateCheckPhase
 import com.example.domain.UpdateCheckState
 import com.example.domain.UpdateEntry
+import com.example.domain.UpdateSourceStatus
 import com.example.domain.VersionUtils
 import com.example.ui.components.EmptyOrErrorState
 import com.example.ui.components.StoreUpdateSectionContent
 import com.example.ui.components.SubScreenTopBar
 import com.example.ui.components.ZenqAppIcon
 import com.example.ui.motion.ZenqAnimatedProgressBar
+import com.example.ui.theme.LocalAnimationMode
 import com.example.ui.theme.StatusDanger
 import com.example.ui.theme.StatusInfo
 import com.example.ui.theme.StatusSafe
@@ -112,26 +131,7 @@ fun UpdatesScreen(
 ) {
     BackHandler { onBack() }
     var selectedSection by remember(initialSection) { mutableIntStateOf(initialSection.coerceIn(0, 1)) }
-    var selectedDomainFilter by remember { mutableIntStateOf(0) }
     val hasStoreUpdate = storeUpdateStatus is StoreUpdateCheckStatus.UpdateAvailable
-
-    val filteredUpdates = remember(updates, selectedDomainFilter) {
-        when (selectedDomainFilter) {
-            1 -> updates.filter {
-                com.example.data.catalogue.AppClassificationPolicy.classifyStoreApp(it.app) ==
-                    com.example.data.catalogue.AppClassification.UNKNOWN
-            }
-            2 -> updates.filter {
-                com.example.data.catalogue.AppClassificationPolicy.classifyStoreApp(it.app) ==
-                    com.example.data.catalogue.AppClassification.GENUINE
-            }
-            3 -> updates.filter {
-                com.example.data.catalogue.AppClassificationPolicy.classifyStoreApp(it.app) ==
-                    com.example.data.catalogue.AppClassification.MODDED
-            }
-            else -> updates
-        }
-    }
 
     Column(
         modifier = Modifier
@@ -143,8 +143,10 @@ fun UpdatesScreen(
             title = "Update Center",
             subtitle = when (selectedSection) {
                 0 -> when {
+                    updateCheckState.isChecking && updateCheckState.phase == UpdateCheckPhase.PROCESSING ->
+                        "Comparing installed versions…"
                     updateCheckState.isChecking -> "Checking app releases across sources…"
-                    updates.isEmpty() -> "All tracked apps up to date"
+                    updates.isEmpty() -> "You're up to date"
                     else -> "${updates.size} app update${if (updates.size == 1) "" else "s"} ready"
                 }
                 else -> when (storeUpdateStatus) {
@@ -199,38 +201,21 @@ fun UpdatesScreen(
         }
 
         when (selectedSection) {
-            0 -> Column(modifier = Modifier.fillMaxSize()) {
-                androidx.compose.foundation.lazy.LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.testTag("update_source_filter_row"),
-                ) {
-                    val labels = listOf("All", "Community Hub", "Genuine", "Modded")
-                    items(labels.size) { idx ->
-                        androidx.compose.material3.FilterChip(
-                            selected = selectedDomainFilter == idx,
-                            onClick = { selectedDomainFilter = idx },
-                            label = { Text(labels[idx]) },
-                            modifier = Modifier.testTag("update_filter_${labels[idx].lowercase().replace(" ", "_")}"),
-                        )
-                    }
-                }
-                UpdatesListContent(
-                    updates = filteredUpdates,
-                    updateCheckState = updateCheckState,
-                    downloads = downloads,
-                    onCheckUpdates = onCheckUpdates,
-                    onUpdateAll = onUpdateAll,
-                    onUpdateOne = onUpdateOne,
-                    onIgnore = onIgnore,
-                    onOpenApp = onOpenApp,
-                    onPauseDownload = onPauseDownload,
-                    onResumeDownload = onResumeDownload,
-                    onCancelDownload = onCancelDownload,
-                    onInstallDownload = onInstallDownload,
-                    listTestTag = "updates_screen_list",
-                )
-            }
+            0 -> UpdatesListContent(
+                updates = updates,
+                updateCheckState = updateCheckState,
+                downloads = downloads,
+                onCheckUpdates = onCheckUpdates,
+                onUpdateAll = onUpdateAll,
+                onUpdateOne = onUpdateOne,
+                onIgnore = onIgnore,
+                onOpenApp = onOpenApp,
+                onPauseDownload = onPauseDownload,
+                onResumeDownload = onResumeDownload,
+                onCancelDownload = onCancelDownload,
+                onInstallDownload = onInstallDownload,
+                listTestTag = "updates_screen_list",
+            )
             else -> StoreUpdateSectionContent(
                 status = storeUpdateStatus,
                 downloadState = storeDownloadState,
@@ -247,6 +232,7 @@ fun UpdatesScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UpdatesListContent(
     updates: List<UpdateEntry>,
@@ -267,75 +253,199 @@ fun UpdatesListContent(
     val lastCheckedLabel = remember(updateCheckState.lastCheckedAt) {
         formatLastChecked(updateCheckState.lastCheckedAt)
     }
+    val animMode = LocalAnimationMode.current
+    val rotationAngle by if (isChecking && animMode == AnimationMode.FULL) {
+        val infiniteTransition = rememberInfiniteTransition(label = "update_check_spin")
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 950, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "update_spin_angle",
+        )
+    } else {
+        remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    }
+
+    val buttonContainerColor by animateColorAsState(
+        targetValue = when {
+            isChecking -> MaterialTheme.colorScheme.secondaryContainer
+            updateCheckState.phase == UpdateCheckPhase.FAILED && updates.isEmpty() ->
+                StatusDanger.copy(alpha = 0.16f)
+            else -> MaterialTheme.colorScheme.primary
+        },
+        animationSpec = tween(220),
+        label = "check_btn_container",
+    )
+    val buttonContentColor by animateColorAsState(
+        targetValue = when {
+            isChecking -> MaterialTheme.colorScheme.onSecondaryContainer
+            updateCheckState.phase == UpdateCheckPhase.FAILED && updates.isEmpty() -> StatusDanger
+            else -> MaterialTheme.colorScheme.onPrimary
+        },
+        animationSpec = tween(220),
+        label = "check_btn_content",
+    )
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .testTag(listTestTag),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
             Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize()
+                    .testTag("update_check_status_card"),
+                shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 ),
                 border = BorderStroke(
                     1.dp,
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                    if (isChecking) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    },
                 ),
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = when {
+                                    isChecking && updateCheckState.phase == UpdateCheckPhase.PROCESSING ->
+                                        "Comparing installed versions…"
+                                    isChecking -> "Checking for updates…"
+                                    updateCheckState.phase == UpdateCheckPhase.FAILED && updates.isEmpty() ->
+                                        "Update check failed"
+                                    updates.isNotEmpty() ->
+                                        "${updates.size} update${if (updates.size == 1) "" else "s"} available"
+                                    updateCheckState.phase == UpdateCheckPhase.COMPLETED ->
+                                        "You're up to date"
+                                    else -> "App Updates"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Schedule,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = buildString {
+                                        append("Last checked: $lastCheckedLabel")
+                                        if (updateCheckState.checkedCount > 0 && !isChecking) {
+                                            append(" • ${updateCheckState.checkedCount} inspected")
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+
+                        FilledTonalButton(
+                            onClick = onCheckUpdates,
+                            enabled = !isChecking,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = buttonContainerColor,
+                                contentColor = buttonContentColor,
+                                disabledContainerColor = buttonContainerColor,
+                                disabledContentColor = buttonContentColor,
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("check_updates_button"),
+                        ) {
+                            if (isChecking && animMode != AnimationMode.FULL) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = buttonContentColor,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Check for updates",
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .graphicsLayer { rotationZ = rotationAngle },
+                                )
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = when {
+                                    isChecking && updateCheckState.phase == UpdateCheckPhase.PROCESSING -> "Comparing…"
+                                    isChecking -> "Checking…"
+                                    updateCheckState.phase == UpdateCheckPhase.FAILED && updates.isEmpty() -> "Retry"
+                                    else -> "Check for Updates"
+                                },
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(visible = isChecking) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("update_check_progress_bar"),
+                            )
+                            Text(
+                                text = if (updateCheckState.phase == UpdateCheckPhase.PROCESSING) {
+                                    "Matching upstream releases against installed versions and device ABI…"
+                                } else {
+                                    "Querying Community Hub, Orbit, and Genuine repositories independently…"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    if (!isChecking) {
                         Text(
-                            text = when {
-                                isChecking -> "Checking upstream releases…"
-                                updates.isEmpty() -> "Update Centre"
-                                else -> "${updates.size} update${if (updates.size == 1) "" else "s"} ready"
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = "Last checked: $lastCheckedLabel",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            text = "Checks ZENQ-installed & matching catalogue apps against live releases.",
+                            text = "Checks Community Hub, Orbit, and Genuine releases automatically — independent of downloads or installs.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    OutlinedButton(
-                        onClick = onCheckUpdates,
-                        enabled = !isChecking,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("check_updates_button"),
-                    ) {
-                        if (isChecking) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                            )
-                        } else {
-                            Icon(
-                                Icons.Rounded.Refresh,
-                                contentDescription = "Check updates",
-                                modifier = Modifier.size(18.dp),
-                            )
+
+                    AnimatedVisibility(visible = updateCheckState.sourceStatuses.isNotEmpty()) {
+                        FlowRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("update_source_statuses_row"),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            updateCheckState.sourceStatuses.forEach { src ->
+                                SourceStatusBadge(status = src)
+                            }
                         }
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (isChecking) "Checking" else "Check")
                     }
                 }
             }
@@ -373,7 +483,9 @@ fun UpdatesListContent(
                         OutlinedButton(
                             onClick = onCheckUpdates,
                             enabled = !isChecking,
-                            modifier = Modifier.testTag("retry_updates_button"),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("retry_updates_button"),
                         ) {
                             Text("Retry")
                         }
@@ -406,8 +518,8 @@ fun UpdatesListContent(
             item {
                 EmptyOrErrorState(
                     icon = Icons.Rounded.CheckCircle,
-                    title = "All tracked apps are up to date",
-                    message = "Install an app through ZENQ STORE or tap Check to inspect upstream releases.",
+                    title = "You're up to date",
+                    message = "All tracked Community, Orbit, and Genuine apps match the latest checked releases.",
                     actionLabel = "Check for Updates",
                     onAction = onCheckUpdates,
                 )
@@ -443,6 +555,70 @@ fun UpdatesListContent(
         }
 
         item { Spacer(Modifier.height(84.dp)) }
+    }
+}
+
+@Composable
+private fun SourceStatusBadge(status: UpdateSourceStatus) {
+    val bgColor = when (status.phase) {
+        SourceCheckPhase.CHECKING -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+        SourceCheckPhase.DONE -> StatusSafe.copy(alpha = 0.14f)
+        SourceCheckPhase.FAILED -> StatusDanger.copy(alpha = 0.14f)
+        SourceCheckPhase.PENDING -> MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val fgColor = when (status.phase) {
+        SourceCheckPhase.CHECKING -> MaterialTheme.colorScheme.onPrimaryContainer
+        SourceCheckPhase.DONE -> StatusSafe
+        SourceCheckPhase.FAILED -> StatusDanger
+        SourceCheckPhase.PENDING -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = bgColor,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            when (status.phase) {
+                SourceCheckPhase.CHECKING -> CircularProgressIndicator(
+                    modifier = Modifier.size(11.dp),
+                    strokeWidth = 1.6.dp,
+                    color = fgColor,
+                )
+                SourceCheckPhase.DONE -> Icon(
+                    Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                    tint = fgColor,
+                    modifier = Modifier.size(13.dp),
+                )
+                SourceCheckPhase.FAILED -> Icon(
+                    Icons.Rounded.ErrorOutline,
+                    contentDescription = null,
+                    tint = fgColor,
+                    modifier = Modifier.size(13.dp),
+                )
+                SourceCheckPhase.PENDING -> Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .background(fgColor, RoundedCornerShape(50)),
+                )
+            }
+            val label = when {
+                status.phase == SourceCheckPhase.DONE && status.updatesFound > 0 ->
+                    "${status.sourceName}: ${status.updatesFound}"
+                status.phase == SourceCheckPhase.DONE && status.checkedCount > 0 ->
+                    "${status.sourceName}: ${status.checkedCount}"
+                else -> status.sourceName
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = fgColor,
+                maxLines = 1,
+            )
+        }
     }
 }
 

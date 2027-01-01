@@ -38,7 +38,6 @@ import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -46,7 +45,6 @@ import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
@@ -210,7 +208,7 @@ private fun ZenqFloatingNavDock(
     onSelectTab: (AppTab) -> Unit,
 ) {
     val mode = LocalAnimationMode.current
-    val tabs = listOf(AppTab.STORE, AppTab.GENUINE, AppTab.MODDED, AppTab.MY_APPS, AppTab.XTRA)
+    val tabs = listOf(AppTab.STORE, AppTab.MODDED, AppTab.MY_APPS, AppTab.XTRA)
     val selectedIdx = tabs.indexOf(currentTab).let { if (it >= 0) it else 0 }
     val isLight = (0.299f * MaterialTheme.colorScheme.background.red +
         0.587f * MaterialTheme.colorScheme.background.green +
@@ -360,6 +358,8 @@ private fun ZenqStoreApp(
     val allApps by vm.allApps.collectAsStateWithLifecycle()
     val homeSections by vm.homeSections.collectAsStateWithLifecycle()
     val storageStats by vm.storageStats.collectAsStateWithLifecycle()
+    val mergedStoreApps by vm.mergedStoreApps.collectAsStateWithLifecycle()
+    val storeFilterMode by vm.storeFilterMode.collectAsStateWithLifecycle()
     val filteredApps by vm.filteredStoreApps.collectAsStateWithLifecycle()
     val searchResults by vm.searchResults.collectAsStateWithLifecycle()
     val unifiedSearchScope by vm.unifiedSearchScope.collectAsStateWithLifecycle()
@@ -522,8 +522,8 @@ private fun ZenqStoreApp(
                                 installedByPackage = installedByPkg,
                                 availableUpdates = availableUpdates,
                                 downloads = downloads,
-                                resolvingAppIds = resolvingAppIds,
-                                quickDownloadErrors = quickDownloadErrors,
+                                resolvingAppIds = resolvingAppIds + resolvingCatalogueIds,
+                                quickDownloadErrors = quickDownloadErrors + catalogueDownloadErrors,
                                 onSelectPlatform = vm::setSelectedPlatform,
                                 onSelectCategory = vm::setSelectedCategory,
                                 onSelectSort = vm::setSortOption,
@@ -537,37 +537,17 @@ private fun ZenqStoreApp(
                                 storeUpdateStatus = storeUpdateStatus,
                                 onOpenStoreUpdates = { vm.navigateTo(ZenqRoute.StoreUpdates) },
                                 onDismissStoreUpdate = vm::dismissStoreUpdate,
-                                onOpenApp = { app ->
-                                    vm.loadLockedVariant(app.id)
-                                    vm.navigateTo(ZenqRoute.AppDetail(app.id))
-                                },
+                                onOpenApp = vm::openStoreListing,
                                 onAppAction = { app ->
                                     requestNotifPermissionIfNeeded()
                                     vm.onHomeCardPrimaryAction(app)
                                 },
-                            )
-                            AppTab.GENUINE -> com.example.ui.screens.GenuineAppsScreen(
-                                state = genuineCatalogueState,
-                                downloads = downloads,
-                                resolvingIds = resolvingCatalogueIds,
-                                downloadErrors = catalogueDownloadErrors,
-                                onRefresh = { vm.refreshGenuineCatalogue(force = true) },
-                                onSearch = vm::searchGenuineApps,
-                                onSelectSource = vm::selectGenuineSource,
-                                onSelectCategory = vm::selectGenuineCategory,
-                                onSelectSort = vm::selectGenuineSort,
-                                onToggleDirectOnly = vm::toggleGenuineDirectOnly,
-                                onToggleVerifiedOnly = vm::toggleGenuineVerifiedOnly,
-                                onResetFilters = vm::resetGenuineFilters,
-                                onOpenSourcesTransparency = { vm.navigateTo(ZenqRoute.SourceTransparency) },
-                                onLoadMore = vm::loadMoreGenuineApps,
-                                onOpenDetail = { app -> vm.navigateTo(ZenqRoute.CatalogueAppDetail(app.stableId)) },
-                                onDownload = { app ->
-                                    requestNotifPermissionIfNeeded()
-                                    vm.downloadCatalogueApp(app)
-                                },
-                                onInstallTask = vm::installDownloadedTask,
-                                onOpenExternalUrl = vm::openExternalUrl,
+                                storeFilterMode = storeFilterMode,
+                                onSelectStoreFilterMode = vm::setStoreFilterMode,
+                                totalStoreCount = mergedStoreApps.size,
+                                isGenuineSyncing = genuineCatalogueState.isLoading,
+                                canLoadMoreGenuine = genuineCatalogueState.canLoadMore,
+                                onLoadMoreGenuine = vm::loadMoreGenuineApps,
                             )
                             AppTab.MODDED -> com.example.ui.screens.ModdedAppsScreen(
                                 state = moddedCatalogueState,
@@ -610,10 +590,7 @@ private fun ZenqStoreApp(
                                 onSelectForge = vm::setSelectedForgeFilter,
                                 onSelectSort = vm::setSortOption,
                                 onOpenAi = { vm.navigateTo(ZenqRoute.AiAssistant) },
-                                onOpenApp = { app ->
-                                    vm.loadLockedVariant(app.id)
-                                    vm.navigateTo(ZenqRoute.AppDetail(app.id))
-                                },
+                                onOpenApp = vm::openStoreListing,
                                 showBackButton = openedSearchFromHome,
                                 onBack = vm::backFromSearchToStore,
                                 unifiedSearchScope = unifiedSearchScope,
@@ -674,15 +651,11 @@ private fun ZenqStoreApp(
                                         vm.downloadAsset(entry.app, asset, entry.release.version, autoInstall = true)
                                         myAppsInitialTab = 0
                                     } else {
-                                        vm.loadLockedVariant(entry.app.id)
-                                        vm.navigateTo(ZenqRoute.AppDetail(entry.app.id))
+                                        vm.openStoreListing(entry.app)
                                     }
                                 },
                                 onIgnoreUpdate = vm::ignoreUpdate,
-                                onOpenApp = { app ->
-                                    vm.loadLockedVariant(app.id)
-                                    vm.navigateTo(ZenqRoute.AppDetail(app.id))
-                                },
+                                onOpenApp = vm::openStoreListing,
                                 onPauseDownload = vm::pauseDownload,
                                 onResumeDownload = {
                                     requestNotifPermissionIfNeeded()
@@ -745,15 +718,11 @@ private fun ZenqStoreApp(
                                     requestNotifPermissionIfNeeded()
                                     vm.downloadAsset(entry.app, asset, entry.release.version, autoInstall = true)
                                 } else {
-                                    vm.loadLockedVariant(entry.app.id)
-                                    vm.navigateTo(ZenqRoute.AppDetail(entry.app.id))
+                                    vm.openStoreListing(entry.app)
                                 }
                             },
                             onIgnore = vm::ignoreUpdate,
-                            onOpenApp = { app ->
-                                vm.loadLockedVariant(app.id)
-                                vm.navigateTo(ZenqRoute.AppDetail(app.id))
-                            },
+                            onOpenApp = vm::openStoreListing,
                             onPauseDownload = vm::pauseDownload,
                             onResumeDownload = {
                                 requestNotifPermissionIfNeeded()
@@ -932,6 +901,7 @@ private fun ZenqStoreApp(
                             onConcurrentDownloads = vm::setConcurrentDownloads,
                             onWifiOnly = vm::setWifiOnly,
                             onAutoCheckUpdates = vm::setAutoCheckUpdates,
+                            onUpdateCheckIntervalHours = vm::setUpdateCheckIntervalHours,
                             onAutoInstallUpdates = vm::setAutoInstallUpdates,
                             onPreferredAbi = vm::setPreferredAbi,
                             onVirusTotalKey = vm::setVirusTotalApiKey,
@@ -1464,7 +1434,6 @@ private fun TabIconWithBadge(
     )
     val icon = when (tab) {
         AppTab.STORE -> if (selected) Icons.Rounded.Explore else Icons.Outlined.Explore
-        AppTab.GENUINE -> if (selected) Icons.Rounded.VerifiedUser else Icons.Outlined.VerifiedUser
         AppTab.MODDED -> if (selected) Icons.Rounded.Extension else Icons.Outlined.Extension
         AppTab.SEARCH -> if (selected) Icons.Rounded.Search else Icons.Outlined.Search
         AppTab.MY_APPS -> if (selected) Icons.Rounded.Apps else Icons.Outlined.Apps

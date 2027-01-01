@@ -2,7 +2,9 @@ package com.example
 
 import android.app.Application
 import android.content.Context
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.lifecycle.ViewModelProvider
 import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
@@ -247,8 +249,13 @@ class ZenqStartupCrashReproTest {
             composeRule.mainClock.advanceTimeBy(1000L)
             composeRule.waitForIdle()
 
+            composeRule.onNodeWithTag("nav_tab_store").assertIsDisplayed()
+            composeRule.onNodeWithTag("nav_tab_modded").assertIsDisplayed()
+            composeRule.onNodeWithTag("nav_tab_my_apps").assertIsDisplayed()
+            composeRule.onNodeWithTag("nav_tab_xtra").assertIsDisplayed()
+            composeRule.onNodeWithTag("nav_tab_genuine").assertDoesNotExist()
+
             val tabs = listOf(
-                AppTab.GENUINE,
                 AppTab.MODDED,
                 AppTab.SEARCH,
                 AppTab.MY_APPS,

@@ -30,7 +30,6 @@ import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -165,16 +164,6 @@ fun XtraScreen(
         }
 
         item { SectionLabel("Ecosystems & Power Tools") }
-        item {
-            XtraTile(
-                icon = Icons.Rounded.Storefront,
-                title = "Genuine Apps",
-                subtitle = "Official open-source & developer applications",
-                accent = StatusSafe,
-                tag = "xtra_genuine",
-                onClick = { onSelectTab(com.example.domain.AppTab.GENUINE) },
-            )
-        }
         item {
             XtraTile(
                 icon = Icons.Rounded.Extension,
