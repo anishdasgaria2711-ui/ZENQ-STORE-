@@ -107,7 +107,7 @@ cd ZENQ-STORE-
 
 <div align="center">
 
-### Made with ❤️ in India by Anish Das
+### ⚡ Discover Beyond Limits • Download Without Boundaries • Powered by Open Source — ZENQ STORE
 
 **ZENQ STORE** is free and open-source software licensed under the **[GNU General Public License v3.0](LICENSE)**.  
 
