@@ -1,0 +1,1041 @@
+# PROJECT: ZENQ STORE — COMPLETE NEXT-GENERATION ANDROID ARCHITECTURE UPGRADE
+
+## MASTER IMPLEMENTATION DIRECTIVE
+
+You are the senior Android architect, Kotlin engineer, Jetpack Compose developer, backend integration engineer, security engineer, performance engineer and QA engineer responsible for upgrading my existing ZENQ STORE Android application.
+
+Your responsibility is to inspect, improve, restructure, implement, test, debug and verify the complete existing project.
+
+This is a real existing Android application that is already substantially developed.
+
+THIS IS NOT A REQUEST TO CREATE A NEW APPLICATION.
+
+You must upgrade the existing project without unnecessarily destroying, replacing or removing working functionality.
+
+The ultimate objective is to transform ZENQ STORE into a professional, reliable, modular Android application marketplace with two independent storefronts, unified search, shared download infrastructure and three independent update responsibilities.
+
+You must work autonomously through all implementation phases.
+
+Do not stop after producing an architecture plan.
+
+Do not repeatedly ask me to approve ordinary technical decisions.
+
+Do not ask me to manually edit source files, run commands, configure code or perform routine debugging.
+
+Use the available project environment, tools and authorised GitHub connection wherever possible.
+
+If a genuinely external permission, credential or unavailable service prevents an operation, continue all independent work and report the precise blocker honestly.
+
+Never fabricate successful builds, integrations, tests or releases.
+
+---
+
+# PART 1 — NON-NEGOTIABLE PROJECT PRESERVATION
+
+Before making changes, inspect the entire existing project.
+
+Preserve:
+
+- Existing application identity.
+- Existing package name: com.zenq.store.
+- Existing Kotlin and Jetpack Compose implementation.
+- Existing working navigation.
+- Existing working screens.
+- Existing Orion integration.
+- Existing database and stored user data.
+- Existing update functionality.
+- Existing download functionality.
+- Existing GitHub Actions workflow.
+- Existing release and signing configuration.
+- Existing settings and preferences.
+- Existing visual identity and branding.
+- Existing working application features.
+
+Do not change the production signing identity.
+
+Do not generate a new signing key unnecessarily.
+
+Do not change package name, application ID or signing configuration.
+
+Do not delete existing working functionality to make the new architecture easier to implement.
+
+Do not replace a working module with a completely new implementation unless there is a documented technical reason.
+
+Do not overwrite existing database information.
+
+Use backward-compatible database migrations.
+
+Before changing an existing implementation, understand its dependencies and callers.
+
+If a component already works, improve it rather than duplicating it.
+
+# PART 2 — MANDATORY INITIAL PROJECT AUDIT
+
+Inspect:
+
+1. Complete project directory.
+2. Gradle configuration.
+3. Kotlin source files.
+4. Compose UI components.
+5. Navigation architecture.
+6. Database entities and migrations.
+7. Repository and data-source implementations.
+8. Orion-Data integration.
+9. GitHub API integration.
+10. GitLab and Codeberg integrations, if present.
+11. Existing marketplace integrations.
+12. Download manager.
+13. APK verification.
+14. Split APK handling.
+15. Android installation integration.
+16. Three update responsibilities.
+17. WorkManager implementation.
+18. Coroutine and lifecycle management.
+19. Network caching.
+20. Existing tests.
+21. Android permissions.
+22. GitHub Actions workflows.
+23. README and release configuration.
+
+Create an internal implementation inventory.
+
+Classify every important component:
+
+- WORKING — preserve.
+- NEEDS IMPROVEMENT — optimise.
+- MISSING — implement.
+- BROKEN — repair.
+- UNSUPPORTED — do not fabricate.
+- REQUIRES AUTHORISATION — document and continue independent tasks.
+
+Identify dependencies and potential regressions before modifying files.
+
+Establish a baseline build and test result.
+
+If existing tests fail, identify whether the failure is pre-existing or introduced by your changes.
+
+Do not disable existing tests to obtain a passing build.
+
+# PART 3 — TARGET APPLICATION ARCHITECTURE
+
+Build one application containing two independent storefronts.
+
+## Store A: COMMUNITY HUB
+
+Purpose:
+
+Community applications, open-source projects, community releases and permitted modified application distributions.
+
+Supported source connectors:
+
+- Orion-Data.
+- GitHub.
+- GitLab.
+- Codeberg.
+- Other configurable community repositories.
+- Permitted ReVanced-related project releases.
+- Permitted Morphe-related project releases.
+
+Preserve the existing Orion-Data integration and improve it.
+
+Requirements:
+
+- Source-specific catalogue retrieval.
+- Repository information.
+- Application metadata.
+- Release metadata.
+- Version information.
+- Changelogs.
+- APK assets.
+- Screenshots and icons.
+- Package information where available.
+- Source-specific download options.
+
+Every listing must preserve its actual original source.
+
+Respect developer licences, redistribution permissions and repository access restrictions.
+
+## Store B: APP MARKETPLACE
+
+Purpose:
+
+Genuine Android applications and games from supported marketplaces and official developers.
+
+Supported marketplace connectors:
+
+- APKMirror.
+- APKPure.
+- Uptodown.
+- Official developer websites.
+- Additional authorised marketplace sources.
+
+Implement each source through an independent connector.
+
+Integration policy:
+
+1. Use an official or authorised API when available.
+2. Use supported public browsing or metadata interfaces where permitted.
+3. Provide legitimate external marketplace download pages when direct downloading is unavailable.
+4. Use direct APK downloading only when technically supported and authorised.
+5. Never invent download URLs.
+6. Never fabricate marketplace results.
+7. Never mark an unsupported connector as connected.
+8. Display the actual origin of every listing.
+
+Both storefronts must remain independently functional.
+
+Never mix their catalogue ownership, source identities or release metadata.
+
+# PART 4 — MODULAR KOTLIN ARCHITECTURE
+
+Move towards a clean, modular architecture.
+
+Use the existing codebase as the migration starting point.
+
+Target logical organisation:
+
+com.zenq.store
+
+app/
+- Application entry point.
+- Dependency injection.
+- Main navigation.
+- Application lifecycle.
+
+core/
+- database/
+- network/
+- common/
+- security/
+- caching/
+- designsystem/
+- notifications/
+
+feature/
+- home/
+- community/
+- marketplace/
+- search/
+- details/
+- downloads/
+- updates/
+- settings/
+
+data/
+- community/
+- marketplace/
+- sources/
+- repositories/
+
+download/
+- engine/
+- queue/
+- verification/
+- storage/
+
+installation/
+- apk/
+- split/
+- compatibility/
+- installer/
+
+update/
+- community/
+- marketplace/
+- self/
+
+Use appropriate Gradle modules and clear dependency boundaries.
+
+Do not introduce unnecessary modules or excessive abstraction.
+
+Use:
+
+- Kotlin.
+- Jetpack Compose.
+- Coroutines and Flow.
+- Room.
+- DataStore.
+- OkHttp.
+- WorkManager.
+- Paging where useful.
+- Coil or the existing image-loading solution.
+- Appropriate dependency injection.
+
+Retain compatible existing libraries when they already solve the requirement reliably.
+
+Use dependency versions compatible with the existing Android Gradle Plugin and Kotlin configuration.
+
+Do not perform unnecessary dependency upgrades.
+
+# PART 5 — UNIFIED SEARCH
+
+Create one search experience for both storefronts.
+
+Search filters:
+
+- ALL.
+- COMMUNITY HUB.
+- APP MARKETPLACE.
+
+When ALL is selected, display separate result groups.
+
+Search behaviour:
+
+1. Search the local database first.
+2. Retrieve additional results from configured remote sources.
+3. Deduplicate only genuinely identical listings.
+4. Preserve source identity.
+5. Display results as they arrive.
+6. Handle unavailable sources independently.
+7. Provide useful empty states.
+8. Support retry.
+9. Avoid unnecessary network requests.
+10. Cancel obsolete search requests.
+
+Do not allow slow or unavailable sources to block results from other sources.
+
+Implement debouncing and request cancellation.
+
+Search results must clearly show:
+
+- App name.
+- Icon.
+- Store identity.
+- Original source.
+- Developer where available.
+- Version where available.
+- Installation or update status where known.
+
+Use appropriate pagination for large result sets.
+
+# PART 6 — APPLICATION DETAILS
+
+Create a consistent professional application details experience.
+
+Every listing should support:
+
+- App icon.
+- Application name.
+- Developer information.
+- Store identity.
+- Source identity.
+- Version information.
+- Package name where available.
+- File size where available.
+- Release date.
+- Changelog.
+- Screenshots.
+- Android compatibility.
+- Available download choices.
+- Installation status.
+- Update availability.
+
+Never display fabricated metadata.
+
+Use a common presentation layer with source-specific data models and download handling.
+
+Maintain correct source attribution.
+
+# PART 7 — SHARED DOWNLOAD ENGINE
+
+Create or improve one central download engine used by both storefronts.
+
+The download engine must be independent of catalogue presentation.
+
+Requirements:
+
+- Multiple controlled concurrent downloads.
+- Persistent queue.
+- Duplicate-download prevention.
+- Download cancellation.
+- Retry with exponential backoff.
+- Resume support when HTTP servers support range requests.
+- Correct HTTP response handling.
+- Streaming file writes.
+- Progress reporting.
+- Safe temporary files.
+- Storage management.
+- SHA-256 verification when an expected trusted checksum exists.
+- Download history.
+- Process-death recovery.
+- Network failure recovery.
+- Reuse of verified downloaded files.
+
+Do not redownload the same verified release unnecessarily.
+
+Never reuse an incomplete or corrupted download.
+
+Use atomic file promotion after successful verification.
+
+Do not keep multiple unnecessary HTTP clients.
+
+Do not block the UI thread.
+
+Use structured concurrency.
+
+Deduplicate tasks using a stable release identity.
+
+Preserve store and source identity in every download record.
+
+A Community Hub download must never accidentally become a Marketplace download.
+
+# PART 8 — ANDROID INSTALLATION ENGINE
+
+Keep downloading and installation as separate responsibilities.
+
+Implement correct support for:
+
+- Standard APK files.
+- Split APK packages.
+- Package identity.
+- Version codes.
+- Signing certificate compatibility.
+- Android SDK compatibility.
+- CPU architecture compatibility.
+- Storage requirements.
+- Android package installer handoff.
+- Installation result detection.
+- Cancelled installation.
+- Failed installation recovery.
+
+Never assume that a valid checksum proves an APK is safe.
+
+Never assume that two APKs with the same package name have compatible signatures.
+
+Use Android-supported installation APIs.
+
+Respect user confirmation requirements.
+
+Do not silently install or replace applications.
+
+Prevent duplicate installer launches.
+
+After returning from the installer, check the actual installed package version.
+
+Do not declare an update successful simply because the installer screen was opened.
+
+Preserve verified downloaded files after a cancelled installation when safe and useful.
+
+# PART 9 — THREE INDEPENDENT UPDATE MANAGERS
+
+Implement three independent update responsibilities.
+
+## A. COMMUNITY HUB UPDATE MANAGER
+
+Responsible for application updates from configured Community Hub sources.
+
+Requirements:
+
+- Source-specific version comparison.
+- Package identity validation.
+- Release metadata retrieval.
+- Update notifications.
+- Update history.
+- Source-specific download resolution.
+
+## B. APP MARKETPLACE UPDATE MANAGER
+
+Responsible for updates from configured marketplace and official developer sources.
+
+Requirements:
+
+- Marketplace-specific release metadata.
+- Correct application identity matching.
+- Version comparison.
+- Update notifications.
+- Download availability.
+- Source provenance.
+
+Never assume a third-party marketplace has an official update API when it does not.
+
+## C. ZENQ STORE SELF-UPDATE MANAGER
+
+Responsible only for updating the ZENQ STORE Android application itself.
+
+Preserve and improve the existing GitHub Releases architecture.
+
+Use:
+
+- Existing GitHub repository.
+- Existing stable release asset.
+- Existing persistent signing identity.
+- Existing package name.
+- Existing release workflow.
+
+Use a release-info.json metadata strategy where appropriate.
+
+Include:
+
+- versionCode.
+- versionName.
+- release tag.
+- APK filename.
+- Actual APK download URL.
+- SHA-256 checksum.
+- Release information.
+
+Only publish truthful metadata for a successfully published release.
+
+Optimise metadata retrieval using caching and conditional requests.
+
+Keep the previously resolved GitHub API rate-limit issue fixed.
+
+Prevent duplicate requests.
+
+Respect rate-limit headers and retry windows.
+
+Never embed private GitHub credentials in the Android APK.
+
+The three update managers may use shared download infrastructure but must have independent version metadata, update records and state.
+
+# PART 10 — AUTOMATIC UPDATE DETECTION
+
+Implement the confirmed update behaviour:
+
+- Automatically detect available updates.
+- Use appropriate background checks.
+- Use WorkManager for suitable periodic work.
+- Respect Android battery and network restrictions.
+- Notify the user when updates are available.
+- Allow the user to choose whether to download.
+- Allow the user to choose when to install.
+- Provide accurate progress.
+- Avoid repeated notifications for the same release.
+- Support manual refresh.
+- Support offline cached information.
+
+Do not automatically install applications.
+
+Do not run aggressive background polling.
+
+Use reasonable check intervals and backoff.
+
+Use user preferences for update notification controls.
+
+# PART 11 — DATABASE ARCHITECTURE
+
+Use Room for structured persistent information.
+
+Suggested entities:
+
+- StoreEntity.
+- SourceEntity.
+- ListingEntity.
+- ReleaseEntity.
+- DownloadEntity.
+- InstalledAppEntity.
+- UpdateEntity.
+- SourceHealthEntity.
+
+Use stable identifiers.
+
+Never use application display names as unique identifiers.
+
+Preserve existing database information through safe migrations.
+
+Avoid duplicate records.
+
+Use database indices for common search and lookup fields.
+
+Use transactions where multiple related records must change together.
+
+Use DataStore for suitable lightweight preferences.
+
+Do not place large APK files inside the database.
+
+# PART 12 — NETWORKING AND CACHING
+
+Create a reusable networking architecture.
+
+Requirements:
+
+- Shared configured HTTP clients.
+- Connection reuse.
+- Appropriate timeouts.
+- Conditional HTTP requests.
+- ETag support.
+- Cache control.
+- Request deduplication.
+- Retry policies.
+- Cancellation.
+- Offline fallback.
+- Source-specific error handling.
+
+Never let one failed connector crash the entire application.
+
+Maintain independent source health.
+
+Cache catalogue metadata and images appropriately.
+
+Do not cache sensitive or private data unnecessarily.
+
+Keep cached data useful without presenting stale information as freshly verified.
+
+# PART 13 — USER INTERFACE AND EXPERIENCE
+
+The visual quality of ZENQ STORE is a major requirement.
+
+Do not produce a generic, outdated or inconsistent Android interface.
+
+Retain and improve the existing ZENQ visual identity.
+
+## Design system
+
+Create consistent:
+
+- Typography.
+- Font sizes.
+- Font weights.
+- Spacing.
+- Padding.
+- Corner radii.
+- Elevation.
+- Icon sizes.
+- Component heights.
+- Navigation dimensions.
+- Light and dark theme tokens.
+
+Fix inconsistent gaps, alignment, text clipping and unstable headers.
+
+Ensure visual consistency on different screen sizes.
+
+## Themes
+
+Provide separate professionally designed light and dark themes.
+
+Light mode:
+- Clean backgrounds.
+- Clear text contrast.
+- Refined surface colours.
+- Subtle elevation.
+
+Dark mode:
+- Deep neutral backgrounds.
+- Comfortable contrast.
+- Refined accent colours.
+- Avoid excessive bright borders.
+
+Preserve user-selected theme preferences.
+
+## Animations
+
+Use restrained, polished animations.
+
+- Spring-based transitions.
+- Smooth navigation.
+- Subtle card interactions.
+- Loading transitions.
+- Progress animations.
+- Button feedback.
+- Empty-state transitions.
+
+Avoid excessive bouncing.
+
+Respect reduced-motion preferences.
+
+Do not animate everything continuously.
+
+## Frosted surfaces
+
+Use restrained frosted-glass effects only on appropriate cards and selected visual surfaces.
+
+Do not make the entire application transparent.
+
+Ensure readability and performance.
+
+## Branding
+
+Use the established ZENQ STORE branding.
+
+In the About section, include a professional creator credit at the bottom:
+
+"Made with love ❤️ by Anish Das"
+
+Use a subtle, elegant heart animation.
+
+Maintain a small, tasteful and professional design.
+
+Include an accurate privacy policy and application information.
+
+# PART 14 — NAVIGATION
+
+Maintain a clean navigation architecture.
+
+Suggested primary destinations:
+
+- Home.
+- Community Hub.
+- App Marketplace.
+- Downloads.
+- Updates.
+- Settings.
+
+Use the existing navigation structure where possible.
+
+Do not overcrowd the bottom navigation.
+
+Use appropriate secondary navigation for additional screens.
+
+Preserve navigation state where appropriate.
+
+Prevent broken back-navigation behaviour.
+
+Avoid duplicate destinations.
+
+Handle deep links and activity recreation correctly.
+
+# PART 15 — PRIVACY AND SECURITY
+
+ZENQ STORE must follow privacy-by-design principles.
+
+Requirements:
+
+- Minimum necessary permissions.
+- No unnecessary personal data collection.
+- No unnecessary tracking.
+- No hidden analytics.
+- No exposed private credentials.
+- Secure network communication.
+- Accurate privacy disclosures.
+- Safe download handling.
+- Clear source attribution.
+
+Do not claim that the application collects no data unless the actual source code and every enabled third-party component have been audited.
+
+If a feature requires transmitting data, disclose what is transmitted and why.
+
+Never misrepresent privacy behaviour.
+
+# PART 16 — ERROR HANDLING AND RECOVERY
+
+Every major user-facing operation must have defined states.
+
+Examples:
+
+- Loading.
+- Success.
+- Empty.
+- Offline.
+- Source unavailable.
+- Rate limited.
+- Permission required.
+- Download failed.
+- Verification failed.
+- Installation cancelled.
+- Installation failed.
+- Retry available.
+
+Provide understandable error messages.
+
+Do not expose raw stack traces to ordinary users.
+
+Keep diagnostic information available for development.
+
+Never show indefinite loading indicators.
+
+Ensure failed operations can recover without restarting the application.
+
+Do not treat errors as successful results.
+
+# PART 17 — ACCESSIBILITY AND DEVICE COMPATIBILITY
+
+Support:
+
+- Different Android screen sizes.
+- Different densities.
+- System font scaling.
+- Accessibility labels.
+- TalkBack-friendly controls.
+- Adequate contrast.
+- Reduced-motion preferences.
+- Older supported Android versions.
+- Slow network conditions.
+- Limited device storage.
+
+Use the project's existing minSdk and targetSdk requirements unless a documented compatibility reason requires a change.
+
+Do not unnecessarily raise minimum Android requirements.
+
+# PART 18 — TESTING STRATEGY
+
+Testing is mandatory.
+
+Do not remove or weaken existing tests.
+
+Add and maintain tests for:
+
+## Architecture
+- Store separation.
+- Source identity.
+- Repository isolation.
+- Database migrations.
+
+## Search
+- Local search.
+- Remote search.
+- Deduplication.
+- Source failure.
+- Search cancellation.
+
+## Downloads
+- Download completion.
+- Interrupted downloads.
+- Resume.
+- Retry.
+- Duplicate task prevention.
+- Corrupted file rejection.
+- Checksum verification.
+- Existing verified-file reuse.
+
+## Installation
+- Package mismatch.
+- Version comparison.
+- Signing mismatch.
+- Split APK handling.
+- User cancellation.
+- Installation recovery.
+
+## Updates
+- Independent update managers.
+- Cached release metadata.
+- GitHub rate limits.
+- No-update condition.
+- New-release detection.
+- Failed network requests.
+- Duplicate notifications.
+- First-launch initialisation.
+- Process recreation.
+
+## UI
+- Navigation.
+- Theme switching.
+- Loading states.
+- Error states.
+- Accessibility.
+- Layout consistency.
+
+Use fake network responses and deterministic coroutine tests.
+
+Do not depend on live third-party services for every unit test.
+
+Add integration tests where appropriate.
+
+# PART 19 — AUTONOMOUS IMPLEMENTATION WORKFLOW
+
+This instruction is extremely important.
+
+You must implement the project in sequential, buildable phases.
+
+Do not attempt one giant rewrite.
+
+Do not stop after generating a plan.
+
+## Phase 1 — Audit and baseline
+
+- Inspect the project.
+- Identify working components.
+- Run baseline tests and builds.
+- Document issues.
+- Establish the migration strategy.
+
+## Phase 2 — Modular foundation
+
+- Introduce architecture boundaries.
+- Set up reusable infrastructure.
+- Preserve existing code and data.
+- Compile and test.
+
+## Phase 3 — Community Hub
+
+- Migrate the existing integration.
+- Implement supported connectors.
+- Verify results.
+- Compile and test.
+
+## Phase 4 — App Marketplace
+
+- Implement individual connectors.
+- Verify real data.
+- Implement permitted download paths.
+- Compile and test.
+
+## Phase 5 — Unified search
+
+- Integrate both storefronts.
+- Add grouped search results.
+- Verify source identity.
+- Compile and test.
+
+## Phase 6 — Download and installation
+
+- Implement the shared engine.
+- Improve verification and recovery.
+- Verify APK and split APK workflows.
+- Compile and test.
+
+## Phase 7 — Update managers
+
+- Implement or improve all three responsibilities.
+- Preserve existing self-update signing and release architecture.
+- Verify automatic update detection and notifications.
+- Compile and test.
+
+## Phase 8 — UI refinement
+
+- Improve all screens.
+- Verify light and dark themes.
+- Verify animation and accessibility.
+- Compile and test.
+
+## Phase 9 — Final verification
+
+- Run complete tests.
+- Run debug build.
+- Run release build and signing verification where authorised.
+- Check all dependencies.
+- Verify workflows.
+- Check for regressions.
+
+After every meaningful phase:
+
+1. Compile the affected code.
+2. Run relevant tests.
+3. Inspect errors.
+4. Fix errors.
+5. Repeat until the phase is stable.
+6. Continue to the next independent phase.
+
+If a phase cannot be completed because of an external blocker, record it, continue other independent work and return to it when possible.
+
+Do not wait for my response between ordinary implementation phases.
+
+Do not claim completion merely because code has been written.
+
+# PART 20 — BUILD AND RELEASE VALIDATION
+
+Use the existing project configuration.
+
+Run the appropriate commands when supported by the environment:
+
+`./gradlew test --no-daemon`
+
+`./gradlew :app:testDebugUnitTest --no-daemon`
+
+`./gradlew :app:assembleDebug --no-daemon`
+
+Run release compilation and signing validation using the existing authorised signing configuration.
+
+Validate:
+
+- APK exists.
+- APK installs on a compatible test device or emulator.
+- Package name is unchanged.
+- Version information is correct.
+- Signing identity is correct.
+- Release asset filename is correct.
+- GitHub Actions remains functional.
+
+Do not publish an unverified production release.
+
+Do not overwrite production release assets with a broken build.
+
+Keep the stable APK download URL compatible with the existing project.
+
+Only publish a new GitHub Release after all required checks succeed and the necessary repository authorisation is available.
+
+# PART 21 — QUALITY GATES
+
+A phase is not complete unless:
+
+- Its source code compiles.
+- Its relevant tests pass.
+- Existing working functionality is preserved.
+- Its error states are handled.
+- No known critical regression remains.
+- Its dependencies are correctly wired.
+
+The entire upgrade is not complete until all required phases pass their quality gates or remaining external blockers are explicitly documented.
+
+Do not claim zero bugs.
+
+Instead, identify, fix and verify all reproducible defects discovered during implementation.
+
+# PART 22 — FINAL REPORT
+
+At the end of the available autonomous implementation work, provide a clear report containing:
+
+1. Existing architecture discovered.
+2. New modular architecture implemented.
+3. Files and modules changed.
+4. Community Hub functionality.
+5. Marketplace connectors actually implemented.
+6. Unified search functionality.
+7. Download engine improvements.
+8. Installation improvements.
+9. Three update managers.
+10. Database migrations.
+11. UI and visual improvements.
+12. Privacy and security improvements.
+13. Tests executed and exact results.
+14. Debug build result.
+15. Release build result.
+16. Signing verification result.
+17. GitHub Actions result.
+18. Remaining defects.
+19. External permissions or unavailable integrations.
+20. Features that still need real-device verification.
+
+Separate completed, partially completed and blocked work.
+
+Provide evidence rather than unsupported success claims.
+
+---
+
+# ABSOLUTE FINAL INSTRUCTIONS
+
+Build on the existing ZENQ STORE project.
+
+Do not create a replacement application.
+
+Do not destroy working features.
+
+Do not change the package name.
+
+Do not change the production signing identity.
+
+Do not fabricate marketplace integrations.
+
+Do not fabricate successful downloads.
+
+Do not disable tests.
+
+Do not hide failures.
+
+Do not silently remove features.
+
+Do not ask me to make ordinary technical decisions.
+
+Do not stop after the planning stage.
+
+Work autonomously, sequentially and carefully.
+
+Prioritise:
+
+1. Existing functionality preservation.
+2. Correct architecture.
+3. User experience.
+4. Performance.
+5. Reliability.
+6. Security.
+7. Accessibility.
+8. Maintainability.
+
+The result must be a professional, modular, reliable ZENQ STORE Android application.
+
+**FINAL PRODUCT VISION:**
+
+ZENQ STORE should provide two independent application storefronts, one unified discovery experience, reliable shared downloading, secure Android installation, intelligent update detection and a consistent premium user experience.
+
+Every feature must be real, every source must be honestly represented, every important operation must recover from failure, and every completed phase must be verified before proceeding.
+
+BEGIN WITH THE EXISTING PROJECT AUDIT AND CONTINUE AUTONOMOUSLY THROUGH THE IMPLEMENTATION PHASES.

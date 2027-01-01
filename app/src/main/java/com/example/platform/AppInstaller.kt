@@ -427,23 +427,50 @@ class AppInstaller(private val context: Context) {
                     }
                 }
 
-                if (archiveInfo != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    val minSdk = archiveInfo.applicationInfo?.minSdkVersion ?: 0
-                    if (minSdk > Build.VERSION.SDK_INT) {
-                        InstallStatusBus.emit(
-                            InstallState.Failed(
-                                packageName = archiveInfo.packageName.orEmpty().ifBlank { packageName },
-                                reason = "$appName requires Android API $minSdk or newer (this device is API ${Build.VERSION.SDK_INT}).",
-                                appName = appName,
-                                filePath = filePath,
-                                canTrySystemInstaller = false,
-                            )
+                // Run pre-install compatibility & safety checks before opening a PackageInstaller session
+                val compatibilityTargetFile = tempBaseFile ?: file
+                val resolvedArchiveInfo = archiveInfo ?: PackageCompatibilityChecker.readArchiveWithSignatures(context, compatibilityTargetFile)
+                val archivePkg = resolvedArchiveInfo?.packageName?.takeIf { it.isNotBlank() }.orEmpty()
+                val archiveWithSigs = PackageCompatibilityChecker.readArchiveWithSignatures(context, compatibilityTargetFile) ?: resolvedArchiveInfo
+                val installedInfo = if (archivePkg.isNotBlank()) {
+                    PackageCompatibilityChecker.readInstalledWithSignatures(context, archivePkg)
+                } else null
+                val archiveAbis = if (!isBundle) {
+                    PackageCompatibilityChecker.extractArchiveAbis(compatibilityTargetFile)
+                } else emptySet()
+                val compatReport = PackageCompatibilityChecker.verifyCompatibility(
+                    archivePackageName = archivePkg,
+                    expectedPackageName = packageName,
+                    archiveVersionCode = PackageCompatibilityChecker.packageVersionCode(archiveWithSigs),
+                    installedVersionCode = installedInfo?.let { PackageCompatibilityChecker.packageVersionCode(it) },
+                    archiveCertSha256 = PackageCompatibilityChecker.readSigningCertSha256(archiveWithSigs),
+                    installedCertSha256 = PackageCompatibilityChecker.readSigningCertSha256(installedInfo),
+                    minSdk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        archiveWithSigs?.applicationInfo?.minSdkVersion ?: 0
+                    } else 0,
+                    deviceSdk = Build.VERSION.SDK_INT,
+                    archiveAbis = archiveAbis,
+                    deviceAbis = Build.SUPPORTED_ABIS?.toList().orEmpty(),
+                    requiredBytes = totalBytes,
+                    availableBytes = PackageCompatibilityChecker.availableStorageBytes(context.filesDir),
+                    appLabel = appName,
+                )
+                if (!compatReport.isCompatible) {
+                    val primaryIssue = compatReport.blockingIssues.first()
+                    val allowSystemFallback = primaryIssue.code == CompatibilityIssueCode.ABI_MISMATCH && isSingleApk
+                    InstallStatusBus.emit(
+                        InstallState.Failed(
+                            packageName = archivePkg.ifBlank { packageName },
+                            reason = primaryIssue.message,
+                            appName = appName,
+                            filePath = filePath,
+                            canTrySystemInstaller = allowSystemFallback,
                         )
-                        return@withLock
-                    }
+                    )
+                    return@withLock
                 }
 
-                verifiedPkgName = archiveInfo?.packageName?.takeIf { it.isNotBlank() }.orEmpty()
+                verifiedPkgName = archivePkg
                 effectivePkgName = verifiedPkgName.ifBlank { packageName }
                 val canAutoUpdate = effectivePkgName.isNotBlank() && canUpdateWithoutUserAction(effectivePkgName)
 
@@ -654,6 +681,16 @@ class AppInstaller(private val context: Context) {
             }
             installerPkg == context.packageName
         }.getOrDefault(false)
+    }
+
+    fun verifyInstalledVersion(packageName: String, expectedVersionCode: Long): PostInstallVerification {
+        val installed = PackageCompatibilityChecker.readInstalledWithSignatures(context, packageName)
+        val versionCode = installed?.let { PackageCompatibilityChecker.packageVersionCode(it) }
+        return PackageCompatibilityChecker.verifyPostInstall(
+            packageName = packageName,
+            expectedVersionCode = expectedVersionCode,
+            installedVersionCode = versionCode,
+        )
     }
 
     private fun isPackageInstalled(packageName: String): Boolean = runCatching {

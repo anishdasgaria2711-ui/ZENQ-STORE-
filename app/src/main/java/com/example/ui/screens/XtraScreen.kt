@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Card
@@ -162,6 +163,16 @@ fun XtraScreen(
         }
 
         item { SectionLabel("Ecosystems & Power Tools") }
+        item {
+            XtraTile(
+                icon = Icons.Rounded.Storefront,
+                title = "App Marketplace",
+                subtitle = "APKMirror, APKPure, Uptodown handoffs & verified official sites",
+                accent = StatusInfo,
+                tag = "xtra_marketplace",
+                onClick = { onNavigate(ZenqRoute.Marketplace) },
+            )
+        }
         item {
             XtraTile(
                 icon = Icons.Rounded.Terminal,

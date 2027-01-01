@@ -3,7 +3,11 @@ package com.example.data.download
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import com.example.core.store.StoreId
+import com.example.core.store.StoreSourceIds
 import com.example.data.local.DownloadDao
+import com.example.data.local.DownloadEntity
+import com.example.data.local.DownloadProvenanceDao
 import com.example.data.local.DownloadRecordEntity
 import com.example.data.network.NetworkClient
 import com.example.domain.DownloadStatus
@@ -40,6 +44,7 @@ class DownloadEngine(
     private val context: Context,
     private val networkClient: NetworkClient,
     private val downloadDao: DownloadDao,
+    private val downloadProvenanceDao: DownloadProvenanceDao? = null,
     private val onDownloadCompleted: suspend (DownloadTask) -> Unit = {},
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -74,14 +79,21 @@ class DownloadEngine(
             // Reset any previously interrupted DOWNLOADING/QUEUED tasks cleanly to PAUSED on restart
             val restored = saved.map { task ->
                 if (task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.QUEUED) {
-                    val file = File(task.filePath)
+                    val target = File(task.filePath)
+                    val staging = partFileFor(target)
+                    val diskBytes = when {
+                        staging.exists() -> staging.length()
+                        target.exists() -> target.length()
+                        else -> task.downloadedBytes
+                    }
                     val fixed = task.copy(
                         status = DownloadStatus.PAUSED,
-                        downloadedBytes = if (file.exists()) file.length() else task.downloadedBytes,
+                        downloadedBytes = diskBytes,
                         speedBytesPerSec = 0L,
                         errorMessage = "Paused after app restart. Tap resume to continue.",
                     )
                     downloadDao.upsert(fixed.toEntity())
+                    persistProvenance(fixed)
                     fixed
                 } else task
             }
@@ -111,13 +123,20 @@ class DownloadEngine(
         expectedSize: Long = 0L,
         iconUrl: String = "",
         expectedSha256: String = "",
+        storeId: String = StoreId.COMMUNITY_HUB.name,
+        sourceId: String = StoreSourceIds.ORION_DATA,
+        releaseKey: String = "",
     ): DownloadTask {
+        val computedReleaseKey = releaseKey.ifBlank {
+            buildReleaseKey(storeId, sourceId, packageName.ifBlank { appId }, version, url)
+        }
         val task = synchronized(taskLock) {
             val existing = _tasks.value.firstOrNull { task ->
                 val isRunning = task.status == DownloadStatus.QUEUED || task.status == DownloadStatus.DOWNLOADING
                 if (isRunning) {
                     val sameVersion = version.isBlank() || task.version.isBlank() || task.version == version
-                    task.url == url ||
+                    (task.releaseKey.isNotBlank() && task.releaseKey == computedReleaseKey) ||
+                        task.url == url ||
                         (appId.isNotBlank() && task.appId == appId && sameVersion) ||
                         (packageName.isNotBlank() && task.packageName == packageName && sameVersion)
                 } else if (task.status == DownloadStatus.COMPLETED) {
@@ -146,6 +165,9 @@ class DownloadEngine(
                 totalBytes = expectedSize,
                 expectedSha256 = expectedSha256.trim().lowercase(),
                 iconUrl = iconUrl,
+                storeId = storeId,
+                sourceId = sourceId,
+                releaseKey = computedReleaseKey,
             )
             controlActions.remove(newTask.id)
             replaceTaskLocked(newTask)
@@ -154,7 +176,10 @@ class DownloadEngine(
 
         // If an existing task was returned, we don't start a duplicate job
         if (task.status == DownloadStatus.QUEUED && !activeJobs.containsKey(task.id)) {
-            scope.launch { runCatching { downloadDao.upsert(task.toEntity()) } }
+            scope.launch {
+                runCatching { downloadDao.upsert(task.toEntity()) }
+                persistProvenance(task)
+            }
             startJob(task.id)
         }
         return task
@@ -167,7 +192,13 @@ class DownloadEngine(
                 return
             }
             controlActions[taskId] = DownloadStatus.PAUSED
-            val bytesOnDisk = File(task.filePath).takeIf { it.exists() }?.length() ?: task.downloadedBytes
+            val target = File(task.filePath)
+            val staging = partFileFor(target)
+            val bytesOnDisk = when {
+                staging.exists() -> staging.length()
+                target.exists() -> target.length()
+                else -> task.downloadedBytes
+            }
             val updated = task.copy(
                 status = DownloadStatus.PAUSED,
                 downloadedBytes = maxOf(task.downloadedBytes, bytesOnDisk),
@@ -177,7 +208,10 @@ class DownloadEngine(
             replaceTaskLocked(updated)
             updated
         }
-        scope.launch { runCatching { downloadDao.upsert(shouldAbort.toEntity()) } }
+        scope.launch {
+            runCatching { downloadDao.upsert(shouldAbort.toEntity()) }
+            persistProvenance(shouldAbort)
+        }
         activeCalls.remove(taskId)?.cancel()
         activeJobs.remove(taskId)?.cancel()
         refreshNotification()
@@ -218,10 +252,17 @@ class DownloadEngine(
             replaceTaskLocked(updated)
             updated
         }
-        scope.launch { runCatching { downloadDao.upsert(cancelledTask.toEntity()) } }
+        scope.launch {
+            runCatching { downloadDao.upsert(cancelledTask.toEntity()) }
+            persistProvenance(cancelledTask)
+        }
         activeCalls.remove(taskId)?.cancel()
         activeJobs.remove(taskId)?.cancel()
-        runCatching { File(cancelledTask.filePath).delete() }
+        runCatching {
+            val target = File(cancelledTask.filePath)
+            partFileFor(target).delete()
+            target.delete()
+        }
         refreshNotification()
     }
 
@@ -235,9 +276,16 @@ class DownloadEngine(
             found
         }
         if (task != null) {
-            runCatching { File(task.filePath).delete() }
+            runCatching {
+                val target = File(task.filePath)
+                partFileFor(target).delete()
+                target.delete()
+            }
         }
-        scope.launch { runCatching { downloadDao.delete(taskId) } }
+        scope.launch {
+            runCatching { downloadDao.delete(taskId) }
+            runCatching { downloadProvenanceDao?.deleteById(taskId) }
+        }
         refreshNotification()
     }
 
@@ -263,7 +311,8 @@ class DownloadEngine(
     fun clearDownloadedFiles() {
         downloadDir.listFiles()?.forEach { f ->
             val inUse = _tasks.value.any {
-                it.filePath == f.absolutePath && it.status == DownloadStatus.DOWNLOADING
+                (it.filePath == f.absolutePath || "${it.filePath}.part" == f.absolutePath) &&
+                    it.status == DownloadStatus.DOWNLOADING
             }
             if (!inUse) runCatching { f.delete() }
         }
@@ -318,8 +367,13 @@ class DownloadEngine(
     }
 
     private suspend fun executeDownload(initial: DownloadTask) {
-        val file = File(initial.filePath)
-        file.parentFile?.mkdirs()
+        val targetFile = File(initial.filePath)
+        targetFile.parentFile?.mkdirs()
+        val file = partFileFor(targetFile)
+        // Seamlessly migrate any legacy pre-atomic partial file into .part staging
+        if (!file.exists() && targetFile.exists() && initial.status != DownloadStatus.COMPLETED) {
+            runCatching { targetFile.renameTo(file) }
+        }
         var existingBytes = if (file.exists()) file.length() else 0L
 
         if (controlActions[initial.id] != null) return
@@ -573,10 +627,15 @@ class DownloadEngine(
                                 )
                             }
                             if (controlActions[initial.id] != null) return
+                            // Atomically promote verified .part file to final target path
+                            if (!promoteAtomically(file, targetFile)) {
+                                throw IOException("Failed to finalize downloaded file on storage.")
+                            }
+                            val promotedSize = targetFile.length()
                             val completed = (_tasks.value.firstOrNull { it.id == initial.id } ?: initial).copy(
                                 status = DownloadStatus.COMPLETED,
-                                downloadedBytes = finalFileSize,
-                                totalBytes = finalFileSize,
+                                downloadedBytes = promotedSize,
+                                totalBytes = promotedSize,
                                 speedBytesPerSec = 0L,
                                 sha256 = sha256,
                                 errorMessage = null,
@@ -787,7 +846,80 @@ class DownloadEngine(
             replaceTaskLocked(task)
         }
         if (persistToDb) {
-            scope.launch { runCatching { downloadDao.upsert(task.toEntity()) } }
+            scope.launch {
+                runCatching { downloadDao.upsert(task.toEntity()) }
+                persistProvenance(task)
+            }
+        }
+    }
+
+    private suspend fun persistProvenance(task: DownloadTask) {
+        val dao = downloadProvenanceDao ?: return
+        val key = task.releaseKey.ifBlank {
+            buildReleaseKey(task.storeId, task.sourceId, task.packageName.ifBlank { task.appId }, task.version, task.url)
+        }
+        runCatching {
+            dao.upsert(
+                DownloadEntity(
+                    id = task.id,
+                    releaseKey = key,
+                    storeId = task.storeId,
+                    sourceId = task.sourceId,
+                    appId = task.appId,
+                    appName = task.appName,
+                    packageName = task.packageName,
+                    version = task.version,
+                    url = task.url,
+                    fileName = task.fileName,
+                    filePath = task.filePath,
+                    status = task.status.name,
+                    downloadedBytes = task.downloadedBytes,
+                    totalBytes = task.totalBytes,
+                    sha256 = task.sha256,
+                    expectedSha256 = task.expectedSha256,
+                    errorMessage = task.errorMessage,
+                    updatedAt = System.currentTimeMillis(),
+                )
+            )
+        }
+    }
+
+    private fun partFileFor(targetFile: File): File = File("${targetFile.absolutePath}.part")
+
+    companion object {
+        fun buildReleaseKey(
+            storeId: String,
+            sourceId: String,
+            identity: String,
+            version: String,
+            url: String,
+        ): String {
+            val cleanId = identity.trim().lowercase().ifBlank { url.trim().lowercase() }
+            val cleanVer = version.trim().lowercase()
+            return "$storeId|$sourceId|$cleanId|$cleanVer"
+        }
+
+        /**
+         * Promotes a verified staging `.part` file to its final destination atomically where
+         * supported, falling back to safe copy + delete only across filesystem boundaries.
+         */
+        fun promoteAtomically(partFile: File, targetFile: File): Boolean {
+            if (!partFile.exists()) return targetFile.exists() && targetFile.length() > 0L
+            targetFile.parentFile?.mkdirs()
+            if (targetFile.exists()) {
+                runCatching { targetFile.delete() }
+            }
+            if (partFile.renameTo(targetFile)) return true
+            return runCatching {
+                partFile.inputStream().use { ins ->
+                    BufferedOutputStream(FileOutputStream(targetFile), 256 * 1024).use { out ->
+                        ins.copyTo(out)
+                        out.flush()
+                    }
+                }
+                partFile.delete()
+                targetFile.exists() && targetFile.length() > 0L
+            }.getOrDefault(false)
         }
     }
 

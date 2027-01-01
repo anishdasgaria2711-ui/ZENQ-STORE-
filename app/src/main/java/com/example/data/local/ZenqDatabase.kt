@@ -340,8 +340,16 @@ interface CachedUpdateDao {
         UserProgressEntity::class,
         TrackedInstallEntity::class,
         CachedUpdateEntity::class,
+        StoreEntity::class,
+        SourceEntity::class,
+        ListingEntity::class,
+        ReleaseEntity::class,
+        DownloadEntity::class,
+        InstalledAppEntity::class,
+        UpdateEntity::class,
+        SourceHealthEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class ZenqDatabase : RoomDatabase() {
@@ -355,6 +363,13 @@ abstract class ZenqDatabase : RoomDatabase() {
     abstract fun progressDao(): ProgressDao
     abstract fun trackedInstallDao(): TrackedInstallDao
     abstract fun cachedUpdateDao(): CachedUpdateDao
+    abstract fun storeRegistryDao(): StoreRegistryDao
+    abstract fun listingDao(): ListingDao
+    abstract fun releaseCacheDao(): ReleaseCacheDao
+    abstract fun downloadProvenanceDao(): DownloadProvenanceDao
+    abstract fun installedAppRegistryDao(): InstalledAppRegistryDao
+    abstract fun updateRecordDao(): UpdateRecordDao
+    abstract fun sourceHealthDao(): SourceHealthDao
 
     companion object {
         @Volatile
@@ -366,7 +381,7 @@ abstract class ZenqDatabase : RoomDatabase() {
                     context.applicationContext,
                     ZenqDatabase::class.java,
                     "zenq_store.db",
-                ).fallbackToDestructiveMigration(true)
+                ).addMigrations(MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

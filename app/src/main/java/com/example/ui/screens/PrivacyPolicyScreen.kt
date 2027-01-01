@@ -108,13 +108,13 @@ fun PrivacyPolicyScreen(
                     icon = Icons.Rounded.Verified,
                     iconTint = MaterialTheme.colorScheme.secondary,
                 ) {
-                    PolicyBullet("Catalogue Sync", "Synchronises open-source app listings directly from curated Orion-Data and upstream code repositories (GitHub, GitLab, Codeberg) over secure HTTPS.")
+                    PolicyBullet("Community Hub Sync (Store A)", "Synchronises open-source app listings from Orion-Data and public code repositories (GitHub, GitLab, Codeberg, and custom Orbit repos) over HTTPS.")
                     Spacer(Modifier.height(8.dp))
-                    PolicyBullet("Direct Releases", "Fetches APK downloads straight from upstream release tags with exact architecture (ABI) matching and SHA-256 cryptographic verification.")
+                    PolicyBullet("App Marketplace Handoffs (Store B)", "APKMirror, APKPure, and Uptodown do not offer public direct-download APIs. Selecting them opens their official search page in your external browser — no scraping or fabricated results.")
                     Spacer(Modifier.height(8.dp))
-                    PolicyBullet("Android Native Installer", "Uses official Android PackageInstaller APIs with Sentinel local APK inspection before presenting secure installation prompts.")
+                    PolicyBullet("Atomic Downloads & Compatibility Checks", "Downloads stream to a staging .part file, verify archive integrity and SHA-256 checksums when provided, then check package ID, signing key, ABI, minSdk, and free storage before invoking Android's PackageInstaller.")
                     Spacer(Modifier.height(8.dp))
-                    PolicyBullet("Self-Updates", "ZENQ STORE updates itself securely by downloading verified release APKs signed with our permanent production release key.")
+                    PolicyBullet("Independent Self-Updates", "ZENQ STORE updates itself separately using release metadata and verified APKs signed with our production release key.")
                 }
             }
 
@@ -122,30 +122,44 @@ fun PrivacyPolicyScreen(
             item {
                 ZenqFrostedCard(
                     tag = "privacy_card_3",
-                    title = "Information & Permissions",
+                    title = "Declared Android Permissions",
                     icon = Icons.Rounded.Lock,
                     iconTint = MaterialTheme.colorScheme.tertiary,
                 ) {
-                    PolicyBullet("Internet Access (android.permission.INTERNET)", "Required solely to fetch catalogue metadata, check updates, and download APK files from upstream repositories.")
+                    PolicyBullet("INTERNET & ACCESS_NETWORK_STATE", "Fetch catalogues, check updates, download APKs, detect Wi-Fi for Wi-Fi-only downloads, and run optional AI Discovery queries.")
                     Spacer(Modifier.height(8.dp))
-                    PolicyBullet("Install Packages (android.permission.REQUEST_INSTALL_PACKAGES)", "Enables seamless in-app app installations and updates without requiring manual file manager navigation.")
+                    PolicyBullet("REQUEST_INSTALL_PACKAGES", "Submit downloaded APKs and split bundles to Android's native PackageInstaller after your confirmation.")
                     Spacer(Modifier.height(8.dp))
-                    PolicyBullet("Notifications (android.permission.POST_NOTIFICATIONS)", "Optional permission on Android 13+ to notify you of background update checks and download progress.")
+                    PolicyBullet("UPDATE_PACKAGES_WITHOUT_USER_ACTION", "Allows Android 12+ to update packages already owned by ZENQ STORE when permitted by the OS.")
                     Spacer(Modifier.height(8.dp))
-                    PolicyBullet("Local Storage Only", "All favourites, download history, search history, and settings are stored locally on your device via Room Database and DataStore.")
+                    PolicyBullet("REQUEST_DELETE_PACKAGES", "Lets you launch the system uninstall dialog for apps directly from My Apps.")
+                    Spacer(Modifier.height(8.dp))
+                    PolicyBullet("QUERY_ALL_PACKAGES", "Reads installed apps, versions, and signing certificates locally on-device to detect updates, prevent signature conflicts, and inspect packages in Sentinel.")
+                    Spacer(Modifier.height(8.dp))
+                    PolicyBullet("POST_NOTIFICATIONS", "Optional Android 13+ permission for download progress and update-available alerts.")
+                    Spacer(Modifier.height(8.dp))
+                    PolicyBullet("FOREGROUND_SERVICE & FOREGROUND_SERVICE_DATA_SYNC", "Keeps active APK downloads reliable when you switch away from the app.")
+                    Spacer(Modifier.height(8.dp))
+                    PolicyBullet("Local Data Storage", "Favourites, Orbit repos, download provenance, scan history, search history, and preferences stay on your device in Room Database and DataStore.")
                 }
             }
 
-            // 4. Data Collection and Tracking
+            // 4. Data Collection, SDKs & Network Endpoints
             item {
                 ZenqFrostedCard(
                     tag = "privacy_card_4",
-                    title = "Data Collection & Tracking",
+                    title = "SDKs, Network Endpoints & Data Practices",
                     icon = Icons.Rounded.Visibility,
                     iconTint = MaterialTheme.colorScheme.primary,
                 ) {
                     Text(
-                        text = "We have inspected the complete codebase, Manifest declarations, network clients, and dependencies:\n\n• Zero Analytics / Crash Reporting: No third-party SDKs (such as Firebase Analytics, Crashlytics, or Meta/Google advertising SDKs) are bundled or initialized.\n• GitHub / Git Forges: Network requests are directed strictly to public API endpoints (api.github.com, gitlab.com, codeberg.org) to retrieve release assets.\n• VirusTotal Integration: Optional VirusTotal v3 lookups are performed only if you explicitly provide your own API key in Settings, transmitting exclusively cryptographic file hashes.",
+                        text = "Honest disclosure based on the project's actual Gradle dependencies and runtime code:\n\n" +
+                            "• No Advertising or Behavioral Analytics: No ad networks, Firebase Analytics, Crashlytics, or tracking SDKs are bundled.\n" +
+                            "• Firebase App Check: Initialized on app launch using Google reCAPTCHA attestation to protect the optional AI Discovery backend from abuse.\n" +
+                            "• Optional AI Discovery Assistant (Firebase AI Logic / Gemini): Only used when you open the AI Assistant and send a prompt. Your message, conversation context, and a concise snapshot of loaded catalogue apps are sent to Google's Firebase AI / Gemini service to generate recommendations.\n" +
+                            "• Public Forge & Catalogue Requests: HTTPS requests go to public endpoints such as api.github.com, raw.githubusercontent.com, gitlab.com, codeberg.org, and any custom Orbit URLs you add.\n" +
+                            "• External Browser Handoffs: Opening APKMirror, APKPure, Uptodown, or developer websites leaves ZENQ STORE and is governed by those websites' privacy policies.\n" +
+                            "• Optional VirusTotal Integration: Runs only when you supply your own VirusTotal v3 API key in Settings, transmitting file SHA-256 hashes only (never full APK uploads).",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -161,7 +175,7 @@ fun PrivacyPolicyScreen(
                     iconTint = MaterialTheme.colorScheme.secondary,
                 ) {
                     Text(
-                        text = "You retain absolute control over your data. You can clear download history, purge HTTP caches, remove search history, or uninstall the app at any time through Android system settings. No account creation or login is required to use ZENQ STORE.",
+                        text = "No account creation or login is required. You can clear HTTP caches, download files, download history, and recent searches from Settings, revoke permissions in Android Settings, or avoid using the optional AI Assistant entirely.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

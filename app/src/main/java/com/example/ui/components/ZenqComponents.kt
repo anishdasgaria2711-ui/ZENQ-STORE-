@@ -1086,6 +1086,8 @@ fun ZenqSortAndFilterDialog(
 @Composable
 fun CreatorBrandingCard(
     modifier: Modifier = Modifier,
+    prefixText: String = "Made with",
+    suffixText: String = "in India",
 ) {
     val animMode = LocalAnimationMode.current
     val infiniteTransition = rememberInfiniteTransition(label = "creator_heart")
@@ -1166,7 +1168,7 @@ fun CreatorBrandingCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = "Made with",
+                    text = prefixText,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1181,11 +1183,13 @@ fun CreatorBrandingCard(
                             scaleY = heartScale,
                         ),
                 )
-                Text(
-                    text = "in India",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (suffixText.isNotBlank()) {
+                    Text(
+                        text = suffixText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
 
             Text(

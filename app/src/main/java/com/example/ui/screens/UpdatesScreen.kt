@@ -106,9 +106,12 @@ fun UpdatesScreen(
     onInstallStoreUpdate: (String) -> Unit = {},
     onCancelStoreUpdate: () -> Unit = {},
     onOpenUnknownAppsSettings: () -> Unit = {},
+    marketplaceUpdateState: com.example.data.updates.MarketplaceUpdateState = com.example.data.updates.MarketplaceUpdateState(),
+    onRefreshMarketplaceLinks: () -> Unit = {},
+    onOpenExternalUrl: (String) -> Unit = {},
 ) {
     BackHandler { onBack() }
-    var selectedSection by remember(initialSection) { mutableIntStateOf(initialSection.coerceIn(0, 1)) }
+    var selectedSection by remember(initialSection) { mutableIntStateOf(initialSection.coerceIn(0, 2)) }
     val hasStoreUpdate = storeUpdateStatus is StoreUpdateCheckStatus.UpdateAvailable
 
     Column(
@@ -119,14 +122,14 @@ fun UpdatesScreen(
     ) {
         SubScreenTopBar(
             title = "Update Center",
-            subtitle = if (selectedSection == 0) {
-                when {
-                    updateCheckState.isChecking -> "Checking app release sources…"
-                    updates.isEmpty() -> "Installed apps up to date"
+            subtitle = when (selectedSection) {
+                0 -> when {
+                    updateCheckState.isChecking -> "Checking Community Hub releases…"
+                    updates.isEmpty() -> "Community Hub apps up to date"
                     else -> "${updates.size} app update${if (updates.size == 1) "" else "s"} ready"
                 }
-            } else {
-                when (storeUpdateStatus) {
+                1 -> "Manual official-site links & web handoffs"
+                else -> when (storeUpdateStatus) {
                     is StoreUpdateCheckStatus.Checking -> "Checking ZENQ STORE releases…"
                     is StoreUpdateCheckStatus.UpdateAvailable -> "v${storeUpdateStatus.release.displayVersion} available"
                     is StoreUpdateCheckStatus.UpToDate -> "You are using the latest version"
@@ -150,9 +153,9 @@ fun UpdatesScreen(
                 text = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text("App Updates", maxLines = 1)
+                        Text("Community", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (updates.isNotEmpty()) {
                             Badge { Text("${updates.size}") }
                         }
@@ -162,13 +165,21 @@ fun UpdatesScreen(
             Tab(
                 selected = selectedSection == 1,
                 onClick = { selectedSection = 1 },
+                modifier = Modifier.testTag("tab_marketplace_updates"),
+                text = {
+                    Text("Marketplace", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                },
+            )
+            Tab(
+                selected = selectedSection == 2,
+                onClick = { selectedSection = 2 },
                 modifier = Modifier.testTag("tab_store_updates"),
                 text = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text("ZENQ STORE", maxLines = 1)
+                        Text("ZENQ", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (hasStoreUpdate) {
                             Badge { Text("1") }
                         }
@@ -177,8 +188,8 @@ fun UpdatesScreen(
             )
         }
 
-        if (selectedSection == 0) {
-            UpdatesListContent(
+        when (selectedSection) {
+            0 -> UpdatesListContent(
                 updates = updates,
                 updateCheckState = updateCheckState,
                 downloads = downloads,
@@ -193,8 +204,12 @@ fun UpdatesScreen(
                 onInstallDownload = onInstallDownload,
                 listTestTag = "updates_screen_list",
             )
-        } else {
-            StoreUpdateSectionContent(
+            1 -> MarketplaceUpdatesSectionContent(
+                state = marketplaceUpdateState,
+                onRefresh = onRefreshMarketplaceLinks,
+                onOpenExternalUrl = onOpenExternalUrl,
+            )
+            else -> StoreUpdateSectionContent(
                 status = storeUpdateStatus,
                 downloadState = storeDownloadState,
                 lastCheckedAt = storeLastCheckedAt,
@@ -207,6 +222,141 @@ fun UpdatesScreen(
                 onOpenUnknownAppsSettings = onOpenUnknownAppsSettings,
             )
         }
+    }
+}
+
+@Composable
+private fun MarketplaceUpdatesSectionContent(
+    state: com.example.data.updates.MarketplaceUpdateState,
+    onRefresh: () -> Unit,
+    onOpenExternalUrl: (String) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("marketplace_updates_list"),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ),
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                ),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Marketplace Update Manager",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = state.statusNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(
+                        onClick = onRefresh,
+                        enabled = !state.isRefreshing,
+                        modifier = Modifier.testTag("marketplace_refresh_links_button"),
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (state.isRefreshing) "Scanning…" else "Refresh Official Site Links")
+                    }
+                }
+            }
+        }
+
+        item {
+            Text(
+                text = "External Marketplaces (Handoff Only)",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        items(
+            state.connectors.filter { it.defaultStatus == com.example.core.store.SourceStatus.WEB_HANDOFF },
+            key = { it.id },
+        ) { connector ->
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(connector.name, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "Web Handoff Only • No public update API",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusWarn,
+                        )
+                    }
+                    OutlinedButton(onClick = { if (connector.baseUrl.isNotBlank()) onOpenExternalUrl(connector.baseUrl) }) {
+                        Text("Open")
+                    }
+                }
+            }
+        }
+
+        if (state.manualCheckLinks.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Installed Apps with Official Sites (${state.manualCheckLinks.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            items(state.manualCheckLinks, key = { "${it.sourceId}_${it.packageName}" }) { link ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(link.appName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                text = "Installed: ${link.installedVersion} • ${link.sourceName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Button(onClick = { onOpenExternalUrl(link.externalUrl) }) {
+                            Text("Check")
+                        }
+                    }
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(48.dp)) }
     }
 }
 

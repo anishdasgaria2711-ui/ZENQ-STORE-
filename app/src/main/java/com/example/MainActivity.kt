@@ -133,6 +133,7 @@ import com.example.ui.screens.BundlesScreen
 import com.example.ui.screens.DinoRunScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.MagiskModulesScreen
+import com.example.ui.screens.MarketplaceScreen
 import com.example.ui.screens.MyAppsScreen
 import com.example.ui.screens.OrbitScreen
 import com.example.ui.screens.ProfileScreen
@@ -356,6 +357,9 @@ private fun ZenqStoreApp(
     val storageStats by vm.storageStats.collectAsStateWithLifecycle()
     val filteredApps by vm.filteredStoreApps.collectAsStateWithLifecycle()
     val searchResults by vm.searchResults.collectAsStateWithLifecycle()
+    val unifiedSearchScope by vm.unifiedSearchScope.collectAsStateWithLifecycle()
+    val unifiedSearchSnapshot by vm.unifiedSearchSnapshot.collectAsStateWithLifecycle()
+    val marketplaceUpdateState by vm.marketplaceUpdateState.collectAsStateWithLifecycle()
     val recentSearches by vm.recentSearches.collectAsStateWithLifecycle()
     val categories by vm.categories.collectAsStateWithLifecycle()
     val selectedPlatform by vm.selectedPlatform.collectAsStateWithLifecycle()
@@ -557,6 +561,10 @@ private fun ZenqStoreApp(
                                 },
                                 showBackButton = openedSearchFromHome,
                                 onBack = vm::backFromSearchToStore,
+                                unifiedSearchScope = unifiedSearchScope,
+                                unifiedSearchSnapshot = unifiedSearchSnapshot,
+                                onSelectSearchScope = vm::setUnifiedSearchScope,
+                                onOpenExternalUrl = vm::openExternalUrl,
                             )
                             AppTab.MY_APPS -> MyAppsScreen(
                                 allStoreApps = allApps,
@@ -669,7 +677,7 @@ private fun ZenqStoreApp(
                             },
                             onCancelDownload = vm::cancelDownload,
                             onInstallDownload = vm::installDownloadedTask,
-                            initialSection = if (route == ZenqRoute.StoreUpdates) 1 else 0,
+                            initialSection = if (route == ZenqRoute.StoreUpdates) 2 else 0,
                             storeUpdateStatus = storeUpdateStatus,
                             storeDownloadState = storeDownloadState,
                             storeLastCheckedAt = storeLastCheckAt,
@@ -683,6 +691,9 @@ private fun ZenqStoreApp(
                             onInstallStoreUpdate = vm::installReadyStoreUpdate,
                             onCancelStoreUpdate = vm::cancelStoreUpdateDownload,
                             onOpenUnknownAppsSettings = vm::openUnknownAppsSettings,
+                            marketplaceUpdateState = marketplaceUpdateState,
+                            onRefreshMarketplaceLinks = vm::refreshMarketplaceUpdateLinks,
+                            onOpenExternalUrl = vm::openExternalUrl,
                         )
 
                         is ZenqRoute.AppDetail -> {
@@ -858,6 +869,16 @@ private fun ZenqStoreApp(
                             storeUpdateStatus = storeUpdateStatus,
                             onCheckStoreUpdate = { vm.checkStoreUpdate(force = true) },
                             onOpenStoreUpdates = { vm.navigateTo(ZenqRoute.StoreUpdates) },
+                        )
+
+                        ZenqRoute.Marketplace -> MarketplaceScreen(
+                            allApps = allApps,
+                            onBack = { vm.popBack() },
+                            onOpenExternalUrl = vm::openExternalUrl,
+                            onOpenCommunityHub = {
+                                vm.popBack()
+                                vm.switchTab(AppTab.STORE)
+                            },
                         )
                     }
                 }

@@ -912,9 +912,10 @@ class ZenqUpdatesAndReleaseTest {
             val pausedTask = engine.tasks.value.first { it.id == task.id }
             assertEquals(DownloadStatus.PAUSED, pausedTask.status)
             assertEquals(0, completedCount.get())
-            val partialFile = File(pausedTask.filePath)
-            assertTrue("Partial file must stay on disk when paused", partialFile.exists() && partialFile.length() > 0L)
-            assertTrue("Partial file must not finish downloading when paused", partialFile.length() < totalSize.toLong())
+            val partialFile = File("${pausedTask.filePath}.part")
+            assertTrue("Partial staging .part file must stay on disk when paused", partialFile.exists() && partialFile.length() > 0L)
+            assertTrue("Partial staging .part file must not finish downloading when paused", partialFile.length() < totalSize.toLong())
+            assertTrue("Final target APK must not exist before verification completes", !File(pausedTask.filePath).exists())
 
             engine.resume(task.id)
             repeat(60) {

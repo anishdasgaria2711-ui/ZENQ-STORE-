@@ -6,7 +6,12 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.branding.BrandConfig
+import com.example.core.store.SafeUrlValidator
+import com.example.core.store.SourceHealth
+import com.example.core.store.UnifiedSearchScope
+import com.example.core.store.UnifiedSearchSnapshot
 import com.example.data.AppContainer
+import com.example.data.updates.MarketplaceUpdateState
 import com.example.data.ai.AiChatMessage
 import com.example.data.local.FavoriteEntity
 import com.example.data.local.IgnoredUpdateEntity
@@ -188,6 +193,24 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
     val installedStoreVersionName: String = StoreApkValidator.getInstalledVersionName(application)
     val installedStoreVersionCode: Long = StoreApkValidator.getInstalledVersionCode(application)
+
+    // Independent Update Manager #2: App Marketplace (official sites & handoff-only status)
+    val marketplaceUpdateState: StateFlow<MarketplaceUpdateState> = container.marketplaceUpdateManager.state
+
+    // Independent per-source runtime health snapshots across both storefronts
+    val sourceHealthSnapshots: StateFlow<Map<String, SourceHealth>> = container.sourceHealthTracker.healthSnapshots
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    // Unified Search state (local-first + cancellable concurrent remote connector fan-out)
+    private val _unifiedSearchScope = MutableStateFlow(UnifiedSearchScope.ALL)
+    val unifiedSearchScope: StateFlow<UnifiedSearchScope> = _unifiedSearchScope.asStateFlow()
+
+    private val _unifiedSearchSnapshot = MutableStateFlow(
+        UnifiedSearchSnapshot(query = "", scope = UnifiedSearchScope.ALL)
+    )
+    val unifiedSearchSnapshot: StateFlow<UnifiedSearchSnapshot> = _unifiedSearchSnapshot.asStateFlow()
+
+    private var unifiedSearchJob: Job? = null
 
     private val _resolvingCompanionId = MutableStateFlow<String?>(null)
     val resolvingCompanionId: StateFlow<String?> = _resolvingCompanionId.asStateFlow()
@@ -501,8 +524,51 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, listOf("All"))
 
     init {
+        container.bindCatalogueProviders(
+            appsProvider = { allApps.value },
+            orbitProvider = { orbitSources.value },
+        )
         container.updateNotifier.ensureChannel()
         container.storeUpdateNotifier.ensureChannel()
+        viewModelScope.launch {
+            combine(
+                effectiveSearchQuery,
+                _unifiedSearchScope,
+                allApps,
+                _selectedCategory,
+                _selectedForgeFilter,
+                _selectedCollection,
+                _sortOption,
+            ) { arr ->
+                val q = arr[0] as String
+                val scope = arr[1] as UnifiedSearchScope
+                @Suppress("UNCHECKED_CAST")
+                val apps = (arr[2] as List<StoreApp>).filter { it.sourceOrigin == "Orion-Data" }
+                val cat = arr[3] as String
+                val forge = arr[4] as ForgeType?
+                val collection = arr[5] as StoreCollectionFilter
+                val sort = arr[6] as SortOption
+                Triple(Triple(q, scope, apps), Triple(cat, forge, collection), sort)
+            }.collect { (first, second, sort) ->
+                val (q, scope, apps) = first
+                val (cat, forge, collection) = second
+                unifiedSearchJob?.cancel()
+                unifiedSearchJob = viewModelScope.launch {
+                    container.unifiedSearchEngine.search(
+                        query = q,
+                        scope = scope,
+                        localCommunityApps = apps,
+                        category = cat,
+                        forge = forge,
+                        collection = collection,
+                        sort = sort,
+                        enableRemote = q.trim().length >= 3,
+                    ).collect { snapshot ->
+                        _unifiedSearchSnapshot.value = snapshot
+                    }
+                }
+            }
+        }
         container.onDownloadCompleteCallback = { task ->
             // Free the download semaphore immediately while XP tracking and PackageInstaller staging run concurrently.
             viewModelScope.launch {
@@ -622,6 +688,7 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
             refreshMagiskModules()
         }
         if (route == ZenqRoute.StoreUpdates || route == ZenqRoute.Updates) {
+            refreshMarketplaceUpdateLinks()
             checkStoreUpdateIfStale()
         }
     }
@@ -632,6 +699,35 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
             _backStack.value = stack.dropLast(1)
             true
         } else false
+    }
+
+    fun setUnifiedSearchScope(scope: UnifiedSearchScope) {
+        _unifiedSearchScope.value = scope
+    }
+
+    fun refreshMarketplaceUpdateLinks() {
+        viewModelScope.launch(Dispatchers.IO) {
+            container.marketplaceUpdateManager.refreshManualCheckLinks(
+                installedApps = _installedApps.value,
+                catalogueApps = allApps.value,
+            )
+        }
+    }
+
+    fun openExternalUrl(rawUrl: String) {
+        val safeUrl = SafeUrlValidator.sanitizeExternalUrl(rawUrl)
+        if (safeUrl == null) {
+            showBanner("Blocked invalid external URL.")
+            return
+        }
+        runCatching {
+            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(safeUrl)).apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            getApplication<Application>().startActivity(intent)
+        }.onFailure {
+            showBanner("No browser app found to open link.")
+        }
     }
 
     fun showBanner(message: String) {

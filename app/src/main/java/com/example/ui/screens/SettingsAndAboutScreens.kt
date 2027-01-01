@@ -515,7 +515,7 @@ fun SettingsScreen(
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Text(
-                                    text = "ZENQ STORE is architected with a local-first design. We do not track, collect, or upload your personal data, search history, or installed application telemetry. All catalogue queries, updates, and APK downloads communicate directly via secure GitHub Releases API and official open-source endpoints without third-party analytics or trackers.",
+                                    text = "ZENQ STORE keeps favourites, Orbit repos, download history, and preferences locally in Room and DataStore with no ad or analytics trackers. Firebase App Check runs on launch to protect the optional AI Discovery Assistant, which sends prompts and loaded catalogue metadata to Firebase AI only when you use it. Marketplace links open official external websites in your browser.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -704,7 +704,7 @@ fun AboutScreen(
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Your Privacy Matters", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                         Text(
-                            "ZENQ STORE is designed with privacy and security at its core. We do not track, collect, or share your personal data, app usage habits, or search history. All APK downloads, updates, and catalogue checks communicate directly with secure GitHub infrastructure without third-party trackers.",
+                            "ZENQ STORE bundles no advertising or behavioral analytics SDKs. Favourites, search history, and settings stay local. Firebase App Check initializes at launch to protect the optional AI Discovery Assistant (which contacts Firebase AI only when you send a prompt). Catalogue sync, updates, and APK downloads use public forge endpoints; external marketplaces open directly in your browser.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -767,6 +767,12 @@ fun AboutScreen(
                         }
                     }
                 }
+            }
+            item {
+                com.example.ui.components.CreatorBrandingCard(
+                    prefixText = "Made with love",
+                    suffixText = "",
+                )
             }
             item { Spacer(Modifier.height(48.dp)) }
         }

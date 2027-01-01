@@ -68,6 +68,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.store.SourceStatus
+import com.example.core.store.UnifiedListing
+import com.example.core.store.UnifiedSearchScope
+import com.example.core.store.UnifiedSearchSnapshot
 import com.example.data.orion.OrionCatalogProcessor
 import com.example.domain.ForgeType
 import com.example.domain.InstalledAppInfo
@@ -105,6 +109,10 @@ fun SearchScreen(
     onOpenApp: (StoreApp) -> Unit,
     showBackButton: Boolean = false,
     onBack: () -> Unit = {},
+    unifiedSearchScope: UnifiedSearchScope = UnifiedSearchScope.ALL,
+    unifiedSearchSnapshot: UnifiedSearchSnapshot? = null,
+    onSelectSearchScope: (UnifiedSearchScope) -> Unit = {},
+    onOpenExternalUrl: (String) -> Unit = {},
 ) {
     val focusManager = LocalFocusManager.current
     val forges = listOf<ForgeType?>(null, ForgeType.GITHUB, ForgeType.GITLAB, ForgeType.CODEBERG)
@@ -209,6 +217,25 @@ fun SearchScreen(
                                 focusedIndicatorColor = Color.Transparent,
                                 unfocusedIndicatorColor = Color.Transparent,
                             ),
+                        )
+                    }
+                }
+            }
+
+            // 1b. Unified Search storefront scope pills (All / Community Hub / App Marketplace)
+            item(key = "unified_search_scope_bar") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.testTag("search_scope_row"),
+                ) {
+                    items(UnifiedSearchScope.entries, key = { it.name }) { scope ->
+                        ZenqGlassFilterPill(
+                            label = scope.label,
+                            selected = unifiedSearchScope == scope,
+                            onClick = { onSelectSearchScope(scope) },
+                            modifier = Modifier.testTag("search_scope_${scope.name.lowercase()}"),
                         )
                     }
                 }
@@ -517,86 +544,79 @@ fun SearchScreen(
                 }
             }
 
-            // 5. Search Results (now commanding ~85% of viewport!)
-            if (searchResults.isEmpty) {
-                item(key = "empty_search_state") {
-                    EmptyOrErrorState(
-                        icon = Icons.Rounded.Search,
-                        title = "No matching apps",
-                        message = "Try broadening your query or switching the collection filter.",
-                        actionLabel = "Clear Filters",
-                        onAction = {
-                            onQueryChange("")
-                            onSelectCategory("All")
-                            onSelectCollection(StoreCollectionFilter.ALL)
-                            onSelectForge(null)
-                        },
-                    )
-                }
-            } else {
-                if (searchResults.primary.isNotEmpty()) {
-                    itemsIndexed(searchResults.primary, key = { _, it -> "pri_${it.id}" }) { idx, app ->
-                        val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
-                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                            AppListCard(
-                                app = app,
-                                isInstalled = inst != null,
-                                installedVersion = inst?.versionName,
-                                showSourceBadge = showSourceBadges,
-                                entranceIndex = idx,
-                                onClick = {
-                                    if (query.isNotBlank()) onSubmitQuery(query)
-                                    onOpenApp(app)
-                                },
-                            )
-                        }
-                    }
-                } else if (query.isNotBlank()) {
-                    item(key = "desc_mention_notice") {
-                        Text(
-                            text = "No direct title/package matches for \"$query\". Showing description mentions below:",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                        )
-                    }
-                }
+            // 5. Search Results (grouped by storefront while preserving original source identity)
+            val showCommunitySection = unifiedSearchScope != UnifiedSearchScope.APP_MARKETPLACE
+            val showMarketplaceSection = unifiedSearchScope != UnifiedSearchScope.COMMUNITY_HUB
+            val marketplaceItems = if (showMarketplaceSection) {
+                unifiedSearchSnapshot?.marketplaceResults.orEmpty()
+            } else emptyList()
+            val remoteCommunityItems = if (showCommunitySection) {
+                unifiedSearchSnapshot?.communityResults
+                    ?.filter { it.communityApp == null }.orEmpty()
+            } else emptyList()
+            val degradedStatuses = unifiedSearchSnapshot?.sourceStatuses
+                ?.filter {
+                    it.status == SourceStatus.RATE_LIMITED ||
+                        it.status == SourceStatus.OFFLINE ||
+                        it.status == SourceStatus.DEGRADED
+                }.orEmpty()
 
-                if (searchResults.mentionedInDescription.isNotEmpty()) {
-                    val forceOpen = searchResults.primary.isEmpty() || expandDescMatches
-                    item(key = "desc_mentions_header") {
-                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+            if (degradedStatuses.isNotEmpty() && query.trim().length >= 3) {
+                item(key = "source_status_warnings") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(degradedStatuses, key = { "status_${it.source.id}" }) { status ->
                             Surface(
-                                onClick = { expandDescMatches = !expandDescMatches },
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 6.dp)
-                                    .testTag("desc_mentions_toggle"),
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = "Mentioned in description (${searchResults.mentionedInDescription.size})",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Icon(
-                                        imageVector = if (forceOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                        contentDescription = if (forceOpen) "Collapse" else "Expand",
-                                    )
-                                }
+                                Text(
+                                    text = "${status.source.name}: ${status.status.label}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
                             }
                         }
                     }
-                    if (forceOpen) {
-                        items(searchResults.mentionedInDescription, key = { "desc_${it.id}" }) { app ->
+                }
+            }
+
+            if (showCommunitySection) {
+                if (unifiedSearchScope == UnifiedSearchScope.ALL && query.isNotBlank() &&
+                    (searchResults.primary.isNotEmpty() || remoteCommunityItems.isNotEmpty())
+                ) {
+                    item(key = "community_group_header") {
+                        Text(
+                            text = "Community Hub",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+                if (searchResults.isEmpty && remoteCommunityItems.isEmpty() && marketplaceItems.isEmpty()) {
+                    item(key = "empty_search_state") {
+                        EmptyOrErrorState(
+                            icon = Icons.Rounded.Search,
+                            title = "No matching apps",
+                            message = "Try broadening your query or switching the collection filter.",
+                            actionLabel = "Clear Filters",
+                            onAction = {
+                                onQueryChange("")
+                                onSelectCategory("All")
+                                onSelectCollection(StoreCollectionFilter.ALL)
+                                onSelectForge(null)
+                                onSelectSearchScope(UnifiedSearchScope.ALL)
+                            },
+                        )
+                    }
+                } else {
+                    if (searchResults.primary.isNotEmpty()) {
+                        itemsIndexed(searchResults.primary, key = { _, it -> "pri_${it.id}" }) { idx, app ->
                             val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
                             Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                                 AppListCard(
@@ -604,6 +624,7 @@ fun SearchScreen(
                                     isInstalled = inst != null,
                                     installedVersion = inst?.versionName,
                                     showSourceBadge = showSourceBadges,
+                                    entranceIndex = idx,
                                     onClick = {
                                         if (query.isNotBlank()) onSubmitQuery(query)
                                         onOpenApp(app)
@@ -611,7 +632,119 @@ fun SearchScreen(
                                 )
                             }
                         }
+                    } else if (query.isNotBlank() && searchResults.mentionedInDescription.isNotEmpty()) {
+                        item(key = "desc_mention_notice") {
+                            Text(
+                                text = "No direct title/package matches for \"$query\". Showing description mentions below:",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            )
+                        }
                     }
+
+                    if (remoteCommunityItems.isNotEmpty()) {
+                        item(key = "remote_community_header") {
+                            Text(
+                                text = "More from GitHub, Codeberg & Orbit (${remoteCommunityItems.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            )
+                        }
+                        items(remoteCommunityItems, key = { "rem_${it.stableId}" }) { listing ->
+                            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                UnifiedExternalListingCard(
+                                    listing = listing,
+                                    onOpenExternalUrl = onOpenExternalUrl,
+                                )
+                            }
+                        }
+                    }
+
+                    if (searchResults.mentionedInDescription.isNotEmpty()) {
+                        val forceOpen = searchResults.primary.isEmpty() || expandDescMatches
+                        item(key = "desc_mentions_header") {
+                            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                Surface(
+                                    onClick = { expandDescMatches = !expandDescMatches },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp)
+                                        .testTag("desc_mentions_toggle"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = "Mentioned in description (${searchResults.mentionedInDescription.size})",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Icon(
+                                            imageVector = if (forceOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = if (forceOpen) "Collapse" else "Expand",
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (forceOpen) {
+                            items(searchResults.mentionedInDescription, key = { "desc_${it.id}" }) { app ->
+                                val inst = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
+                                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                    AppListCard(
+                                        app = app,
+                                        isInstalled = inst != null,
+                                        installedVersion = inst?.versionName,
+                                        showSourceBadge = showSourceBadges,
+                                        onClick = {
+                                            if (query.isNotBlank()) onSubmitQuery(query)
+                                            onOpenApp(app)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (showMarketplaceSection && marketplaceItems.isNotEmpty() &&
+                (query.trim().length >= 2 || unifiedSearchScope == UnifiedSearchScope.APP_MARKETPLACE)
+            ) {
+                item(key = "marketplace_group_header") {
+                    Text(
+                        text = "App Marketplace (External Handoffs & Official Sites)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
+                items(marketplaceItems, key = { "mkt_${it.stableId}" }) { listing ->
+                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        UnifiedExternalListingCard(
+                            listing = listing,
+                            onOpenExternalUrl = onOpenExternalUrl,
+                        )
+                    }
+                }
+            } else if (unifiedSearchScope == UnifiedSearchScope.APP_MARKETPLACE && marketplaceItems.isEmpty()) {
+                item(key = "empty_marketplace_search") {
+                    EmptyOrErrorState(
+                        icon = Icons.Rounded.Search,
+                        title = "Search App Marketplace",
+                        message = "Type at least 2 characters to build official APKMirror, APKPure, Uptodown, and developer site links.",
+                        actionLabel = "Show All Stores",
+                        onAction = { onSelectSearchScope(UnifiedSearchScope.ALL) },
+                    )
                 }
             }
         }
@@ -634,5 +767,58 @@ fun SearchScreen(
             },
             onDismiss = { showSortFilterDialog = false },
         )
+    }
+}
+
+@Composable
+private fun UnifiedExternalListingCard(
+    listing: UnifiedListing,
+    onOpenExternalUrl: (String) -> Unit,
+) {
+    Surface(
+        onClick = { if (listing.webUrl.isNotBlank()) onOpenExternalUrl(listing.webUrl) },
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("unified_listing_${listing.sourceId}"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = listing.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${listing.displayOrigin} • ${listing.capabilityNote.ifBlank { if (listing.externalHandoffOnly) "Web Handoff Only" else "Remote Result" }}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (listing.description.isNotBlank()) {
+                    Text(
+                        text = listing.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            TextButton(
+                onClick = { if (listing.webUrl.isNotBlank()) onOpenExternalUrl(listing.webUrl) },
+            ) {
+                Text("Open")
+            }
+        }
     }
 }

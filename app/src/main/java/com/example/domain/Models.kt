@@ -122,6 +122,7 @@ sealed interface ZenqRoute {
     data object Bundles : ZenqRoute
     data object Privacy : ZenqRoute
     data object About : ZenqRoute
+    data object Marketplace : ZenqRoute
 }
 
 enum class StorePlatform(val label: String) {
@@ -271,6 +272,9 @@ data class DownloadTask(
     val errorMessage: String? = null,
     val iconUrl: String = "",
     val timestamp: Long = System.currentTimeMillis(),
+    val storeId: String = "COMMUNITY_HUB",
+    val sourceId: String = "community_orion_data",
+    val releaseKey: String = "",
 ) {
     val progress: Float
         get() = if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
