@@ -25,7 +25,6 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Storefront
-import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -214,7 +213,7 @@ fun MarketplaceScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Verified Official Developer Sites",
+                        text = "Official Developer Sites",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -353,11 +352,7 @@ private fun MarketplaceConnectorCard(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = if (descriptor.id == StoreSourceIds.OFFICIAL_DEVELOPER) {
-                                Icons.Rounded.Verified
-                            } else {
-                                Icons.Rounded.Public
-                            },
+                            imageVector = Icons.Rounded.Public,
                             contentDescription = null,
                             tint = badgeColor,
                             modifier = Modifier.size(20.dp),

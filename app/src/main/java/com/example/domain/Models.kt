@@ -18,9 +18,23 @@ enum class AnimationMode(val label: String, val subtitle: String) {
 
 @Immutable
 data class HomeDiscoverySections(
+    val trendingNow: List<StoreApp> = emptyList(),
+    val mostDownloaded: List<StoreApp> = emptyList(),
+    val popularApps: List<StoreApp> = emptyList(),
+    val newAndRising: List<StoreApp> = emptyList(),
+    val recentlyUpdated: List<StoreApp> = emptyList(),
+    val newlyAdded: List<StoreApp> = emptyList(),
+    val recommendedApps: List<StoreApp> = emptyList(),
+    val productivity: List<StoreApp> = emptyList(),
+    val entertainment: List<StoreApp> = emptyList(),
+    val communication: List<StoreApp> = emptyList(),
+    val photography: List<StoreApp> = emptyList(),
+    val toolsAndUtilities: List<StoreApp> = emptyList(),
+    val securityAndPrivacy: List<StoreApp> = emptyList(),
+    val customization: List<StoreApp> = emptyList(),
+    val openSourceDiscoveries: List<StoreApp> = emptyList(),
     val spotlight: List<StoreApp> = emptyList(),
     val categoryCounts: List<Pair<String, Int>> = emptyList(),
-    val mostDownloaded: List<StoreApp> = emptyList(),
     val mostStarred: List<StoreApp> = emptyList(),
     val resolvedBundles: List<Pair<CuratedBundle, List<StoreApp>>> = emptyList(),
     val newArrivals: List<StoreApp> = emptyList(),
@@ -100,11 +114,13 @@ enum class ForgeType(val label: String) {
 
 enum class StoreFilterMode(val label: String) {
     ALL("All Sources"),
+    TRENDING("Trending"),
+    POPULAR("Popular"),
+    NEW("New"),
+    RECENTLY_UPDATED("Recently Updated"),
+    OPEN_SOURCE("Open Source"),
     GENUINE("Genuine"),
     COMMUNITY("Community"),
-    RECENTLY_UPDATED("Recently Updated"),
-    TRENDING("Trending"),
-    OPEN_SOURCE("Open Source"),
 }
 
 enum class AppTab(val label: String) {
@@ -233,6 +249,12 @@ data class StoreApp(
     val isNonFree: Boolean = false,
     val tags: List<String> = emptyList(),
     val aliases: List<String> = emptyList(),
+    val lastUpdatedMs: Long = 0L,
+    val addedAtMs: Long = 0L,
+    val releaseDate: String = "",
+    val supportedAndroidVersion: String = "",
+    val supportedArchitectures: List<String> = emptyList(),
+    val changelog: String = "",
 ) {
     val availableForges: List<ForgeType>
         get() = buildList {

@@ -18,6 +18,7 @@ import com.example.data.catalogue.CatalogueRefreshWorker
 import com.example.data.catalogue.CatalogueSortMode
 import com.example.data.catalogue.MarketplaceCatalogueState
 import com.example.data.catalogue.ModCollectionFilter
+import com.example.data.catalogue.TrendingDiscoveryEngine
 import com.example.data.download.DownloadSourceVerification
 import com.example.data.updates.MarketplaceUpdateState
 import com.example.data.ai.AiChatMessage
@@ -491,18 +492,25 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
             StoreFilterMode.GENUINE -> genuineState.apps.map { it.toStoreAppProjection() }
             StoreFilterMode.COMMUNITY -> mergedApps.filter { it.sourceOrigin == "Orion-Data" }
             StoreFilterMode.RECENTLY_UPDATED -> mergedApps.sortedWith(
-                compareByDescending<StoreApp> { genuineLastUpdatedById[it.id] ?: 0L }
+                compareByDescending<StoreApp> { genuineLastUpdatedById[it.id] ?: it.lastUpdatedMs }
                     .thenByDescending { it.isNew }
             )
             StoreFilterMode.TRENDING -> mergedApps.sortedByDescending {
                 (it.stars ?: 0).toLong() * 10L + (it.downloadCount ?: 0L)
             }
+            StoreFilterMode.POPULAR -> mergedApps.filter { (it.stars ?: 0) > 0 || (it.downloadCount ?: 0L) > 0L }
+                .sortedByDescending { (it.stars ?: 0).toLong() * 10L + (it.downloadCount ?: 0L) }
+                .ifEmpty { mergedApps.sortedByDescending { it.stars ?: 0 } }
+            StoreFilterMode.NEW -> mergedApps.filter { it.isNew || it.addedAtMs > 0L }
+                .sortedByDescending { it.addedAtMs }
             StoreFilterMode.OPEN_SOURCE -> mergedApps.filter { !it.isNonFree }
         }
 
         val effectiveSort = when {
             filterMode == StoreFilterMode.RECENTLY_UPDATED && sort == SortOption.RELEVANCE -> SortOption.NEWEST
             filterMode == StoreFilterMode.TRENDING && sort == SortOption.RELEVANCE -> SortOption.MOST_STARRED
+            filterMode == StoreFilterMode.POPULAR && sort == SortOption.RELEVANCE -> SortOption.MOST_STARRED
+            filterMode == StoreFilterMode.NEW && sort == SortOption.RELEVANCE -> SortOption.NEWEST
             sort == SortOption.INSTALLED_FIRST -> SortOption.RELEVANCE
             else -> sort
         }
@@ -524,64 +532,14 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         } else result
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    // Precomputed discovery sections for HomeScreen (merges Community Hub + Genuine cleanly)
+    // Precomputed discovery sections for HomeScreen (merges Community Hub + Genuine cleanly via TrendingDiscoveryEngine)
     val homeSections: StateFlow<HomeDiscoverySections> = combine(
         mergedStoreApps,
         _storeConfig,
         _selectedPlatform,
     ) { storeApps, config, platform ->
         if (storeApps.isEmpty()) return@combine HomeDiscoverySections()
-        val platformApps = storeApps.filter { OrionCatalogProcessor.matchesPlatform(it, platform) }
-        val byId = platformApps.associateBy { it.id }
-
-        val spotlight = config.curatedSpotlightIds.mapNotNull { byId[it] }
-            .ifEmpty {
-                val flagged = platformApps.filter { it.featured }
-                if (flagged.size >= 4) flagged
-                else OrionCatalogProcessor.shuffle(platformApps, OrionCatalogProcessor.dailySeed()).take(10)
-            }
-            .take(10)
-
-        val counts = platformApps.groupingBy { OrionCatalogProcessor.canonicalCategory(it.category) }.eachCount()
-        val orderedCats = listOf(
-            "Media", "Music", "Utility", "Productivity", "Privacy",
-            "Customization", "Browsers", "Social", "Reading", "Development",
-            "Games", "Anime", "Education", "Health",
-        ).mapNotNull { cat ->
-            val count = counts[cat] ?: 0
-            if (count > 0) cat to count else null
-        }
-
-        val mostDownloaded = platformApps
-            .filter { (it.downloadCount ?: 0L) > 0L }
-            .sortedByDescending { it.downloadCount }
-        val mostStarred = platformApps
-            .filter { (it.stars ?: 0) > 0 }
-            .sortedByDescending { it.stars }
-        val resolvedBundles = config.recommendedBundles.mapNotNull { b ->
-            val bundleApps = b.appIds.mapNotNull { byId[it] }
-            if (bundleApps.size >= 2) b to bundleApps else null
-        }
-        val newArrivals = platformApps.filter { it.isNew }.ifEmpty { platformApps.asReversed() }.take(10)
-        val topIds = mostStarred.take(12).map { it.id }.toSet()
-        val hiddenGems = mostStarred.asReversed().filter { it.id !in topIds }.take(10)
-        val groupedByCat = platformApps.groupBy { OrionCatalogProcessor.canonicalCategory(it.category) }
-        val topByCategory = orderedCats.mapNotNull { (cat, _) ->
-            val list = groupedByCat[cat].orEmpty()
-            if (list.size < 4) null
-            else cat to list.sortedByDescending { (it.stars ?: 0).toLong() * 10L + (it.downloadCount ?: 0L) }.take(10)
-        }.take(8)
-
-        HomeDiscoverySections(
-            spotlight = spotlight,
-            categoryCounts = orderedCats,
-            mostDownloaded = if (mostDownloaded.size >= 6) mostDownloaded.take(10) else emptyList(),
-            mostStarred = if (mostStarred.size >= 6) mostStarred.take(10) else emptyList(),
-            resolvedBundles = resolvedBundles,
-            newArrivals = newArrivals,
-            hiddenGems = if (hiddenGems.size >= 6) hiddenGems else emptyList(),
-            topByCategory = topByCategory,
-        )
+        TrendingDiscoveryEngine.buildHomeSections(storeApps, config, platform)
     }.distinctUntilChanged().flowOn(Dispatchers.Default).stateIn(
         viewModelScope,
         SharingStarted.Eagerly,
@@ -1466,6 +1424,13 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                 .onSuccess { _storeConfig.value = it }
         }
         refreshGenuineCatalogue(force = true)
+        viewModelScope.launch {
+            val main = allApps.value.filter { it.sourceOrigin == "Orion-Data" }
+            if (main.isNotEmpty()) {
+                container.marketplaceCatalogueRepository.refreshModdedFromCommunity(main)
+            }
+            container.marketplaceCatalogueRepository.monitorModdedReleases(container.forgeResolver, force = false)
+        }
     }
 
     fun refreshShizukuCatalogue() {
@@ -2287,6 +2252,11 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                 sourceId.takeIf { it.isNotBlank() },
                 if (license.isNotBlank()) "open-source" else null,
             ),
+            lastUpdatedMs = lastUpdatedMs,
+            addedAtMs = addedAtMs,
+            changelog = changelog,
+            supportedAndroidVersion = if (minSdkVersion > 0) "Android $minSdkVersion+" else "",
+            supportedArchitectures = supportedAbis,
         )
     }
 

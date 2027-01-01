@@ -24,7 +24,8 @@ class CatalogueRefreshWorker(
     override suspend fun doWork(): Result {
         val container = AppContainer.getInstance(applicationContext)
         return try {
-            val state = container.marketplaceCatalogueRepository.loadGenuineApps(force = true)
+            val state = container.marketplaceCatalogueRepository.loadGenuineApps(force = false)
+            container.marketplaceCatalogueRepository.monitorModdedReleases(container.forgeResolver, force = false)
             if (state.apps.isEmpty() && state.isOffline) {
                 Result.retry()
             } else {

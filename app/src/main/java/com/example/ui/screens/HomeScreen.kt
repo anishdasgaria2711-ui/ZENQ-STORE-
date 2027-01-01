@@ -68,8 +68,13 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.FilterListOff
+import androidx.compose.material.icons.rounded.NewReleases
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.CircularProgressIndicator
@@ -442,6 +447,7 @@ fun HomeScreen(
             }
 
             // 2. Single Compact Sliding Liquid Glass Filter Strip (Platform + Collections + Sort + Categories)
+            // 2. Single Compact Sliding Liquid Glass Filter Strip
             item(key = "home_compact_filter_strip") {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -449,12 +455,148 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.testTag("platform_tabs"),
                 ) {
-                    // Source / Feed Dropdown Pill
-                    item(key = "home_pill_store_filter") {
+                    // 1. All chip
+                    item(key = "home_chip_all") {
+                        val isAllSelected = storeFilterMode == StoreFilterMode.ALL &&
+                            selectedCategory == "All" &&
+                            activeDrillSection == null
+                        ZenqGlassFilterPill(
+                            label = "All",
+                            selected = isAllSelected,
+                            onClick = {
+                                activeDrillSection = null
+                                onSelectStoreFilterMode(StoreFilterMode.ALL)
+                                onSelectCategory("All")
+                                coroutineScope.launch { listState.scrollToItem(0) }
+                            },
+                            leadingIcon = Icons.Rounded.Home,
+                            modifier = Modifier.testTag("store_filter_chip_all"),
+                        )
+                    }
+
+                    // 2. Trending chip
+                    item(key = "home_chip_trending") {
+                        val isTrending = storeFilterMode == StoreFilterMode.TRENDING
+                        ZenqGlassFilterPill(
+                            label = "Trending",
+                            selected = isTrending,
+                            onClick = {
+                                activeDrillSection = null
+                                onSelectStoreFilterMode(if (isTrending) StoreFilterMode.ALL else StoreFilterMode.TRENDING)
+                                coroutineScope.launch { listState.scrollToItem(0) }
+                            },
+                            leadingIcon = Icons.Rounded.TrendingUp,
+                            modifier = Modifier.testTag("store_filter_chip_trending"),
+                        )
+                    }
+
+                    // 3. Popular chip
+                    item(key = "home_chip_popular") {
+                        val isPopular = storeFilterMode == StoreFilterMode.POPULAR
+                        ZenqGlassFilterPill(
+                            label = "Popular",
+                            selected = isPopular,
+                            onClick = {
+                                activeDrillSection = null
+                                onSelectStoreFilterMode(if (isPopular) StoreFilterMode.ALL else StoreFilterMode.POPULAR)
+                                coroutineScope.launch { listState.scrollToItem(0) }
+                            },
+                            leadingIcon = Icons.Rounded.Star,
+                            modifier = Modifier.testTag("store_filter_chip_popular"),
+                        )
+                    }
+
+                    // 4. New chip
+                    item(key = "home_chip_new") {
+                        val isNew = storeFilterMode == StoreFilterMode.NEW
+                        ZenqGlassFilterPill(
+                            label = "New",
+                            selected = isNew,
+                            onClick = {
+                                activeDrillSection = null
+                                onSelectStoreFilterMode(if (isNew) StoreFilterMode.ALL else StoreFilterMode.NEW)
+                                coroutineScope.launch { listState.scrollToItem(0) }
+                            },
+                            leadingIcon = Icons.Rounded.NewReleases,
+                            modifier = Modifier.testTag("store_filter_chip_new"),
+                        )
+                    }
+
+                    // 5. Recently Updated chip
+                    item(key = "home_chip_recent") {
+                        val isRecent = storeFilterMode == StoreFilterMode.RECENTLY_UPDATED
+                        ZenqGlassFilterPill(
+                            label = "Recently Updated",
+                            selected = isRecent,
+                            onClick = {
+                                activeDrillSection = null
+                                onSelectStoreFilterMode(if (isRecent) StoreFilterMode.ALL else StoreFilterMode.RECENTLY_UPDATED)
+                                coroutineScope.launch { listState.scrollToItem(0) }
+                            },
+                            leadingIcon = Icons.Rounded.Update,
+                            modifier = Modifier.testTag("store_filter_chip_recent"),
+                        )
+                    }
+
+                    // 6. Categories Dropdown chip
+                    item(key = "home_pill_categories") {
+                        val isCategoryActive = selectedCategory != "All"
+                        var showCategoriesMenu by remember { mutableStateOf(false) }
                         Box {
                             ZenqGlassFilterPill(
-                                label = storeFilterMode.label,
-                                selected = storeFilterMode != StoreFilterMode.ALL,
+                                label = if (isCategoryActive) selectedCategory else "Categories",
+                                selected = isCategoryActive,
+                                onClick = { showCategoriesMenu = true },
+                                trailingIcon = Icons.Rounded.ArrowDropDown,
+                                modifier = Modifier.testTag("store_filter_chip_categories"),
+                            )
+                            DropdownMenu(
+                                expanded = showCategoriesMenu,
+                                onDismissRequest = { showCategoriesMenu = false },
+                            ) {
+                                categories.forEach { cat ->
+                                    val isSelected = selectedCategory == cat
+                                    DropdownMenuItem(
+                                        text = { Text(cat) },
+                                        leadingIcon = if (isSelected) {
+                                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                        } else null,
+                                        onClick = {
+                                            activeDrillSection = null
+                                            onSelectCategory(cat)
+                                            showCategoriesMenu = false
+                                            coroutineScope.launch { listState.scrollToItem(0) }
+                                        },
+                                        modifier = Modifier.testTag("category_chip_$cat"),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 7. Open Source chip
+                    item(key = "home_chip_open_source") {
+                        val isOss = storeFilterMode == StoreFilterMode.OPEN_SOURCE
+                        ZenqGlassFilterPill(
+                            label = "Open Source",
+                            selected = isOss,
+                            onClick = {
+                                activeDrillSection = null
+                                onSelectStoreFilterMode(if (isOss) StoreFilterMode.ALL else StoreFilterMode.OPEN_SOURCE)
+                                coroutineScope.launch { listState.scrollToItem(0) }
+                            },
+                            leadingIcon = Icons.Rounded.Code,
+                            modifier = Modifier.testTag("store_filter_chip_open_source"),
+                        )
+                    }
+
+                    // 8. Sources Dropdown chip (preserves store_filter_mode_dropdown testTag for backwards compatibility!)
+                    item(key = "home_pill_store_filter") {
+                        val isSourceFilter = storeFilterMode == StoreFilterMode.GENUINE || storeFilterMode == StoreFilterMode.COMMUNITY
+                        Box {
+                            ZenqGlassFilterPill(
+                                label = if (storeFilterMode == StoreFilterMode.GENUINE) "Genuine" else if (storeFilterMode == StoreFilterMode.COMMUNITY) "Community" else "Sources",
+                                selected = isSourceFilter,
                                 onClick = { showStoreFilterMenu = true },
                                 leadingIcon = Icons.Rounded.FilterList,
                                 trailingIcon = Icons.Rounded.ArrowDropDown,
@@ -485,39 +627,7 @@ fun HomeScreen(
                         }
                     }
 
-                    // Platform Dropdown Pill
-                    item(key = "home_pill_platform") {
-                        Box {
-                            ZenqGlassFilterPill(
-                                label = selectedPlatform.label,
-                                selected = selectedPlatform != StorePlatform.ANDROID,
-                                onClick = { showPlatformMenu = true },
-                                trailingIcon = Icons.Rounded.ArrowDropDown,
-                                modifier = Modifier.testTag("platform_tab_${selectedPlatform.name.lowercase()}"),
-                            )
-                            DropdownMenu(
-                                expanded = showPlatformMenu,
-                                onDismissRequest = { showPlatformMenu = false },
-                            ) {
-                                StorePlatform.entries.forEach { platform ->
-                                    DropdownMenuItem(
-                                        text = { Text(platform.label) },
-                                        leadingIcon = {
-                                            if (selectedPlatform == platform) {
-                                                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            }
-                                        },
-                                        onClick = {
-                                            onSelectPlatform(platform)
-                                            showPlatformMenu = false
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Collections Dropdown Pill
+                    // 9. Collections Dropdown Pill
                     item(key = "home_pill_collections") {
                         Box(modifier = Modifier.testTag("home_collections_row")) {
                             ZenqGlassFilterPill(
@@ -545,7 +655,7 @@ fun HomeScreen(
                         }
                     }
 
-                    // Sort Dropdown Pill
+                    // 10. Sort Dropdown Pill
                     item(key = "home_pill_sort") {
                         Box {
                             ZenqGlassFilterPill(
@@ -577,27 +687,25 @@ fun HomeScreen(
                         }
                     }
 
-                    // Category Pills ("All" Home pill + dynamic categories)
-                    items(categories, key = { "cat_pill_$it" }) { cat ->
-                        ZenqGlassFilterPill(
-                            label = cat,
-                            selected = selectedCategory == cat && activeDrillSection == null,
-                            onClick = {
-                                activeDrillSection = null
-                                onSelectCategory(cat)
-                                coroutineScope.launch { listState.scrollToItem(0) }
-                            },
-                            leadingIcon = if (cat == "All") Icons.Rounded.Home else null,
-                            modifier = Modifier.testTag("category_chip_$cat"),
-                        )
+                    // 11. Reset Filter Pill
+                    if (isDrillDown || sortOption != SortOption.RELEVANCE) {
+                        item(key = "home_pill_reset") {
+                            ZenqGlassFilterPill(
+                                label = "Reset",
+                                selected = false,
+                                onClick = exitDrillDown,
+                                leadingIcon = Icons.Rounded.FilterListOff,
+                                modifier = Modifier.testTag("store_filter_chip_reset"),
+                            )
+                        }
                     }
                 }
             }
 
             // 3. Discovery Mode Sections (when catalogue loaded & no category/section drill-down active)
             if (storeState is LoadState.Success && !isDrillDown) {
-                // 3a. Hero Spotlight HorizontalPager with Tilted Screenshot Preview & Capsule Dot Indicator
-                val heroApps = homeSections.spotlight.ifEmpty { homeSections.mostStarred.take(5) }
+                // 3a. Trending Now / Hero Spotlight (1)
+                val heroApps = homeSections.trendingNow.ifEmpty { homeSections.spotlight }.ifEmpty { homeSections.mostStarred.take(5) }
                 if (heroApps.isNotEmpty()) {
                     item(key = "sec_hero_pager") {
                         HeroSpotlightPager(
@@ -609,11 +717,144 @@ fun HomeScreen(
                     }
                 }
 
-                // 3b. "Recommended For You" Soft Pastel Carousel
-                if (recommendedApps.isNotEmpty()) {
+                // 3b. Most Downloaded (2) — ONLY displayed when verified download statistics exist!
+                if (homeSections.mostDownloaded.isNotEmpty()) {
+                    item(key = "sec_most_downloaded_hdr") {
+                        ZenqGlassSectionHeader(
+                            title = "Most Downloaded",
+                            subtitle = "Top open-source applications with verified download statistics",
+                            actionIcon = Icons.AutoMirrored.Rounded.ArrowForward,
+                            onActionClick = {
+                                openDrillSection(HomeDrillSection.MOST_POPULAR, SortOption.MOST_DOWNLOADED)
+                            },
+                        )
+                    }
+                    item(key = "sec_most_downloaded_pager") {
+                        RankedAppColumnsPager(
+                            apps = homeSections.mostDownloaded.take(12),
+                            installedByPackage = installedByPackage,
+                            availableUpdates = availableUpdates,
+                            downloads = downloads,
+                            resolvingAppIds = resolvingAppIds,
+                            quickDownloadErrors = quickDownloadErrors,
+                            onOpenApp = onOpenApp,
+                            onAppAction = onAppAction,
+                            modifier = Modifier.testTag("home_most_downloaded_row"),
+                        )
+                    }
+                }
+
+                // 3c. Popular Apps (3)
+                if (homeSections.popularApps.isNotEmpty()) {
+                    item(key = "sec_popular_hdr") {
+                        ZenqGlassSectionHeader(
+                            title = "Popular Apps",
+                            subtitle = "Community recognized applications with highest popularity metrics",
+                            actionIcon = Icons.AutoMirrored.Rounded.ArrowForward,
+                            onActionClick = {
+                                openDrillSection(HomeDrillSection.MOST_POPULAR, SortOption.MOST_STARRED)
+                            },
+                        )
+                    }
+                    item(key = "sec_popular_row") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            items(homeSections.popularApps, key = { "pop_${it.id}" }) { app ->
+                                ZenqAppSquareTile(
+                                    app = app,
+                                    isInstalled = app.packageName.isNotBlank() && installedByPackage.containsKey(app.packageName),
+                                    onClick = { onOpenApp(app) },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 3d. New & Rising (4)
+                if (homeSections.newAndRising.isNotEmpty()) {
+                    item(key = "sec_rising_hdr") {
+                        ZenqGlassSectionHeader(
+                            title = "New & Rising",
+                            subtitle = "Fast-growing open-source applications gaining momentum",
+                        )
+                    }
+                    item(key = "sec_rising_row") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            items(homeSections.newAndRising, key = { "rise_${it.id}" }) { app ->
+                                ZenqAppSquareTile(
+                                    app = app,
+                                    isInstalled = app.packageName.isNotBlank() && installedByPackage.containsKey(app.packageName),
+                                    onClick = { onOpenApp(app) },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 3e. Recently Updated (5)
+                if (homeSections.recentlyUpdated.isNotEmpty()) {
+                    item(key = "sec_recent_hdr") {
+                        ZenqGlassSectionHeader(
+                            title = "Recently Updated",
+                            subtitle = "Newest releases and software improvements",
+                        )
+                    }
+                    item(key = "sec_recent_row") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            items(homeSections.recentlyUpdated, key = { "recup_${it.id}" }) { app ->
+                                ZenqAppSquareTile(
+                                    app = app,
+                                    isInstalled = app.packageName.isNotBlank() && installedByPackage.containsKey(app.packageName),
+                                    onClick = { onOpenApp(app) },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 3f. Newly Added Apps (6)
+                if (homeSections.newlyAdded.isNotEmpty()) {
+                    item(key = "sec_new_hdr") {
+                        ZenqGlassSectionHeader(
+                            title = "Newly Added Apps",
+                            subtitle = "Recently indexed into the ZENQ STORE catalogue",
+                            actionIcon = Icons.AutoMirrored.Rounded.ArrowForward,
+                            onActionClick = {
+                                openDrillSection(HomeDrillSection.NEW_AND_UPDATED, SortOption.NEWEST)
+                            },
+                        )
+                    }
+                    item(key = "sec_new_row") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            items(homeSections.newlyAdded, key = { "newtile_${it.id}" }) { app ->
+                                ZenqAppSquareTile(
+                                    app = app,
+                                    isInstalled = app.packageName.isNotBlank() && installedByPackage.containsKey(app.packageName),
+                                    onClick = { onOpenApp(app) },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 3g. Recommended Applications (7)
+                val effectiveRecommended = homeSections.recommendedApps.ifEmpty { recommendedApps }
+                if (effectiveRecommended.isNotEmpty()) {
                     item(key = "sec_recommended_hdr") {
                         ZenqGlassSectionHeader(
-                            title = "Recommended For You",
+                            title = "Recommended Applications",
+                            subtitle = "Well-maintained essentials with verified direct downloads",
                             actionIcon = Icons.AutoMirrored.Rounded.ArrowForward,
                             onActionClick = {
                                 openDrillSection(HomeDrillSection.RECOMMENDED, SortOption.MOST_STARRED)
@@ -629,7 +870,7 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.testTag("home_recommended_row"),
                         ) {
-                            itemsIndexed(recommendedApps, key = { _, it -> "rec_${it.id}" }) { idx, app ->
+                            itemsIndexed(effectiveRecommended, key = { _, it -> "rec_${it.id}" }) { idx, app ->
                                 RecommendedPastelCard(
                                     app = app,
                                     isInstalled = app.packageName.isNotBlank() && installedByPackage.containsKey(app.packageName),
@@ -641,23 +882,60 @@ fun HomeScreen(
                     }
                 }
 
-                // 3c. "New & Updated" Horizontal Icon Tile Strip
-                if (homeSections.newArrivals.isNotEmpty()) {
-                    item(key = "sec_new_hdr") {
+                // 3h. Category Shelves (8-14): Productivity, Entertainment, Communication, Photography, Tools & Utilities, Security & Privacy, Customization
+                val catShelves = listOf(
+                    "Productivity" to homeSections.productivity,
+                    "Entertainment" to homeSections.entertainment,
+                    "Communication" to homeSections.communication,
+                    "Photography" to homeSections.photography,
+                    "Tools & Utilities" to homeSections.toolsAndUtilities,
+                    "Security & Privacy" to homeSections.securityAndPrivacy,
+                    "Customization" to homeSections.customization,
+                )
+                catShelves.forEach { (title, list) ->
+                    if (list.isNotEmpty()) {
+                        item(key = "sec_shelf_${title}") {
+                            ZenqGlassSectionHeader(
+                                title = title,
+                                actionIcon = Icons.AutoMirrored.Rounded.ArrowForward,
+                                onActionClick = {
+                                    activeDrillSection = null
+                                    onSelectCategory(title)
+                                    coroutineScope.launch { listState.scrollToItem(0) }
+                                },
+                            )
+                        }
+                        item(key = "sec_shelf_row_${title}") {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                items(list, key = { "shelf_${title}_${it.id}" }) { app ->
+                                    ZenqAppSquareTile(
+                                        app = app,
+                                        isInstalled = app.packageName.isNotBlank() && installedByPackage.containsKey(app.packageName),
+                                        onClick = { onOpenApp(app) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3i. Open Source Discoveries (15)
+                if (homeSections.openSourceDiscoveries.isNotEmpty()) {
+                    item(key = "sec_oss_hdr") {
                         ZenqGlassSectionHeader(
-                            title = "New & Updated",
-                            actionIcon = Icons.AutoMirrored.Rounded.ArrowForward,
-                            onActionClick = {
-                                openDrillSection(HomeDrillSection.NEW_AND_UPDATED, SortOption.NEWEST)
-                            },
+                            title = "Open Source Discoveries",
+                            subtitle = "Independent F-Droid, Codeberg & GitLab developer releases",
                         )
                     }
-                    item(key = "sec_new_row") {
+                    item(key = "sec_oss_row") {
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            items(homeSections.newArrivals, key = { "newtile_${it.id}" }) { app ->
+                            items(homeSections.openSourceDiscoveries, key = { "oss_${it.id}" }) { app ->
                                 ZenqAppSquareTile(
                                     app = app,
                                     isInstalled = app.packageName.isNotBlank() && installedByPackage.containsKey(app.packageName),
@@ -668,7 +946,7 @@ fun HomeScreen(
                     }
                 }
 
-                // 3d. "Browse by Category" Colorful Icon Tiles
+                // 3j. Browse by Category Cards
                 if (homeSections.categoryCounts.isNotEmpty()) {
                     item(key = "sec_bcat_hdr") {
                         ZenqGlassSectionHeader(
@@ -697,89 +975,7 @@ fun HomeScreen(
                     }
                 }
 
-                // 3e. "Top in <Category>" Horizontal Strips
-                homeSections.topByCategory.take(4).forEach { (categoryName, catApps) ->
-                    item(key = "sec_topcat_hdr_$categoryName") {
-                        ZenqGlassSectionHeader(
-                            title = "Top in $categoryName",
-                            actionIcon = Icons.AutoMirrored.Rounded.ArrowForward,
-                            onActionClick = {
-                                activeDrillSection = null
-                                onSelectCategory(categoryName)
-                                coroutineScope.launch { listState.scrollToItem(0) }
-                            },
-                        )
-                    }
-                    item(key = "sec_topcat_row_$categoryName") {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            items(catApps, key = { "topcat_${categoryName}_${it.id}" }) { app ->
-                                ZenqAppSquareTile(
-                                    app = app,
-                                    isInstalled = app.packageName.isNotBlank() && installedByPackage.containsKey(app.packageName),
-                                    onClick = { onOpenApp(app) },
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 3f. Numbered 1-2-3 Ranked Paged Carousel: "Most Popular"
-                if (homeSections.mostDownloaded.isNotEmpty()) {
-                    item(key = "sec_popular_hdr") {
-                        ZenqGlassSectionHeader(
-                            title = "Most Popular",
-                            subtitle = "Top downloaded open-source picks",
-                            actionIcon = Icons.AutoMirrored.Rounded.ArrowForward,
-                            onActionClick = {
-                                openDrillSection(HomeDrillSection.MOST_POPULAR, SortOption.MOST_DOWNLOADED)
-                            },
-                        )
-                    }
-                    item(key = "sec_popular_pager") {
-                        RankedAppColumnsPager(
-                            apps = homeSections.mostDownloaded.take(12),
-                            installedByPackage = installedByPackage,
-                            availableUpdates = availableUpdates,
-                            downloads = downloads,
-                            resolvingAppIds = resolvingAppIds,
-                            quickDownloadErrors = quickDownloadErrors,
-                            onOpenApp = onOpenApp,
-                            onAppAction = onAppAction,
-                            modifier = Modifier.testTag("home_most_downloaded_row"),
-                        )
-                    }
-                }
-
-                // 3g. Numbered 1-2-3 Ranked Paged Carousel: "Hidden Gems"
-                if (homeSections.hiddenGems.isNotEmpty()) {
-                    item(key = "sec_gems_hdr") {
-                        ZenqGlassSectionHeader(
-                            title = "Hidden Gems",
-                            subtitle = "Smaller starred projects worth discovering",
-                            actionIcon = Icons.AutoMirrored.Rounded.ArrowForward,
-                            onActionClick = {
-                                openDrillSection(HomeDrillSection.HIDDEN_GEMS, SortOption.RELEVANCE)
-                            },
-                        )
-                    }
-                    item(key = "sec_gems_pager") {
-                        RankedAppColumnsPager(
-                            apps = homeSections.hiddenGems.take(9),
-                            installedByPackage = installedByPackage,
-                            availableUpdates = availableUpdates,
-                            downloads = downloads,
-                            resolvingAppIds = resolvingAppIds,
-                            quickDownloadErrors = quickDownloadErrors,
-                            onOpenApp = onOpenApp,
-                            onAppAction = onAppAction,
-                        )
-                    }
-                }
-
-                // 3h. "Recommended App Bundles" 2x2 Collage Cards
+                // 3k. Curated Recommended App Bundles
                 if (homeSections.resolvedBundles.isNotEmpty()) {
                     item(key = "sec_bundles_hdr") {
                         ZenqGlassSectionHeader(
@@ -1222,7 +1418,7 @@ private fun HeroSpotlightPager(
                                     )
                                     if (isInstalled) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Verified,
+                                            imageVector = Icons.Rounded.CheckCircle,
                                             contentDescription = "Installed",
                                             tint = StatusSafe,
                                             modifier = Modifier.size(16.dp),
@@ -1410,7 +1606,7 @@ private fun RecommendedPastelCard(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Rounded.Verified,
+                                imageVector = Icons.Rounded.CheckCircle,
                                 contentDescription = "Installed",
                                 tint = Color.White,
                                 modifier = Modifier.size(13.dp),

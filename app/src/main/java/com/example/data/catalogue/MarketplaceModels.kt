@@ -39,13 +39,19 @@ enum class ModCollectionFilter(val label: String) {
 
 @Immutable
 data class MarketplaceDiscoverySections(
-    val featured: List<CatalogueApp> = emptyList(),
-    val popularOrTrending: List<CatalogueApp> = emptyList(),
+    val latestMods: List<CatalogueApp> = emptyList(),
+    val recentlyReleased: List<CatalogueApp> = emptyList(),
     val recentlyUpdated: List<CatalogueApp> = emptyList(),
-    val newlyAdded: List<CatalogueApp> = emptyList(),
-    val categoryPicks: List<Pair<String, List<CatalogueApp>>> = emptyList(),
+    val newPatchReleases: List<CatalogueApp> = emptyList(),
     val revancedPicks: List<CatalogueApp> = emptyList(),
     val morphePicks: List<CatalogueApp> = emptyList(),
+    val patchedApps: List<CatalogueApp> = emptyList(),
+    val communityReleases: List<CatalogueApp> = emptyList(),
+    val popularMods: List<CatalogueApp> = emptyList(),
+    val featured: List<CatalogueApp> = emptyList(),
+    val popularOrTrending: List<CatalogueApp> = emptyList(),
+    val newlyAdded: List<CatalogueApp> = emptyList(),
+    val categoryPicks: List<Pair<String, List<CatalogueApp>>> = emptyList(),
 )
 
 @Immutable

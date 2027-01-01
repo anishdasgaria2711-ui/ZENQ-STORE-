@@ -41,7 +41,7 @@ import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
@@ -561,7 +561,7 @@ fun AppListCard(
                                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Verified,
+                                        imageVector = Icons.Rounded.CheckCircle,
                                         contentDescription = "Installed",
                                         tint = StatusSafe,
                                         modifier = Modifier.size(12.dp),
@@ -1377,7 +1377,7 @@ fun ZenqAppSquareTile(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Rounded.Verified,
+                            imageVector = Icons.Rounded.CheckCircle,
                             contentDescription = "Installed",
                             tint = Color.White,
                             modifier = Modifier.size(12.dp),

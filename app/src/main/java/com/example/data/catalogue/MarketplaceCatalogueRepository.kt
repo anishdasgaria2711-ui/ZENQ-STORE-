@@ -4,8 +4,10 @@ import android.content.Context
 import com.example.core.store.SourceRegistry
 import com.example.core.store.SourceStatus
 import com.example.core.store.StoreSourceIds
+import com.example.data.network.ForgeReleaseResolver
 import com.example.data.network.NetworkClient
 import com.example.domain.StoreApp
+import com.example.domain.VersionUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -199,8 +201,13 @@ class MarketplaceCatalogueRepository(
         val finishedAt = clockMs()
 
         val finalApps = if (normalized.isNotEmpty()) {
-            writeGenuineCache(normalized, statuses, finishedAt)
-            normalized
+            val preservedCached = cached?.apps?.filter { old ->
+                val srcStatus = statuses.firstOrNull { it.sourceId == old.sourceId }
+                srcStatus == null || srcStatus.status != SourceStatus.AVAILABLE
+            }.orEmpty()
+            val merged = CatalogueNormalizer.normalizeList(normalized + preservedCached)
+            writeGenuineCache(merged, statuses, finishedAt)
+            merged
         } else {
             cached?.apps?.let { CatalogueNormalizer.normalizeList(it).filter { a -> isSourceEnabled(a.sourceId) } }.orEmpty()
         }
@@ -591,6 +598,53 @@ class MarketplaceCatalogueRepository(
 
     fun searchModdedApps(query: String) {
         refreshModdedFromCommunity(lastCommunitySnapshot, query = query)
+    }
+
+    suspend fun monitorModdedReleases(
+        forgeResolver: ForgeReleaseResolver,
+        force: Boolean = false,
+    ): List<CatalogueApp> = withContext(Dispatchers.IO) {
+        val currentMods = _moddedState.value.apps
+        if (currentMods.isEmpty()) return@withContext emptyList()
+        val updatedMods = mutableListOf<CatalogueApp>()
+        for (modApp in currentMods) {
+            val backing = modApp.backingStoreApp
+            if (backing != null && backing.availableForges.isNotEmpty()) {
+                val relRes = forgeResolver.resolveLatestRelease(
+                    app = backing,
+                    preferLiveUpstream = force,
+                    bypassCache = force,
+                )
+                relRes.onSuccess { rel ->
+                    val topAsset = rel.assets.firstOrNull { VersionUtils.isInstallableAsset(it.name) && it.isCompatible }
+                        ?: rel.assets.firstOrNull()
+                    val relTs = runCatching {
+                        java.time.Instant.parse(rel.publishedAt).toEpochMilli()
+                    }.getOrDefault(modApp.lastUpdatedMs)
+                    val updatedApp = modApp.copy(
+                        versionName = rel.version.ifBlank { modApp.versionName },
+                        directDownloadUrl = topAsset?.downloadUrl ?: modApp.directDownloadUrl,
+                        changelog = rel.changelog.ifBlank { modApp.changelog },
+                        lastUpdatedMs = if (relTs > 0L) relTs else modApp.lastUpdatedMs,
+                        lastUpdatedLabel = rel.publishedAt.ifBlank { modApp.lastUpdatedLabel },
+                        sizeBytes = topAsset?.sizeBytes ?: modApp.sizeBytes,
+                    )
+                    updatedMods.add(updatedApp)
+                }.onFailure {
+                    updatedMods.add(modApp)
+                }
+            } else {
+                updatedMods.add(modApp)
+            }
+        }
+        val deduped = CatalogueNormalizer.normalizeList(updatedMods)
+        val now = clockMs()
+        _moddedState.value = _moddedState.value.copy(
+            apps = deduped,
+            lastRefreshedMs = now,
+            sections = TrendingDiscoveryEngine.buildModdedSections(deduped),
+        )
+        deduped
     }
 
     private suspend fun fetchWithIsolation(

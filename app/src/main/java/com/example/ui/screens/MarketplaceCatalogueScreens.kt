@@ -27,12 +27,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.FilterListOff
@@ -346,80 +350,116 @@ private fun CatalogueMarketplaceScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.testTag("${screenTag}_filters_row"),
                 ) {
-                    if (sourceOptions.isNotEmpty()) {
-                        item(key = "source_dropdown") {
-                            val activeLabel = sourceOptions.firstOrNull { it.first == state.selectedSourceId }?.second
-                            Box {
-                                ZenqGlassFilterPill(
-                                    label = activeLabel ?: "Source",
-                                    selected = state.selectedSourceId != null,
-                                    onClick = { sourceMenuExpanded = true },
-                                    trailingIcon = Icons.Rounded.ArrowDropDown,
-                                    modifier = Modifier.testTag("${screenTag}_source_dropdown"),
-                                )
-                                DropdownMenu(
-                                    expanded = sourceMenuExpanded,
-                                    onDismissRequest = { sourceMenuExpanded = false },
-                                ) {
-                                    sourceOptions.forEach { (sourceId, label) ->
-                                        val isSelected = state.selectedSourceId == sourceId
-                                        DropdownMenuItem(
-                                            text = { Text(label) },
-                                            leadingIcon = if (isSelected) {
-                                                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
-                                            } else null,
-                                            onClick = {
-                                                sourceMenuExpanded = false
-                                                onSelectSource(if (isSelected) null else sourceId)
-                                            },
-                                            modifier = Modifier.testTag("${screenTag}_source_$sourceId"),
-                                        )
-                                    }
-                                }
-                            }
+                    // 1. All
+                    item(key = "mod_chip_all") {
+                        val isAllSelected = state.selectedModCollection == ModCollectionFilter.ALL &&
+                            state.sortMode == CatalogueSortMode.DISCOVERY &&
+                            state.selectedCategory == "All" &&
+                            state.selectedSourceId == null &&
+                            !state.onlyDirectDownload
+                        ZenqGlassFilterPill(
+                            label = "All",
+                            selected = isAllSelected,
+                            onClick = onResetFilters,
+                            leadingIcon = Icons.Rounded.Apps,
+                            modifier = Modifier.testTag("${screenTag}_chip_all"),
+                        )
+                    }
+
+                    // 2. Latest (newest releases first)
+                    item(key = "mod_chip_latest") {
+                        val isLatest = state.sortMode == CatalogueSortMode.NEWEST
+                        ZenqGlassFilterPill(
+                            label = "Latest",
+                            selected = isLatest,
+                            onClick = {
+                                onSelectSort(if (isLatest) CatalogueSortMode.DISCOVERY else CatalogueSortMode.NEWEST)
+                            },
+                            leadingIcon = Icons.Rounded.Schedule,
+                            modifier = Modifier.testTag("${screenTag}_chip_latest"),
+                        )
+                    }
+
+                    // 3. Trending
+                    item(key = "mod_chip_trending") {
+                        val isTrending = state.sortMode == CatalogueSortMode.POPULAR
+                        ZenqGlassFilterPill(
+                            label = "Trending",
+                            selected = isTrending,
+                            onClick = {
+                                onSelectSort(if (isTrending) CatalogueSortMode.DISCOVERY else CatalogueSortMode.POPULAR)
+                            },
+                            leadingIcon = Icons.Rounded.TrendingUp,
+                            modifier = Modifier.testTag("${screenTag}_chip_trending"),
+                        )
+                    }
+
+                    // 4. ReVanced
+                    if (modCollections.any { it == ModCollectionFilter.REVANCED }) {
+                        item(key = "mod_chip_revanced") {
+                            val isRevanced = state.selectedModCollection == ModCollectionFilter.REVANCED
+                            ZenqGlassFilterPill(
+                                label = "ReVanced",
+                                selected = isRevanced,
+                                onClick = {
+                                    onSelectModCollection(if (isRevanced) ModCollectionFilter.ALL else ModCollectionFilter.REVANCED)
+                                },
+                                modifier = Modifier.testTag("${screenTag}_chip_revanced"),
+                            )
                         }
                     }
 
-                    if (modCollections.isNotEmpty()) {
-                        item(key = "collection_dropdown") {
-                            val isCollectionSelected = state.selectedModCollection != ModCollectionFilter.ALL
-                            Box {
-                                ZenqGlassFilterPill(
-                                    label = if (isCollectionSelected) state.selectedModCollection.label else "Collection",
-                                    selected = isCollectionSelected,
-                                    onClick = { collectionMenuExpanded = true },
-                                    trailingIcon = Icons.Rounded.ArrowDropDown,
-                                    modifier = Modifier.testTag("${screenTag}_collection_dropdown"),
-                                )
-                                DropdownMenu(
-                                    expanded = collectionMenuExpanded,
-                                    onDismissRequest = { collectionMenuExpanded = false },
-                                ) {
-                                    modCollections.forEach { col ->
-                                        val isSelected = state.selectedModCollection == col
-                                        DropdownMenuItem(
-                                            text = { Text(col.label) },
-                                            leadingIcon = if (isSelected) {
-                                                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
-                                            } else null,
-                                            onClick = {
-                                                collectionMenuExpanded = false
-                                                onSelectModCollection(if (isSelected) ModCollectionFilter.ALL else col)
-                                            },
-                                            modifier = Modifier.testTag("${screenTag}_collection_${col.name.lowercase()}"),
-                                        )
-                                    }
-                                }
-                            }
+                    // 5. Morphe
+                    if (modCollections.any { it == ModCollectionFilter.MORPHE }) {
+                        item(key = "mod_chip_morphe") {
+                            val isMorphe = state.selectedModCollection == ModCollectionFilter.MORPHE
+                            ZenqGlassFilterPill(
+                                label = "Morphe",
+                                selected = isMorphe,
+                                onClick = {
+                                    onSelectModCollection(if (isMorphe) ModCollectionFilter.ALL else ModCollectionFilter.MORPHE)
+                                },
+                                modifier = Modifier.testTag("${screenTag}_chip_morphe"),
+                            )
                         }
                     }
 
+                    // 6. Patched
+                    if (modCollections.any { it == ModCollectionFilter.PATCHED }) {
+                        item(key = "mod_chip_patched") {
+                            val isPatched = state.selectedModCollection == ModCollectionFilter.PATCHED
+                            ZenqGlassFilterPill(
+                                label = "Patched",
+                                selected = isPatched,
+                                onClick = {
+                                    onSelectModCollection(if (isPatched) ModCollectionFilter.ALL else ModCollectionFilter.PATCHED)
+                                },
+                                modifier = Modifier.testTag("${screenTag}_chip_patched"),
+                            )
+                        }
+                    }
+
+                    // 7. Recently Updated
+                    item(key = "mod_chip_recent") {
+                        val isRecent = state.sortMode == CatalogueSortMode.RECENTLY_UPDATED
+                        ZenqGlassFilterPill(
+                            label = "Recently Updated",
+                            selected = isRecent,
+                            onClick = {
+                                onSelectSort(if (isRecent) CatalogueSortMode.DISCOVERY else CatalogueSortMode.RECENTLY_UPDATED)
+                            },
+                            leadingIcon = Icons.Rounded.Update,
+                            modifier = Modifier.testTag("${screenTag}_chip_recent"),
+                        )
+                    }
+
+                    // 8. Categories Dropdown
                     if (categoryOptions.isNotEmpty()) {
                         item(key = "category_dropdown") {
                             val isCategorySelected = state.selectedCategory != "All"
                             Box {
                                 ZenqGlassFilterPill(
-                                    label = if (isCategorySelected) state.selectedCategory else "Category",
+                                    label = if (isCategorySelected) state.selectedCategory else "Categories",
                                     selected = isCategorySelected,
                                     onClick = { categoryMenuExpanded = true },
                                     trailingIcon = Icons.Rounded.ArrowDropDown,
@@ -448,66 +488,53 @@ private fun CatalogueMarketplaceScreen(
                         }
                     }
 
-                    item(key = "sort_dropdown") {
-                        Box {
-                            ZenqGlassFilterPill(
-                                label = if (state.sortMode == CatalogueSortMode.DISCOVERY) "Sort" else state.sortMode.label,
-                                selected = state.sortMode != CatalogueSortMode.DISCOVERY,
-                                onClick = { sortMenuExpanded = true },
-                                leadingIcon = Icons.AutoMirrored.Rounded.Sort,
-                                trailingIcon = Icons.Rounded.ArrowDropDown,
-                                modifier = Modifier.testTag("${screenTag}_sort_button"),
-                            )
-                            DropdownMenu(
-                                expanded = sortMenuExpanded,
-                                onDismissRequest = { sortMenuExpanded = false },
-                            ) {
-                                CatalogueSortMode.entries.forEach { mode ->
-                                    val isSelected = state.sortMode == mode
-                                    DropdownMenuItem(
-                                        text = { Text(mode.label) },
-                                        leadingIcon = if (isSelected) {
-                                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
-                                        } else null,
-                                        onClick = {
-                                            sortMenuExpanded = false
-                                            onSelectSort(mode)
-                                        },
-                                    )
+                    // 9. Sources Dropdown
+                    if (sourceOptions.isNotEmpty()) {
+                        item(key = "source_dropdown") {
+                            val activeLabel = sourceOptions.firstOrNull { it.first == state.selectedSourceId }?.second
+                            Box {
+                                ZenqGlassFilterPill(
+                                    label = activeLabel ?: "Sources",
+                                    selected = state.selectedSourceId != null,
+                                    onClick = { sourceMenuExpanded = true },
+                                    trailingIcon = Icons.Rounded.ArrowDropDown,
+                                    modifier = Modifier.testTag("${screenTag}_source_dropdown"),
+                                )
+                                DropdownMenu(
+                                    expanded = sourceMenuExpanded,
+                                    onDismissRequest = { sourceMenuExpanded = false },
+                                ) {
+                                    sourceOptions.forEach { (sourceId, label) ->
+                                        val isSelected = state.selectedSourceId == sourceId
+                                        DropdownMenuItem(
+                                            text = { Text(label) },
+                                            leadingIcon = if (isSelected) {
+                                                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                            } else null,
+                                            onClick = {
+                                                sourceMenuExpanded = false
+                                                onSelectSource(if (isSelected) null else sourceId)
+                                            },
+                                            modifier = Modifier.testTag("${screenTag}_source_$sourceId"),
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
 
-                    item(key = "filter_dropdown") {
-                        Box {
-                            ZenqGlassFilterPill(
-                                label = if (state.onlyDirectDownload) "Direct APK Only" else "Filter",
-                                selected = state.onlyDirectDownload,
-                                onClick = { filterMenuExpanded = true },
-                                leadingIcon = Icons.Rounded.FilterList,
-                                trailingIcon = Icons.Rounded.ArrowDropDown,
-                                modifier = Modifier.testTag("${screenTag}_filter_dropdown"),
-                            )
-                            DropdownMenu(
-                                expanded = filterMenuExpanded,
-                                onDismissRequest = { filterMenuExpanded = false },
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Direct APK Only") },
-                                    leadingIcon = if (state.onlyDirectDownload) {
-                                        { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
-                                    } else null,
-                                    onClick = {
-                                        filterMenuExpanded = false
-                                        onToggleDirectOnly()
-                                    },
-                                    modifier = Modifier.testTag("${screenTag}_direct_only"),
-                                )
-                            }
-                        }
+                    // 10. Direct APK Only
+                    item(key = "direct_apk_chip") {
+                        ZenqGlassFilterPill(
+                            label = "Direct APK Only",
+                            selected = state.onlyDirectDownload,
+                            onClick = onToggleDirectOnly,
+                            leadingIcon = if (state.onlyDirectDownload) Icons.Rounded.Check else null,
+                            modifier = Modifier.testTag("${screenTag}_direct_only"),
+                        )
                     }
 
+                    // 11. Reset
                     if (state.hasActiveFilters) {
                         item(key = "reset_filters_chip") {
                             ZenqGlassFilterPill(
@@ -556,28 +583,31 @@ private fun CatalogueMarketplaceScreen(
             }
 
             if (showDiscoveryShelves) {
-                if (sections.featured.size >= 3) {
-                    item(key = "shelf_featured") {
+                // 1. Latest Mods (strictly sorted newest releases first)
+                if (sections.latestMods.isNotEmpty()) {
+                    item(key = "shelf_latest_mods") {
                         DiscoveryCarouselShelf(
-                            title = "Featured Picks",
-                            apps = sections.featured,
+                            title = "Latest Mods",
+                            apps = sections.latestMods,
                             accentColor = accentColor,
                             onOpenDetail = onOpenDetail,
                         )
                     }
                 }
-                if (sections.popularOrTrending.size >= 3) {
-                    item(key = "shelf_popular") {
+                // 2. Recently Released
+                if (sections.recentlyReleased.isNotEmpty()) {
+                    item(key = "shelf_recently_released") {
                         DiscoveryCarouselShelf(
-                            title = "Popular & Active",
-                            apps = sections.popularOrTrending,
+                            title = "Recently Released",
+                            apps = sections.recentlyReleased,
                             accentColor = accentColor,
                             onOpenDetail = onOpenDetail,
                         )
                     }
                 }
-                if (sections.recentlyUpdated.size >= 3) {
-                    item(key = "shelf_recent") {
+                // 3. Recently Updated
+                if (sections.recentlyUpdated.isNotEmpty()) {
+                    item(key = "shelf_recently_updated") {
                         DiscoveryCarouselShelf(
                             title = "Recently Updated",
                             apps = sections.recentlyUpdated,
@@ -586,17 +616,19 @@ private fun CatalogueMarketplaceScreen(
                         )
                     }
                 }
-                if (sections.newlyAdded.size >= 3) {
-                    item(key = "shelf_new") {
+                // 4. New Patch Releases
+                if (sections.newPatchReleases.isNotEmpty()) {
+                    item(key = "shelf_new_patches") {
                         DiscoveryCarouselShelf(
-                            title = "New Arrivals",
-                            apps = sections.newlyAdded,
+                            title = "New Patch Releases",
+                            apps = sections.newPatchReleases,
                             accentColor = accentColor,
                             onOpenDetail = onOpenDetail,
                         )
                     }
                 }
-                if (sections.revancedPicks.size >= 2) {
+                // 5. ReVanced Builds
+                if (sections.revancedPicks.isNotEmpty()) {
                     item(key = "shelf_revanced") {
                         DiscoveryCarouselShelf(
                             title = "ReVanced Builds",
@@ -606,7 +638,8 @@ private fun CatalogueMarketplaceScreen(
                         )
                     }
                 }
-                if (sections.morphePicks.size >= 2) {
+                // 6. Morphe Builds
+                if (sections.morphePicks.isNotEmpty()) {
                     item(key = "shelf_morphe") {
                         DiscoveryCarouselShelf(
                             title = "Morphe Builds",
@@ -616,16 +649,37 @@ private fun CatalogueMarketplaceScreen(
                         )
                     }
                 }
-                sections.categoryPicks.take(2).forEach { (catName, catApps) ->
-                    if (catApps.size >= 3) {
-                        item(key = "shelf_cat_$catName") {
-                            DiscoveryCarouselShelf(
-                                title = catName,
-                                apps = catApps,
-                                accentColor = accentColor,
-                                onOpenDetail = onOpenDetail,
-                            )
-                        }
+                // 7. Patched Applications
+                if (sections.patchedApps.isNotEmpty()) {
+                    item(key = "shelf_patched_apps") {
+                        DiscoveryCarouselShelf(
+                            title = "Patched Applications",
+                            apps = sections.patchedApps,
+                            accentColor = accentColor,
+                            onOpenDetail = onOpenDetail,
+                        )
+                    }
+                }
+                // 8. Community Releases
+                if (sections.communityReleases.isNotEmpty()) {
+                    item(key = "shelf_community_releases") {
+                        DiscoveryCarouselShelf(
+                            title = "Community Releases",
+                            apps = sections.communityReleases,
+                            accentColor = accentColor,
+                            onOpenDetail = onOpenDetail,
+                        )
+                    }
+                }
+                // 9. Popular Mods (ONLY rendered when actual popularity evidence exists!)
+                if (sections.popularMods.isNotEmpty()) {
+                    item(key = "shelf_popular_mods") {
+                        DiscoveryCarouselShelf(
+                            title = "Popular Mods",
+                            apps = sections.popularMods,
+                            accentColor = accentColor,
+                            onOpenDetail = onOpenDetail,
+                        )
                     }
                 }
             }
