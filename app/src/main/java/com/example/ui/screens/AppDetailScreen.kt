@@ -235,13 +235,6 @@ fun AppDetailScreen(
                         onClick = onToggleFavorite,
                         modifier = Modifier.testTag("detail_favorite_button"),
                     )
-                    if (app.repoUrl.isNotBlank()) {
-                        IconButton(onClick = {
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(app.repoUrl))) }
-                        }) {
-                            Icon(Icons.Rounded.OpenInBrowser, contentDescription = "Open repository")
-                        }
-                    }
                 },
             )
 
@@ -807,30 +800,17 @@ fun AppDetailScreen(
                         Spacer(Modifier.width(6.dp))
                         Text("Track in Orbit")
                     }
-                    if (app.repoUrl.isNotBlank()) {
+                    if (app.officialSite.isNotBlank()) {
                         OutlinedButton(
                             onClick = {
-                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(app.repoUrl))) }
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(app.officialSite))) }
                             },
                             modifier = Modifier.weight(1f),
                         ) {
-                            Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Source Repo")
+                            Text("Official Website")
                         }
-                    }
-                }
-                if (app.officialSite.isNotBlank()) {
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = {
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(app.officialSite))) }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Official Website")
                     }
                 }
             }
@@ -897,9 +877,6 @@ fun AppDetailScreen(
                         MetadataRow("Developer", app.developer.ifBlank { app.author })
                         MetadataRow("Category", app.category)
                         MetadataRow("Platform", app.platform)
-                        MetadataRow("Catalogue", app.sourceOrigin)
-                        MetadataRow("Source Forge", app.primaryForge.label)
-                        if (app.repoUrl.isNotBlank()) MetadataRow("Repository", app.repoUrl.removePrefix("https://"))
                         if (activeRelease is LoadState.Success) {
                             MetadataRow("Latest Release", "v${activeRelease.data.version}")
                             if (activeRelease.data.publishedAt.isNotBlank()) {
@@ -1132,11 +1109,6 @@ fun AppDetailScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = StatusWarn,
                     )
-                    Text(
-                        "Verified source: ${leadDep.rule.officialRepoSlug}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
                     if (
                         leadDep.rule.id.contains("microg", ignoreCase = true) ||
                         leadDep.rule.displayName.contains("microg", ignoreCase = true)
@@ -1253,7 +1225,7 @@ private fun DependencyWarningCard(
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
             )
             Text(
-                text = "Package: ${dep.rule.packageName} • Source: ${dep.rule.officialRepoSlug}",
+                text = "Package: ${dep.rule.packageName}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1293,9 +1265,6 @@ private fun DependencyWarningCard(
                         }
                         Spacer(Modifier.width(6.dp))
                         Text("Install Companion")
-                    }
-                    OutlinedButton(onClick = onOpenSource) {
-                        Text("Source")
                     }
                 }
                 if (onLearnMore != null || onViewInStore != null) {

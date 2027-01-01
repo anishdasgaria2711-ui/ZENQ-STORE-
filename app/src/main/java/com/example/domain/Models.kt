@@ -443,7 +443,7 @@ data class ZenqSettings(
     val wifiOnlyDownloads: Boolean = false,
     val autoCheckUpdates: Boolean = true,
     val autoInstallUpdates: Boolean = false,
-    val showSourceBadges: Boolean = true,
+    val showSourceBadges: Boolean = false,
     val preferredAbi: String = "auto",
     val virusTotalApiKey: String = "",
     val languageLabel: String = "System Default",

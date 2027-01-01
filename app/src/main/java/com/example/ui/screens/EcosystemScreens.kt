@@ -71,7 +71,7 @@ fun ShizukuCatalogScreen(
     ) {
         SubScreenTopBar(
             title = "Shizuku Apps",
-            subtitle = "Source: awesome-shizuku",
+            subtitle = "Community Shizuku utilities",
             onBack = onBack,
             actions = {
                 IconButton(onClick = onRefresh) {
@@ -100,7 +100,7 @@ fun ShizukuCatalogScreen(
                         AppListCard(
                             app = app,
                             isInstalled = app.packageName.isNotBlank() && installedByPackage.containsKey(app.packageName),
-                            showSourceBadge = true,
+                            showSourceBadge = false,
                             onClick = { onOpenApp(app) },
                         )
                     }
@@ -203,11 +203,6 @@ fun MagiskModulesScreen(
                                     }
                                     IconButton(onClick = { onAddToOrbit(mod.repoUrl, mod.name) }) {
                                         Icon(Icons.Rounded.Hub, contentDescription = "Track in Orbit")
-                                    }
-                                    IconButton(onClick = {
-                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(mod.repoUrl))) }
-                                    }) {
-                                        Icon(Icons.Rounded.OpenInBrowser, contentDescription = "Open repo")
                                     }
                                 }
                             }

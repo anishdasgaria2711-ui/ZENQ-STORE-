@@ -183,12 +183,6 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    SettingsSwitchRow(
-                        title = "Show Source Badges",
-                        subtitle = "Display GitHub / GitLab / Codeberg chips on cards",
-                        checked = settings.showSourceBadges,
-                        onCheckedChange = onShowSourceBadges,
-                    )
                 }
             }
 

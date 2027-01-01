@@ -527,12 +527,13 @@ class ZenqVerificationAndDiscoveryTest {
     }
 
     @Test
-    fun genuineAppsScreen_rendersInLightTheme_withVerifiedBadge() {
+    fun genuineAppsScreen_rendersWithoutBadgesOrSources_andUsesDropdownFilters() {
         val sampleGenuine = CatalogueApp(
             stableId = "genuine:fdroid:org.fdroid.fdroid",
             packageName = "org.fdroid.fdroid",
             name = "F-Droid",
             summary = "Official open-source repository client",
+            category = "Tools & Utilities",
             versionName = "1.20.0",
             versionCode = 1020000L,
             sourceId = StoreSourceIds.FDROID,
@@ -546,6 +547,7 @@ class ZenqVerificationAndDiscoveryTest {
             supportsDirectDownload = true,
             webUrl = "https://f-droid.org/",
         )
+        var selectedCategory = "All"
         composeRule.setContent {
             ZenqStoreTheme(themeMode = ThemeMode.LIGHT) {
                 GenuineAppsScreen(
@@ -560,7 +562,7 @@ class ZenqVerificationAndDiscoveryTest {
                     onRefresh = {},
                     onSearch = {},
                     onSelectSource = {},
-                    onSelectCategory = {},
+                    onSelectCategory = { selectedCategory = it },
                     onLoadMore = {},
                     onOpenDetail = {},
                     onDownload = {},
@@ -571,9 +573,21 @@ class ZenqVerificationAndDiscoveryTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("genuine_apps_screen").assertIsDisplayed()
-        composeRule.onNodeWithTag("genuine_apps_screen_source_${StoreSourceIds.FDROID}").assertIsDisplayed()
         composeRule.onNodeWithTag("catalogue_app_${sampleGenuine.stableId}").assertIsDisplayed()
-        composeRule.onNodeWithText("Verified").assertIsDisplayed()
+        // No Verified/Authenticated/classification badges or Source selectors/buttons on catalogue cards
+        composeRule.onNodeWithText("Verified").assertDoesNotExist()
+        composeRule.onNodeWithText("Authenticated").assertDoesNotExist()
+        composeRule.onNodeWithText("GENUINE").assertDoesNotExist()
+        composeRule.onNodeWithText("All Sources").assertDoesNotExist()
+        composeRule.onNodeWithText("All").assertDoesNotExist()
+        composeRule.onNodeWithTag("genuine_apps_screen_source_dropdown").assertDoesNotExist()
+        composeRule.onNodeWithTag("genuine_apps_screen_sources_button").assertDoesNotExist()
+
+        // Category dropdown opens without an "All" entry and selects Tools & Utilities
+        composeRule.onNodeWithTag("genuine_apps_screen_category_dropdown").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("genuine_apps_screen_category_tools_&_utilities").assertIsDisplayed().performClick()
+        assertEquals("Tools & Utilities", selectedCategory)
     }
 
     @Test
@@ -672,13 +686,14 @@ class ZenqVerificationAndDiscoveryTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("catalogue_app_detail_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("Source Page").assertDoesNotExist()
         composeRule.onNodeWithTag("detail_download_progress_card").assertIsDisplayed()
         composeRule.onNodeWithTag("detail_lazy_list").performScrollToNode(hasText("Included Patches (2)"))
         composeRule.onNodeWithText("Included Patches (2)").assertIsDisplayed()
     }
 
     @Test
-    fun moddedAppsScreen_displaysCollectionFiltersAndPatchedBadge() {
+    fun moddedAppsScreen_usesCollectionDropdownWithoutBadges() {
         val sampleModded = CatalogueApp(
             stableId = "modded:revanced:app.revanced.youtube",
             packageName = "app.revanced.android.youtube",
@@ -692,6 +707,7 @@ class ZenqVerificationAndDiscoveryTest {
             supportsDirectDownload = true,
             directDownloadUrl = "https://github.com/example/revanced/releases/download/v1/yt.apk",
         )
+        var selectedCollection: ModCollectionFilter? = null
         composeRule.setContent {
             ZenqStoreTheme(themeMode = ThemeMode.LIGHT) {
                 ModdedAppsScreen(
@@ -705,6 +721,7 @@ class ZenqVerificationAndDiscoveryTest {
                     onRefresh = {},
                     onSearch = {},
                     onSelectCategory = {},
+                    onSelectModCollection = { selectedCollection = it },
                     onOpenDetail = {},
                     onDownload = {},
                     onInstallTask = {},
@@ -714,7 +731,14 @@ class ZenqVerificationAndDiscoveryTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("modded_apps_screen").assertIsDisplayed()
-        composeRule.onNodeWithTag("modded_apps_screen_collection_revanced").assertIsDisplayed()
         composeRule.onNodeWithText("YouTube ReVanced").assertIsDisplayed()
+        composeRule.onNodeWithText("MODDED").assertDoesNotExist()
+        composeRule.onNodeWithText("2 patches").assertDoesNotExist()
+        composeRule.onNodeWithText("All Mods").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("modded_apps_screen_collection_dropdown").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("modded_apps_screen_collection_revanced").assertIsDisplayed().performClick()
+        assertEquals(ModCollectionFilter.REVANCED, selectedCollection)
     }
 }

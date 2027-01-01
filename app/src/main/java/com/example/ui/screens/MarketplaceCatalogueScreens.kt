@@ -27,11 +27,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Cancel
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.FilterListOff
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Pause
@@ -47,7 +50,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -82,17 +84,15 @@ import com.example.data.catalogue.CatalogueNormalizer
 import com.example.data.catalogue.CatalogueSortMode
 import com.example.data.catalogue.MarketplaceCatalogueState
 import com.example.data.catalogue.ModCollectionFilter
-import com.example.data.download.VerificationTrustStatus
 import com.example.domain.DownloadStatus
 import com.example.domain.DownloadTask
 import com.example.domain.VersionUtils
 import com.example.ui.components.EmptyOrErrorState
 import com.example.ui.components.SubScreenTopBar
 import com.example.ui.components.ZenqAppIcon
+import com.example.ui.components.ZenqGlassFilterPill
 import com.example.ui.theme.StatusDanger
-import com.example.ui.theme.StatusInfo
 import com.example.ui.theme.StatusSafe
-import com.example.ui.theme.StatusWarn
 
 @Composable
 fun GenuineAppsScreen(
@@ -117,27 +117,17 @@ fun GenuineAppsScreen(
 ) {
     CatalogueMarketplaceScreen(
         title = "Genuine Apps",
-        subtitle = "Official FOSS repositories, developer releases & verified APKs",
+        subtitle = "Official open-source & developer applications",
         accentIcon = Icons.Rounded.VerifiedUser,
         accentColor = StatusSafe,
         screenTag = "genuine_apps_screen",
-        searchPlaceholder = "Search F-Droid, IzzyOnDroid, Guardian, GitHub…",
+        searchPlaceholder = "Search genuine apps by name or package…",
         state = state,
         downloads = downloads,
         resolvingIds = resolvingIds,
         downloadErrors = downloadErrors,
-        sourceChips = listOf(
-            null to "All Sources",
-            AppClassificationPolicy.SOURCE_FDROID to "F-Droid",
-            AppClassificationPolicy.SOURCE_IZZYONDROID to "IzzyOnDroid",
-            AppClassificationPolicy.SOURCE_GUARDIAN_PROJECT to "Guardian Project",
-            AppClassificationPolicy.SOURCE_MICROG to "microG",
-            AppClassificationPolicy.SOURCE_DIVESTOS to "DivestOS",
-            AppClassificationPolicy.SOURCE_OFFICIAL_DEV_RELEASES to "Official Dev",
-            AppClassificationPolicy.SOURCE_APKMIRROR_RSS to "APKMirror RSS",
-        ),
+        sourceOptions = emptyList(),
         modCollections = emptyList(),
-        showVerifiedToggle = true,
         onRefresh = onRefresh,
         onSearch = onSearch,
         onSelectSource = onSelectSource,
@@ -145,9 +135,7 @@ fun GenuineAppsScreen(
         onSelectModCollection = {},
         onSelectSort = onSelectSort,
         onToggleDirectOnly = onToggleDirectOnly,
-        onToggleVerifiedOnly = onToggleVerifiedOnly,
         onResetFilters = onResetFilters,
-        onOpenSourcesTransparency = onOpenSourcesTransparency,
         onLoadMore = onLoadMore,
         onOpenDetail = onOpenDetail,
         onDownload = onDownload,
@@ -186,9 +174,8 @@ fun ModdedAppsScreen(
         downloads = downloads,
         resolvingIds = resolvingIds,
         downloadErrors = downloadErrors,
-        sourceChips = emptyList(),
-        modCollections = ModCollectionFilter.entries,
-        showVerifiedToggle = false,
+        sourceOptions = emptyList(),
+        modCollections = ModCollectionFilter.entries.filter { it != ModCollectionFilter.ALL },
         onRefresh = onRefresh,
         onSearch = onSearch,
         onSelectSource = {},
@@ -196,9 +183,7 @@ fun ModdedAppsScreen(
         onSelectModCollection = onSelectModCollection,
         onSelectSort = onSelectSort,
         onToggleDirectOnly = onToggleDirectOnly,
-        onToggleVerifiedOnly = {},
         onResetFilters = onResetFilters,
-        onOpenSourcesTransparency = onOpenSourcesTransparency,
         onLoadMore = {},
         onOpenDetail = onOpenDetail,
         onDownload = onDownload,
@@ -219,9 +204,8 @@ private fun CatalogueMarketplaceScreen(
     downloads: List<DownloadTask>,
     resolvingIds: Set<String>,
     downloadErrors: Map<String, String>,
-    sourceChips: List<Pair<String?, String>>,
+    sourceOptions: List<Pair<String, String>>,
     modCollections: List<ModCollectionFilter>,
-    showVerifiedToggle: Boolean,
     onRefresh: () -> Unit,
     onSearch: (String) -> Unit,
     onSelectSource: (String?) -> Unit,
@@ -229,9 +213,7 @@ private fun CatalogueMarketplaceScreen(
     onSelectModCollection: (ModCollectionFilter) -> Unit,
     onSelectSort: (CatalogueSortMode) -> Unit,
     onToggleDirectOnly: () -> Unit,
-    onToggleVerifiedOnly: () -> Unit,
     onResetFilters: () -> Unit,
-    onOpenSourcesTransparency: () -> Unit,
     onLoadMore: () -> Unit,
     onOpenDetail: (CatalogueApp) -> Unit,
     onDownload: (CatalogueApp) -> Unit,
@@ -239,15 +221,22 @@ private fun CatalogueMarketplaceScreen(
     onOpenExternalUrl: (String) -> Unit,
 ) {
     var localQuery by rememberSaveable(screenTag) { mutableStateOf(state.query) }
+    var sourceMenuExpanded by remember { mutableStateOf(false) }
+    var collectionMenuExpanded by remember { mutableStateOf(false) }
+    var categoryMenuExpanded by remember { mutableStateOf(false) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
+    var filterMenuExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.query) {
         if (state.query.isEmpty() && localQuery.isNotEmpty() && !state.isSearching) {
-            // Only clear if an external full reset cleared query
             if (state.lastRefreshedMs > 0L && state.apps.isNotEmpty()) {
-                // Keep user's typed text if < 2 chars while still typing
+                // Keep user's typed text while typing
             }
         }
+    }
+
+    val categoryOptions = remember(state.availableCategories) {
+        state.availableCategories.filterNot { it.equals("All", ignoreCase = true) }
     }
 
     val filtered = remember(
@@ -313,12 +302,6 @@ private fun CatalogueMarketplaceScreen(
                         )
                     }
                     IconButton(
-                        onClick = onOpenSourcesTransparency,
-                        modifier = Modifier.testTag("${screenTag}_sources_button"),
-                    ) {
-                        Icon(Icons.Rounded.Info, contentDescription = "Source transparency")
-                    }
-                    IconButton(
                         onClick = onRefresh,
                         enabled = !state.isLoading,
                         modifier = Modifier.testTag("${screenTag}_refresh_button"),
@@ -356,75 +339,123 @@ private fun CatalogueMarketplaceScreen(
                 )
             }
 
-            if (sourceChips.isNotEmpty()) {
-                item(key = "source_filters") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(sourceChips, key = { it.first ?: "all" }) { (sourceId, label) ->
-                            FilterChip(
-                                selected = state.selectedSourceId == sourceId,
-                                onClick = { onSelectSource(sourceId) },
-                                label = { Text(label) },
-                                modifier = Modifier.testTag("${screenTag}_source_${sourceId ?: "all"}"),
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (modCollections.isNotEmpty()) {
-                item(key = "mod_collection_filters") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(modCollections, key = { it.name }) { col ->
-                            FilterChip(
-                                selected = state.selectedModCollection == col,
-                                onClick = { onSelectModCollection(col) },
-                                label = { Text(col.label) },
-                                modifier = Modifier.testTag("${screenTag}_collection_${col.name.lowercase()}"),
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (state.availableCategories.size > 2) {
-                item(key = "category_filters") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(state.availableCategories, key = { it }) { cat ->
-                            FilterChip(
-                                selected = state.selectedCategory == cat,
-                                onClick = { onSelectCategory(cat) },
-                                label = { Text(cat) },
-                                modifier = Modifier.testTag("${screenTag}_category_${cat.lowercase().replace(" ", "_")}"),
-                            )
-                        }
-                    }
-                }
-            }
-
-            item(key = "capability_and_sort_row") {
+            item(key = "dropdown_filters_row") {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.testTag("${screenTag}_filters_row"),
                 ) {
-                    item(key = "sort_chip") {
+                    if (sourceOptions.isNotEmpty()) {
+                        item(key = "source_dropdown") {
+                            val activeLabel = sourceOptions.firstOrNull { it.first == state.selectedSourceId }?.second
+                            Box {
+                                ZenqGlassFilterPill(
+                                    label = activeLabel ?: "Source",
+                                    selected = state.selectedSourceId != null,
+                                    onClick = { sourceMenuExpanded = true },
+                                    trailingIcon = Icons.Rounded.ArrowDropDown,
+                                    modifier = Modifier.testTag("${screenTag}_source_dropdown"),
+                                )
+                                DropdownMenu(
+                                    expanded = sourceMenuExpanded,
+                                    onDismissRequest = { sourceMenuExpanded = false },
+                                ) {
+                                    sourceOptions.forEach { (sourceId, label) ->
+                                        val isSelected = state.selectedSourceId == sourceId
+                                        DropdownMenuItem(
+                                            text = { Text(label) },
+                                            leadingIcon = if (isSelected) {
+                                                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                            } else null,
+                                            onClick = {
+                                                sourceMenuExpanded = false
+                                                onSelectSource(if (isSelected) null else sourceId)
+                                            },
+                                            modifier = Modifier.testTag("${screenTag}_source_$sourceId"),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (modCollections.isNotEmpty()) {
+                        item(key = "collection_dropdown") {
+                            val isCollectionSelected = state.selectedModCollection != ModCollectionFilter.ALL
+                            Box {
+                                ZenqGlassFilterPill(
+                                    label = if (isCollectionSelected) state.selectedModCollection.label else "Collection",
+                                    selected = isCollectionSelected,
+                                    onClick = { collectionMenuExpanded = true },
+                                    trailingIcon = Icons.Rounded.ArrowDropDown,
+                                    modifier = Modifier.testTag("${screenTag}_collection_dropdown"),
+                                )
+                                DropdownMenu(
+                                    expanded = collectionMenuExpanded,
+                                    onDismissRequest = { collectionMenuExpanded = false },
+                                ) {
+                                    modCollections.forEach { col ->
+                                        val isSelected = state.selectedModCollection == col
+                                        DropdownMenuItem(
+                                            text = { Text(col.label) },
+                                            leadingIcon = if (isSelected) {
+                                                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                            } else null,
+                                            onClick = {
+                                                collectionMenuExpanded = false
+                                                onSelectModCollection(if (isSelected) ModCollectionFilter.ALL else col)
+                                            },
+                                            modifier = Modifier.testTag("${screenTag}_collection_${col.name.lowercase()}"),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (categoryOptions.isNotEmpty()) {
+                        item(key = "category_dropdown") {
+                            val isCategorySelected = state.selectedCategory != "All"
+                            Box {
+                                ZenqGlassFilterPill(
+                                    label = if (isCategorySelected) state.selectedCategory else "Category",
+                                    selected = isCategorySelected,
+                                    onClick = { categoryMenuExpanded = true },
+                                    trailingIcon = Icons.Rounded.ArrowDropDown,
+                                    modifier = Modifier.testTag("${screenTag}_category_dropdown"),
+                                )
+                                DropdownMenu(
+                                    expanded = categoryMenuExpanded,
+                                    onDismissRequest = { categoryMenuExpanded = false },
+                                ) {
+                                    categoryOptions.forEach { cat ->
+                                        val isSelected = state.selectedCategory.equals(cat, ignoreCase = true)
+                                        DropdownMenuItem(
+                                            text = { Text(cat) },
+                                            leadingIcon = if (isSelected) {
+                                                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                            } else null,
+                                            onClick = {
+                                                categoryMenuExpanded = false
+                                                onSelectCategory(if (isSelected) "All" else cat)
+                                            },
+                                            modifier = Modifier.testTag("${screenTag}_category_${cat.lowercase().replace(" ", "_")}"),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    item(key = "sort_dropdown") {
                         Box {
-                            FilterChip(
+                            ZenqGlassFilterPill(
+                                label = if (state.sortMode == CatalogueSortMode.DISCOVERY) "Sort" else state.sortMode.label,
                                 selected = state.sortMode != CatalogueSortMode.DISCOVERY,
                                 onClick = { sortMenuExpanded = true },
-                                leadingIcon = {
-                                    Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = null, modifier = Modifier.size(16.dp))
-                                },
-                                label = { Text("Sort: ${state.sortMode.label}") },
+                                leadingIcon = Icons.AutoMirrored.Rounded.Sort,
+                                trailingIcon = Icons.Rounded.ArrowDropDown,
                                 modifier = Modifier.testTag("${screenTag}_sort_button"),
                             )
                             DropdownMenu(
@@ -432,8 +463,12 @@ private fun CatalogueMarketplaceScreen(
                                 onDismissRequest = { sortMenuExpanded = false },
                             ) {
                                 CatalogueSortMode.entries.forEach { mode ->
+                                    val isSelected = state.sortMode == mode
                                     DropdownMenuItem(
                                         text = { Text(mode.label) },
+                                        leadingIcon = if (isSelected) {
+                                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                        } else null,
                                         onClick = {
                                             sortMenuExpanded = false
                                             onSelectSort(mode)
@@ -443,37 +478,47 @@ private fun CatalogueMarketplaceScreen(
                             }
                         }
                     }
-                    item(key = "direct_only_chip") {
-                        FilterChip(
-                            selected = state.onlyDirectDownload,
-                            onClick = onToggleDirectOnly,
-                            label = { Text("Direct APK Only") },
-                            modifier = Modifier.testTag("${screenTag}_direct_only"),
-                        )
-                    }
-                    if (showVerifiedToggle) {
-                        item(key = "verified_only_chip") {
-                            FilterChip(
-                                selected = state.onlyVerifiedProvenance,
-                                onClick = onToggleVerifiedOnly,
-                                label = { Text("Verified Provenance") },
-                                modifier = Modifier.testTag("${screenTag}_verified_only"),
+
+                    item(key = "filter_dropdown") {
+                        Box {
+                            ZenqGlassFilterPill(
+                                label = if (state.onlyDirectDownload) "Direct APK Only" else "Filter",
+                                selected = state.onlyDirectDownload,
+                                onClick = { filterMenuExpanded = true },
+                                leadingIcon = Icons.Rounded.FilterList,
+                                trailingIcon = Icons.Rounded.ArrowDropDown,
+                                modifier = Modifier.testTag("${screenTag}_filter_dropdown"),
                             )
+                            DropdownMenu(
+                                expanded = filterMenuExpanded,
+                                onDismissRequest = { filterMenuExpanded = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Direct APK Only") },
+                                    leadingIcon = if (state.onlyDirectDownload) {
+                                        { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        filterMenuExpanded = false
+                                        onToggleDirectOnly()
+                                    },
+                                    modifier = Modifier.testTag("${screenTag}_direct_only"),
+                                )
+                            }
                         }
                     }
+
                     if (state.hasActiveFilters) {
                         item(key = "reset_filters_chip") {
-                            FilterChip(
+                            ZenqGlassFilterPill(
+                                label = "Reset",
                                 selected = false,
                                 onClick = {
                                     localQuery = ""
                                     onSearch("")
                                     onResetFilters()
                                 },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.FilterListOff, contentDescription = null, modifier = Modifier.size(16.dp))
-                                },
-                                label = { Text("Reset Filters") },
+                                leadingIcon = Icons.Rounded.FilterListOff,
                                 modifier = Modifier.testTag("${screenTag}_reset_filters"),
                             )
                         }
@@ -610,7 +655,7 @@ private fun CatalogueMarketplaceScreen(
                     EmptyOrErrorState(
                         icon = icon,
                         title = emptyTitle,
-                        message = state.errorMessage ?: "Tap Retry to fetch verified app listings or clear active filters.",
+                        message = state.errorMessage ?: "Tap Retry to fetch app listings or clear active filters.",
                         actionLabel = actionText,
                         onAction = onEmptyAction,
                     )
@@ -618,7 +663,7 @@ private fun CatalogueMarketplaceScreen(
             } else if (filtered.isNotEmpty()) {
                 item(key = "count_header") {
                     val summaryLabel = buildString {
-                        append("${filtered.size} verified listing${if (filtered.size == 1) "" else "s"}")
+                        append("${filtered.size} app${if (filtered.size == 1) "" else "s"}")
                         if (state.query.isNotBlank()) append(" for \"${state.query}\"")
                         if (state.lastRefreshedMs > 0L) append(" • Synced ${formatLastChecked(state.lastRefreshedMs)}")
                     }
@@ -719,14 +764,7 @@ private fun DiscoveryCarouselShelf(
                         modifier = Modifier.padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Top,
-                        ) {
-                            ZenqAppIcon(appName = app.name, iconUrl = app.iconUrl, size = 44.dp)
-                            TrustStatusPill(status = app.verificationStatus)
-                        }
+                        ZenqAppIcon(appName = app.name, iconUrl = app.iconUrl, size = 44.dp)
                         Text(
                             text = app.name,
                             style = MaterialTheme.typography.titleSmall,
@@ -734,44 +772,26 @@ private fun DiscoveryCarouselShelf(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
-                            text = buildString {
-                                append(app.sourceName)
-                                if (app.versionName.isNotBlank()) append(" • v${app.versionName}")
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = accentColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        val shelfMeta = buildString {
+                            if (app.versionName.isNotBlank()) append("v${app.versionName}")
+                            if (app.category.isNotBlank()) {
+                                if (isNotEmpty()) append(" • ")
+                                append(app.category)
+                            }
+                        }
+                        if (shelfMeta.isNotBlank()) {
+                            Text(
+                                text = shelfMeta,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = accentColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun TrustStatusPill(status: VerificationTrustStatus) {
-    val color = when (status) {
-        VerificationTrustStatus.VERIFIED -> StatusSafe
-        VerificationTrustStatus.SOURCE_AUTHENTICATED -> StatusInfo
-        VerificationTrustStatus.CHECKSUM_UNAVAILABLE,
-        VerificationTrustStatus.SIGNATURE_UNVERIFIED -> StatusWarn
-        VerificationTrustStatus.VERIFICATION_FAILED -> StatusDanger
-        VerificationTrustStatus.UNSUPPORTED -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = color.copy(alpha = 0.14f),
-    ) {
-        Text(
-            text = status.shortLabel,
-            style = MaterialTheme.typography.labelSmall,
-            color = color,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-        )
     }
 }
 
@@ -812,50 +832,22 @@ private fun CatalogueAppRowCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = accentColor.copy(alpha = 0.14f),
-                    ) {
-                        Text(
-                            text = app.classification.badgeLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = accentColor,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
-                    TrustStatusPill(status = app.verificationStatus)
-                    if (app.patches.isNotEmpty()) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f),
-                        ) {
-                            Text(
-                                text = "${app.patches.size} patches",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.tertiary,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
-                }
                 val metaLine = buildList {
-                    add(app.sourceName)
                     if (app.versionName.isNotBlank()) add("v${app.versionName}")
                     if (app.sizeBytes > 0L) add(VersionUtils.formatBytes(app.sizeBytes))
                     val dateStr = app.lastUpdatedLabel.ifBlank { CatalogueNormalizer.formatDateLabel(app.lastUpdatedMs) }
                     if (dateStr.isNotBlank()) add(dateStr)
+                    if (isEmpty() && app.category.isNotBlank()) add(app.category)
                 }.joinToString(" • ")
-                Text(
-                    text = metaLine,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (metaLine.isNotBlank()) {
+                    Text(
+                        text = metaLine,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 if (app.summary.isNotBlank()) {
                     Text(
                         text = app.summary,
@@ -957,7 +949,7 @@ fun CatalogueAppDetailScreen(
     ) {
         SubScreenTopBar(
             title = app?.name ?: "App Details",
-            subtitle = app?.sourceName ?: "",
+            subtitle = app?.developer?.ifBlank { app.category } ?: "",
             onBack = onBack,
         )
         if (app == null) {
@@ -986,16 +978,13 @@ fun CatalogueAppDetailScreen(
                     ZenqAppIcon(appName = app.name, iconUrl = app.iconUrl, size = 72.dp)
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(app.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
+                        val detailSubtitle = app.developer.ifBlank { app.category }
+                        if (detailSubtitle.isNotBlank()) {
                             Text(
-                                text = "${app.classification.badgeLabel} • ${app.sourceName}",
+                                text = detailSubtitle,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = accent,
                             )
-                            TrustStatusPill(status = app.verificationStatus)
                         }
                         if (app.packageName.isNotBlank()) {
                             Text(
@@ -1126,13 +1115,7 @@ fun CatalogueAppDetailScreen(
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
-                            Text("Open on ${app.sourceName}")
-                        }
-                    }
-                    val sourceLink = app.originalProjectUrl.ifBlank { app.webUrl }
-                    if (sourceLink.isNotBlank() && app.canDownloadDirectly) {
-                        OutlinedButton(onClick = { onOpenExternalUrl(sourceLink) }) {
-                            Text("Source Page")
+                            Text("Open Download Page")
                         }
                     }
                 }
@@ -1202,8 +1185,7 @@ fun CatalogueAppDetailScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Release & Provenance", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                        DetailRow("Verification", app.verificationStatus.label)
+                        Text("App Details", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         if (app.developer.isNotBlank()) DetailRow("Developer", app.developer)
                         if (app.versionName.isNotBlank()) {
                             val verStr = if (app.versionCode > 0L) "${app.versionName} (${app.versionCode})" else app.versionName

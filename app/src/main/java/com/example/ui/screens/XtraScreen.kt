@@ -167,19 +167,9 @@ fun XtraScreen(
         item { SectionLabel("Ecosystems & Power Tools") }
         item {
             XtraTile(
-                icon = Icons.Rounded.VerifiedUser,
-                title = "Source Transparency & Repositories",
-                subtitle = "Live source status, capabilities, toggles & per-source sync",
-                accent = StatusSafe,
-                tag = "xtra_source_transparency",
-                onClick = { onNavigate(ZenqRoute.SourceTransparency) },
-            )
-        }
-        item {
-            XtraTile(
                 icon = Icons.Rounded.Storefront,
                 title = "Genuine Apps",
-                subtitle = "Official F-Droid, IzzyOnDroid, Guardian Project & Developer APKs",
+                subtitle = "Official open-source & developer applications",
                 accent = StatusSafe,
                 tag = "xtra_genuine",
                 onClick = { onSelectTab(com.example.domain.AppTab.GENUINE) },
@@ -189,7 +179,7 @@ fun XtraScreen(
             XtraTile(
                 icon = Icons.Rounded.Extension,
                 title = "Modded Apps",
-                subtitle = "Verified ReVanced, Morphe & explicitly patched builds",
+                subtitle = "Explicitly patched ReVanced, Morphe & community builds",
                 accent = MaterialTheme.colorScheme.tertiary,
                 tag = "xtra_modded",
                 onClick = { onSelectTab(com.example.domain.AppTab.MODDED) },
@@ -209,7 +199,7 @@ fun XtraScreen(
             XtraTile(
                 icon = Icons.Rounded.Terminal,
                 title = "Shizuku Apps",
-                subtitle = "Live community awesome-shizuku repository catalogue",
+                subtitle = "Community Shizuku utilities & system tools",
                 accent = StatusInfo,
                 tag = "xtra_shizuku",
                 onClick = { onNavigate(ZenqRoute.ShizukuCatalog) },

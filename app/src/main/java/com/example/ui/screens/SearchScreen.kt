@@ -368,37 +368,6 @@ fun SearchScreen(
                         }
                     }
 
-                    // Forge Dropdown Pill
-                    item(key = "pill_forge") {
-                        Box {
-                            ZenqGlassFilterPill(
-                                label = selectedForge?.label ?: "Forge: All",
-                                selected = selectedForge != null,
-                                onClick = { showForgeMenu = true },
-                                trailingIcon = Icons.Rounded.ArrowDropDown,
-                            )
-                            DropdownMenu(
-                                expanded = showForgeMenu,
-                                onDismissRequest = { showForgeMenu = false },
-                            ) {
-                                forges.forEach { forge ->
-                                    DropdownMenuItem(
-                                        text = { Text(forge?.label ?: "All Forges") },
-                                        leadingIcon = {
-                                            if (selectedForge == forge) {
-                                                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            }
-                                        },
-                                        onClick = {
-                                            onSelectForge(forge)
-                                            showForgeMenu = false
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-
                     // Ask AI Glass Pill
                     item(key = "pill_ai") {
                         ZenqGlassFilterPill(
