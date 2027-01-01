@@ -28,17 +28,19 @@ class UpdateNotifier(
 ) {
     fun ensureChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = context.getSystemService(NotificationManager::class.java) ?: return
-            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-                nm.createNotificationChannel(
-                    NotificationChannel(
-                        CHANNEL_ID,
-                        "App Updates",
-                        NotificationManager.IMPORTANCE_DEFAULT,
-                    ).apply {
-                        description = "Notifications when tracked ZENQ STORE apps have newer verified releases"
-                    }
-                )
+            runCatching {
+                val nm = context.getSystemService(NotificationManager::class.java) ?: return
+                if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+                    nm.createNotificationChannel(
+                        NotificationChannel(
+                            CHANNEL_ID,
+                            "App Updates",
+                            NotificationManager.IMPORTANCE_DEFAULT,
+                        ).apply {
+                            description = "Notifications when tracked ZENQ STORE apps have newer verified releases"
+                        }
+                    )
+                }
             }
         }
     }

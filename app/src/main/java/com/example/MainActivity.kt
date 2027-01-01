@@ -817,7 +817,7 @@ private fun ZenqStoreApp(
                                     },
                                 )
                             } else {
-                                vm.popBack()
+                                LaunchedEffect(route.appId) { vm.popBack() }
                             }
                         }
 

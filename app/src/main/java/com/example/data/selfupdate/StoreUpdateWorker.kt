@@ -44,24 +44,32 @@ class StoreUpdateWorker(
         const val UNIQUE_WORK_NAME = "zenq_store_self_update_check"
 
         fun schedulePeriodicChecks(context: Context) {
-            val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
-                .build()
+            runCatching {
+                val constraints = Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build()
 
-            val request = PeriodicWorkRequestBuilder<StoreUpdateWorker>(12, TimeUnit.HOURS)
-                .setConstraints(constraints)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES)
-                .build()
+                val request = PeriodicWorkRequestBuilder<StoreUpdateWorker>(12, TimeUnit.HOURS)
+                    .setConstraints(constraints)
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES)
+                    .build()
 
-            WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
-                UNIQUE_WORK_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
-                request,
-            )
+                WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
+                    UNIQUE_WORK_NAME,
+                    ExistingPeriodicWorkPolicy.KEEP,
+                    request,
+                )
+            }.onFailure { err ->
+                android.util.Log.w("StoreUpdateWorker", "Failed to schedule periodic self-update checks", err)
+            }
         }
 
         fun cancelPeriodicChecks(context: Context) {
-            WorkManager.getInstance(context.applicationContext).cancelUniqueWork(UNIQUE_WORK_NAME)
+            runCatching {
+                WorkManager.getInstance(context.applicationContext).cancelUniqueWork(UNIQUE_WORK_NAME)
+            }.onFailure { err ->
+                android.util.Log.w("StoreUpdateWorker", "Failed to cancel periodic self-update checks", err)
+            }
         }
     }
 }

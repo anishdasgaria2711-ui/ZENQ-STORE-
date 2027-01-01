@@ -303,15 +303,17 @@ object AppClassificationPolicy {
 
     fun deduplicate(items: List<CatalogueApp>): List<CatalogueApp> {
         val seen = LinkedHashSet<String>()
+        val seenIds = HashSet<String>()
         val result = ArrayList<CatalogueApp>(items.size)
         for (item in items) {
             val pkg = item.packageName.trim().lowercase(Locale.US)
+            val normId = item.stableId.lowercase(Locale.US)
             val key = when {
                 pkg.isNotBlank() && item.sourceId != SOURCE_APKMIRROR_RSS ->
                     "${item.classification.name}|${item.sourceId}|pkg:$pkg"
-                else -> "${item.classification.name}|${item.sourceId}|id:${item.stableId.lowercase(Locale.US)}"
+                else -> "${item.classification.name}|${item.sourceId}|id:$normId"
             }
-            if (seen.add(key)) {
+            if (seen.add(key) && seenIds.add(normId)) {
                 result.add(item)
             }
         }

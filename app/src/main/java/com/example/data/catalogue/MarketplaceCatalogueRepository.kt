@@ -29,8 +29,12 @@ class MarketplaceCatalogueRepository(
     private val perSourceTimeoutMs: Long = 10_000L,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
-    private val cacheDir: File = File(context.cacheDir, "zenq_marketplace_cache").apply { mkdirs() }
-    private val genuineCacheFile = File(cacheDir, "genuine_cache_v1.json")
+    private val cacheDir: File by lazy {
+        File(context.cacheDir, "zenq_marketplace_cache").apply { mkdirs() }
+    }
+    private val genuineCacheFile: File by lazy {
+        File(cacheDir, "genuine_cache_v1.json")
+    }
 
     private val _genuineState = MutableStateFlow(
         MarketplaceCatalogueState(classification = AppClassification.GENUINE)
@@ -274,54 +278,58 @@ class MarketplaceCatalogueRepository(
     }
 
     fun refreshModdedFromCommunity(communityApps: List<StoreApp>, query: String = _moddedState.value.query) {
-        lastCommunitySnapshot = communityApps
-        val clean = query.trim().lowercase(Locale.US)
-        val classified = communityApps.mapNotNull { AppClassificationPolicy.toModdedCatalogueApp(it) }
-        val filtered = if (clean.isEmpty()) {
-            classified
-        } else {
-            classified.filter { app ->
-                app.name.lowercase(Locale.US).contains(clean) ||
-                    app.packageName.lowercase(Locale.US).contains(clean) ||
-                    app.summary.lowercase(Locale.US).contains(clean) ||
-                    app.developer.lowercase(Locale.US).contains(clean) ||
-                    app.patches.any { it.lowercase(Locale.US).contains(clean) }
+        runCatching {
+            lastCommunitySnapshot = communityApps
+            val clean = query.trim().lowercase(Locale.US)
+            val classified = communityApps.mapNotNull { AppClassificationPolicy.toModdedCatalogueApp(it) }
+            val filtered = if (clean.isEmpty()) {
+                classified
+            } else {
+                classified.filter { app ->
+                    app.name.lowercase(Locale.US).contains(clean) ||
+                        app.packageName.lowercase(Locale.US).contains(clean) ||
+                        app.summary.lowercase(Locale.US).contains(clean) ||
+                        app.developer.lowercase(Locale.US).contains(clean) ||
+                        app.patches.any { it.lowercase(Locale.US).contains(clean) }
+                }
             }
+            val deduped = AppClassificationPolicy.deduplicate(filtered)
+                .sortedWith(compareByDescending<CatalogueApp> { it.isFeatured }.thenByDescending { it.stars ?: 0 }.thenBy { it.name.lowercase(Locale.US) })
+
+            val revancedCount = deduped.count { it.sourceName.contains("ReVanced", ignoreCase = true) }
+            val morpheCount = deduped.count { it.sourceName.contains("Morphe", ignoreCase = true) }
+            val otherCount = (deduped.size - revancedCount - morpheCount).coerceAtLeast(0)
+
+            val statuses = listOf(
+                SourceCatalogueStatus(
+                    sourceId = AppClassificationPolicy.SOURCE_REVANCED_MORPHE,
+                    sourceName = "ReVanced / Morphe (Orion-Data)",
+                    classification = AppClassification.MODDED,
+                    status = if (classified.isNotEmpty()) SourceStatus.AVAILABLE else SourceStatus.DEGRADED,
+                    itemCount = deduped.size,
+                    lastUpdatedMs = clockMs(),
+                    isFromCache = true,
+                    supportsDirectDownload = true,
+                    capabilitySummary = "Explicitly tagged community builds ($revancedCount ReVanced • $morpheCount Morphe${if (otherCount > 0) " • $otherCount patched" else ""})",
+                ),
+            )
+
+            _moddedState.value = _moddedState.value.copy(
+                isLoading = false,
+                isSearching = false,
+                apps = deduped,
+                sources = statuses,
+                query = query,
+                lastRefreshedMs = clockMs(),
+                errorMessage = if (classified.isEmpty()) {
+                    "Waiting for Orion-Data catalogue sync to populate verified modded builds."
+                } else if (deduped.isEmpty() && clean.isNotEmpty()) {
+                    "No modded apps matched \"$query\"."
+                } else null,
+            )
+        }.onFailure { err ->
+            android.util.Log.w("MarketplaceRepo", "Failed to classify modded community apps", err)
         }
-        val deduped = AppClassificationPolicy.deduplicate(filtered)
-            .sortedWith(compareByDescending<CatalogueApp> { it.isFeatured }.thenByDescending { it.stars ?: 0 }.thenBy { it.name.lowercase(Locale.US) })
-
-        val revancedCount = deduped.count { it.sourceName.contains("ReVanced", ignoreCase = true) }
-        val morpheCount = deduped.count { it.sourceName.contains("Morphe", ignoreCase = true) }
-        val otherCount = (deduped.size - revancedCount - morpheCount).coerceAtLeast(0)
-
-        val statuses = listOf(
-            SourceCatalogueStatus(
-                sourceId = AppClassificationPolicy.SOURCE_REVANCED_MORPHE,
-                sourceName = "ReVanced / Morphe (Orion-Data)",
-                classification = AppClassification.MODDED,
-                status = if (classified.isNotEmpty()) SourceStatus.AVAILABLE else SourceStatus.DEGRADED,
-                itemCount = deduped.size,
-                lastUpdatedMs = clockMs(),
-                isFromCache = true,
-                supportsDirectDownload = true,
-                capabilitySummary = "Explicitly tagged community builds ($revancedCount ReVanced • $morpheCount Morphe${if (otherCount > 0) " • $otherCount patched" else ""})",
-            ),
-        )
-
-        _moddedState.value = _moddedState.value.copy(
-            isLoading = false,
-            isSearching = false,
-            apps = deduped,
-            sources = statuses,
-            query = query,
-            lastRefreshedMs = clockMs(),
-            errorMessage = if (classified.isEmpty()) {
-                "Waiting for Orion-Data catalogue sync to populate verified modded builds."
-            } else if (deduped.isEmpty() && clean.isNotEmpty()) {
-                "No modded apps matched \"$query\"."
-            } else null,
-        )
     }
 
     fun selectModdedCategory(category: String) {

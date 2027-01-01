@@ -75,31 +75,37 @@ class DownloadEngine(
 
     init {
         scope.launch {
-            val saved = downloadDao.observeAll().first().map { it.toDomain() }
-            // Reset any previously interrupted DOWNLOADING/QUEUED tasks cleanly to PAUSED on restart
-            val restored = saved.map { task ->
-                if (task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.QUEUED) {
-                    val target = File(task.filePath)
-                    val staging = partFileFor(target)
-                    val diskBytes = when {
-                        staging.exists() -> staging.length()
-                        target.exists() -> target.length()
-                        else -> task.downloadedBytes
-                    }
-                    val fixed = task.copy(
-                        status = DownloadStatus.PAUSED,
-                        downloadedBytes = diskBytes,
-                        speedBytesPerSec = 0L,
-                        errorMessage = "Paused after app restart. Tap resume to continue.",
-                    )
-                    downloadDao.upsert(fixed.toEntity())
-                    persistProvenance(fixed)
-                    fixed
-                } else task
-            }
-            synchronized(taskLock) {
-                val existingIds = _tasks.value.mapTo(mutableSetOf()) { it.id }
-                _tasks.value = _tasks.value + restored.filter { it.id !in existingIds }
+            try {
+                val saved = downloadDao.observeAll().first().map { it.toDomain() }
+                // Reset any previously interrupted DOWNLOADING/QUEUED tasks cleanly to PAUSED on restart
+                val restored = saved.map { task ->
+                    if (task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.QUEUED) {
+                        val target = File(task.filePath)
+                        val staging = partFileFor(target)
+                        val diskBytes = when {
+                            staging.exists() -> staging.length()
+                            target.exists() -> target.length()
+                            else -> task.downloadedBytes
+                        }
+                        val fixed = task.copy(
+                            status = DownloadStatus.PAUSED,
+                            downloadedBytes = diskBytes,
+                            speedBytesPerSec = 0L,
+                            errorMessage = "Paused after app restart. Tap resume to continue.",
+                        )
+                        downloadDao.upsert(fixed.toEntity())
+                        persistProvenance(fixed)
+                        fixed
+                    } else task
+                }
+                synchronized(taskLock) {
+                    val existingIds = _tasks.value.mapTo(mutableSetOf()) { it.id }
+                    _tasks.value = _tasks.value + restored.filter { it.id !in existingIds }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                android.util.Log.w("DownloadEngine", "Failed to restore saved downloads on startup", e)
             }
         }
     }

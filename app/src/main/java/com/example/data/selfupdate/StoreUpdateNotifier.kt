@@ -22,17 +22,19 @@ class StoreUpdateNotifier(private val context: Context) {
 
     fun ensureChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = context.getSystemService(NotificationManager::class.java) ?: return
-            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-                nm.createNotificationChannel(
-                    NotificationChannel(
-                        CHANNEL_ID,
-                        "ZENQ STORE Updates",
-                        NotificationManager.IMPORTANCE_DEFAULT,
-                    ).apply {
-                        description = "Notifications when a new version of ZENQ STORE itself is published"
-                    }
-                )
+            runCatching {
+                val nm = context.getSystemService(NotificationManager::class.java) ?: return
+                if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+                    nm.createNotificationChannel(
+                        NotificationChannel(
+                            CHANNEL_ID,
+                            "ZENQ STORE Updates",
+                            NotificationManager.IMPORTANCE_DEFAULT,
+                        ).apply {
+                            description = "Notifications when a new version of ZENQ STORE itself is published"
+                        }
+                    )
+                }
             }
         }
     }

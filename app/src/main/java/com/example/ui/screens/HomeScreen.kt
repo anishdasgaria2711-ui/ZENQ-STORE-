@@ -1049,7 +1049,7 @@ private fun HeroSpotlightPager(
             pageSpacing = 12.dp,
             modifier = Modifier.fillMaxWidth(),
         ) { page ->
-            val app = apps[page]
+            val app = apps.getOrNull(page) ?: return@HorizontalPager
             val palette = remember(app.category) { ZenqIconEngine.categoryPalette(app.category) }
             val isInstalled = app.packageName.isNotBlank() && installedByPackage.containsKey(app.packageName)
             val heroShot = remember(app.screenshots) {

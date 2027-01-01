@@ -185,7 +185,7 @@ private fun CatalogueMarketplaceScreen(
     var showSourcesDialog by remember { mutableStateOf(false) }
 
     val filtered = remember(state.apps, state.selectedSourceId, state.selectedCategory) {
-        state.filteredApps
+        state.filteredApps.distinctBy { it.stableId }
     }
     val featured = remember(filtered, state.query) {
         if (state.query.isNotBlank()) emptyList()

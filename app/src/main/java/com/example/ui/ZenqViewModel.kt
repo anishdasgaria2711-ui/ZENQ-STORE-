@@ -596,13 +596,17 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             settings.collect { s ->
-                container.downloadEngine.updateLimits(s.concurrentDownloads, s.wifiOnlyDownloads)
-                if (s.autoCheckUpdates) {
-                    UpdateWorker.schedulePeriodicUpdates(getApplication())
-                    StoreUpdateWorker.schedulePeriodicChecks(getApplication())
-                } else {
-                    UpdateWorker.cancelPeriodicUpdates(getApplication())
-                    StoreUpdateWorker.cancelPeriodicChecks(getApplication())
+                runCatching {
+                    container.downloadEngine.updateLimits(s.concurrentDownloads, s.wifiOnlyDownloads)
+                    if (s.autoCheckUpdates) {
+                        UpdateWorker.schedulePeriodicUpdates(getApplication())
+                        StoreUpdateWorker.schedulePeriodicChecks(getApplication())
+                    } else {
+                        UpdateWorker.cancelPeriodicUpdates(getApplication())
+                        StoreUpdateWorker.cancelPeriodicChecks(getApplication())
+                    }
+                }.onFailure { err ->
+                    android.util.Log.w(TAG, "Failed to apply settings update", err)
                 }
             }
         }
@@ -614,7 +618,9 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                     _storeState.value = LoadState.Success(main, isFromCache = true)
                 }
                 if (main.isNotEmpty()) {
-                    container.marketplaceCatalogueRepository.refreshModdedFromCommunity(main)
+                    withContext(Dispatchers.Default) {
+                        container.marketplaceCatalogueRepository.refreshModdedFromCommunity(main)
+                    }
                 }
                 val shz = list.filter { it.sourceOrigin == "awesome-shizuku" }
                 if (shz.isNotEmpty() && _shizukuState.value is LoadState.Loading) {
@@ -664,17 +670,29 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         }
         refreshStoreCatalogue()
         viewModelScope.launch {
-            val freshInstalled = withContext(Dispatchers.IO) {
-                container.installedAppsManager.loadInstalledApps(includeSystem = true)
+            try {
+                val freshInstalled = withContext(Dispatchers.IO) {
+                    container.installedAppsManager.loadInstalledApps(includeSystem = true)
+                }
+                _installedApps.value = freshInstalled
+                lastInstalledRefreshAtMs = System.currentTimeMillis()
+                container.updateRepository.syncTrackedWithDevice(freshInstalled)
+                checkForUpdatesIfDue(force = false, notifyUser = false)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "Failed to refresh installed apps on startup", e)
             }
-            _installedApps.value = freshInstalled
-            lastInstalledRefreshAtMs = System.currentTimeMillis()
-            container.updateRepository.syncTrackedWithDevice(freshInstalled)
-            checkForUpdatesIfDue(force = false, notifyUser = false)
         }
         viewModelScope.launch {
-            container.storeUpdateRepository.initialize()
-            checkStoreUpdate(force = false, notifyUser = false)
+            try {
+                container.storeUpdateRepository.initialize()
+                checkStoreUpdate(force = false, notifyUser = false)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "Failed to initialize store update check on startup", e)
+            }
         }
         refreshEnvironmentStatus()
         refreshReleaseNotes()

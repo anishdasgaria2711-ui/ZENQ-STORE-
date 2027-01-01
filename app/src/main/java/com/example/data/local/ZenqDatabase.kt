@@ -382,6 +382,8 @@ abstract class ZenqDatabase : RoomDatabase() {
                     ZenqDatabase::class.java,
                     "zenq_store.db",
                 ).addMigrations(MIGRATION_4_5)
+                    .fallbackToDestructiveMigrationFrom(dropAllTables = true, 1, 2, 3)
+                    .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }
             }
