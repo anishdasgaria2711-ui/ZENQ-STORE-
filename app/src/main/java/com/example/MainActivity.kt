@@ -35,14 +35,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
@@ -206,8 +210,8 @@ private fun ZenqFloatingNavDock(
     onSelectTab: (AppTab) -> Unit,
 ) {
     val mode = LocalAnimationMode.current
-    val tabs = AppTab.entries
-    val selectedIdx = tabs.indexOf(currentTab).coerceAtLeast(0)
+    val tabs = listOf(AppTab.STORE, AppTab.GENUINE, AppTab.MODDED, AppTab.MY_APPS, AppTab.XTRA)
+    val selectedIdx = tabs.indexOf(currentTab).let { if (it >= 0) it else 0 }
     val isLight = (0.299f * MaterialTheme.colorScheme.background.red +
         0.587f * MaterialTheme.colorScheme.background.green +
         0.114f * MaterialTheme.colorScheme.background.blue) > 0.5f
@@ -360,6 +364,10 @@ private fun ZenqStoreApp(
     val searchResults by vm.searchResults.collectAsStateWithLifecycle()
     val unifiedSearchScope by vm.unifiedSearchScope.collectAsStateWithLifecycle()
     val unifiedSearchSnapshot by vm.unifiedSearchSnapshot.collectAsStateWithLifecycle()
+    val genuineCatalogueState by vm.genuineCatalogueState.collectAsStateWithLifecycle()
+    val moddedCatalogueState by vm.moddedCatalogueState.collectAsStateWithLifecycle()
+    val resolvingCatalogueIds by vm.resolvingCatalogueAppIds.collectAsStateWithLifecycle()
+    val catalogueDownloadErrors by vm.catalogueDownloadErrors.collectAsStateWithLifecycle()
     val marketplaceUpdateState by vm.marketplaceUpdateState.collectAsStateWithLifecycle()
     val recentSearches by vm.recentSearches.collectAsStateWithLifecycle()
     val categories by vm.categories.collectAsStateWithLifecycle()
@@ -536,6 +544,40 @@ private fun ZenqStoreApp(
                                     vm.onHomeCardPrimaryAction(app)
                                 },
                             )
+                            AppTab.GENUINE -> com.example.ui.screens.GenuineAppsScreen(
+                                state = genuineCatalogueState,
+                                downloads = downloads,
+                                resolvingIds = resolvingCatalogueIds,
+                                downloadErrors = catalogueDownloadErrors,
+                                onRefresh = { vm.refreshGenuineCatalogue(force = true) },
+                                onSearch = vm::searchGenuineApps,
+                                onSelectSource = vm::selectGenuineSource,
+                                onSelectCategory = vm::selectGenuineCategory,
+                                onLoadMore = vm::loadMoreGenuineApps,
+                                onOpenDetail = { app -> vm.navigateTo(ZenqRoute.CatalogueAppDetail(app.stableId)) },
+                                onDownload = { app ->
+                                    requestNotifPermissionIfNeeded()
+                                    vm.downloadCatalogueApp(app)
+                                },
+                                onInstallTask = vm::installDownloadedTask,
+                                onOpenExternalUrl = vm::openExternalUrl,
+                            )
+                            AppTab.MODDED -> com.example.ui.screens.ModdedAppsScreen(
+                                state = moddedCatalogueState,
+                                downloads = downloads,
+                                resolvingIds = resolvingCatalogueIds,
+                                downloadErrors = catalogueDownloadErrors,
+                                onRefresh = vm::refreshStoreCatalogue,
+                                onSearch = vm::searchModdedApps,
+                                onSelectCategory = vm::selectModdedCategory,
+                                onOpenDetail = { app -> vm.navigateTo(ZenqRoute.CatalogueAppDetail(app.stableId)) },
+                                onDownload = { app ->
+                                    requestNotifPermissionIfNeeded()
+                                    vm.downloadCatalogueApp(app)
+                                },
+                                onInstallTask = vm::installDownloadedTask,
+                                onOpenExternalUrl = vm::openExternalUrl,
+                            )
                             AppTab.SEARCH -> SearchScreen(
                                 query = searchQuery,
                                 categories = categories,
@@ -566,6 +608,34 @@ private fun ZenqStoreApp(
                                 unifiedSearchSnapshot = unifiedSearchSnapshot,
                                 onSelectSearchScope = vm::setUnifiedSearchScope,
                                 onOpenExternalUrl = vm::openExternalUrl,
+                                onDownloadUnifiedListing = { listing ->
+                                    requestNotifPermissionIfNeeded()
+                                    val existing = vm.findCatalogueApp(listing.stableId)
+                                    if (existing != null) {
+                                        vm.downloadCatalogueApp(existing)
+                                    } else {
+                                        vm.downloadCatalogueApp(
+                                            com.example.data.catalogue.CatalogueApp(
+                                                stableId = listing.stableId,
+                                                packageName = listing.packageName,
+                                                name = listing.name,
+                                                summary = listing.description,
+                                                versionName = listing.version,
+                                                iconUrl = listing.iconUrl,
+                                                developer = listing.developer,
+                                                category = listing.category,
+                                                sourceId = listing.sourceId,
+                                                sourceName = listing.sourceName,
+                                                classification = com.example.data.catalogue.AppClassification.GENUINE,
+                                                webUrl = listing.webUrl,
+                                                directDownloadUrl = listing.directDownloadUrl,
+                                                supportsDirectDownload = listing.supportsDirectDownload,
+                                                externalHandoffOnly = listing.externalHandoffOnly,
+                                                backingStoreApp = listing.communityApp,
+                                            )
+                                        )
+                                    }
+                                },
                             )
                             AppTab.MY_APPS -> MyAppsScreen(
                                 allStoreApps = allApps,
@@ -642,6 +712,7 @@ private fun ZenqStoreApp(
                                 bundleCount = bundles.size,
                                 updatesCount = availableUpdates.size,
                                 onNavigate = vm::navigateTo,
+                                onSelectTab = vm::switchTab,
                             )
                         }
 
@@ -678,7 +749,7 @@ private fun ZenqStoreApp(
                             },
                             onCancelDownload = vm::cancelDownload,
                             onInstallDownload = vm::installDownloadedTask,
-                            initialSection = if (route == ZenqRoute.StoreUpdates) 2 else 0,
+                            initialSection = if (route == ZenqRoute.StoreUpdates) 1 else 0,
                             storeUpdateStatus = storeUpdateStatus,
                             storeDownloadState = storeDownloadState,
                             storeLastCheckedAt = storeLastCheckAt,
@@ -871,6 +942,30 @@ private fun ZenqStoreApp(
                             onCheckStoreUpdate = { vm.checkStoreUpdate(force = true) },
                             onOpenStoreUpdates = { vm.navigateTo(ZenqRoute.StoreUpdates) },
                         )
+
+                        is ZenqRoute.CatalogueAppDetail -> {
+                            val catApp = vm.findCatalogueApp(route.stableId)
+                            val catTask = catApp?.let { app ->
+                                downloads.firstOrNull {
+                                    it.appId == app.stableId ||
+                                        (app.packageName.isNotBlank() && it.packageName == app.packageName) ||
+                                        (app.backingStoreApp != null && it.appId == app.backingStoreApp.id)
+                                }
+                            }
+                            com.example.ui.screens.CatalogueAppDetailScreen(
+                                app = catApp,
+                                downloadTask = catTask,
+                                isResolving = catApp?.stableId in resolvingCatalogueIds,
+                                errorText = catApp?.let { catalogueDownloadErrors[it.stableId] },
+                                onBack = { vm.popBack() },
+                                onDownload = { app ->
+                                    requestNotifPermissionIfNeeded()
+                                    vm.downloadCatalogueApp(app)
+                                },
+                                onInstallTask = vm::installDownloadedTask,
+                                onOpenExternalUrl = vm::openExternalUrl,
+                            )
+                        }
 
                         ZenqRoute.Marketplace -> MarketplaceScreen(
                             allApps = allApps,
@@ -1338,6 +1433,8 @@ private fun TabIconWithBadge(
     )
     val icon = when (tab) {
         AppTab.STORE -> if (selected) Icons.Rounded.Explore else Icons.Outlined.Explore
+        AppTab.GENUINE -> if (selected) Icons.Rounded.VerifiedUser else Icons.Outlined.VerifiedUser
+        AppTab.MODDED -> if (selected) Icons.Rounded.Extension else Icons.Outlined.Extension
         AppTab.SEARCH -> if (selected) Icons.Rounded.Search else Icons.Outlined.Search
         AppTab.MY_APPS -> if (selected) Icons.Rounded.Apps else Icons.Outlined.Apps
         AppTab.ORBIT -> if (selected) Icons.Rounded.Hub else Icons.Outlined.Hub

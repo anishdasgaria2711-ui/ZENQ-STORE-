@@ -108,6 +108,24 @@ class AppContainer(context: Context) {
         )
     }
 
+    val fdroidAdapter: com.example.data.catalogue.FDroidGenuineAdapter by lazy {
+        com.example.data.catalogue.FDroidGenuineAdapter(networkClient = networkClient)
+    }
+    val izzyOnDroidAdapter: com.example.data.catalogue.IzzyOnDroidGenuineAdapter by lazy {
+        com.example.data.catalogue.IzzyOnDroidGenuineAdapter(networkClient = networkClient)
+    }
+    val apkMirrorRssAdapter: com.example.data.catalogue.ApkMirrorRssAdapter by lazy {
+        com.example.data.catalogue.ApkMirrorRssAdapter(networkClient = networkClient)
+    }
+    val marketplaceCatalogueRepository: com.example.data.catalogue.MarketplaceCatalogueRepository by lazy {
+        com.example.data.catalogue.MarketplaceCatalogueRepository(
+            context = appContext,
+            fdroidAdapter = fdroidAdapter,
+            izzyAdapter = izzyOnDroidAdapter,
+            apkMirrorRssAdapter = apkMirrorRssAdapter,
+        )
+    }
+
     val apkMirrorConnector: ApkMirrorConnector by lazy { ApkMirrorConnector() }
     val apkPureConnector: ApkPureConnector by lazy { ApkPureConnector() }
     val uptodownConnector: UptodownConnector by lazy { UptodownConnector() }
@@ -124,9 +142,10 @@ class AppContainer(context: Context) {
             ),
             marketplaceConnectors = listOf(
                 officialDeveloperConnector,
-                apkMirrorConnector,
-                apkPureConnector,
-                uptodownConnector,
+            ),
+            genuineRemoteConnectors = listOf(
+                fdroidAdapter,
+                izzyOnDroidAdapter,
             ),
         )
     }

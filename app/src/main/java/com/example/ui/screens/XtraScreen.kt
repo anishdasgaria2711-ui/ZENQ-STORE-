@@ -61,6 +61,7 @@ fun XtraScreen(
     bundleCount: Int,
     updatesCount: Int = 0,
     onNavigate: (ZenqRoute) -> Unit,
+    onSelectTab: (com.example.domain.AppTab) -> Unit = {},
 ) {
     LazyColumn(
         modifier = Modifier
@@ -166,11 +167,31 @@ fun XtraScreen(
         item {
             XtraTile(
                 icon = Icons.Rounded.Storefront,
-                title = "App Marketplace",
-                subtitle = "APKMirror, APKPure, Uptodown handoffs & verified official sites",
+                title = "Genuine Apps",
+                subtitle = "Official F-Droid, IzzyOnDroid & APKMirror RSS discovery",
+                accent = StatusSafe,
+                tag = "xtra_genuine",
+                onClick = { onSelectTab(com.example.domain.AppTab.GENUINE) },
+            )
+        }
+        item {
+            XtraTile(
+                icon = Icons.Rounded.Extension,
+                title = "Modded Apps",
+                subtitle = "Verified ReVanced, Morphe & explicitly patched builds",
+                accent = MaterialTheme.colorScheme.tertiary,
+                tag = "xtra_modded",
+                onClick = { onSelectTab(com.example.domain.AppTab.MODDED) },
+            )
+        }
+        item {
+            XtraTile(
+                icon = Icons.Rounded.Storefront,
+                title = "Orbit Repositories",
+                subtitle = "Add & track custom GitHub, GitLab & Codeberg sources",
                 accent = StatusInfo,
-                tag = "xtra_marketplace",
-                onClick = { onNavigate(ZenqRoute.Marketplace) },
+                tag = "xtra_orbit",
+                onClick = { onSelectTab(com.example.domain.AppTab.ORBIT) },
             )
         }
         item {

@@ -136,6 +136,17 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     private val _releaseNotes = MutableStateFlow<List<ReleaseNoteEntry>>(emptyList())
     val releaseNotes: StateFlow<List<ReleaseNoteEntry>> = _releaseNotes.asStateFlow()
 
+    val genuineCatalogueState: StateFlow<com.example.data.catalogue.MarketplaceCatalogueState> =
+        container.marketplaceCatalogueRepository.genuineState
+    val moddedCatalogueState: StateFlow<com.example.data.catalogue.MarketplaceCatalogueState> =
+        container.marketplaceCatalogueRepository.moddedState
+
+    private val _resolvingCatalogueAppIds = MutableStateFlow<Set<String>>(emptySet())
+    val resolvingCatalogueAppIds: StateFlow<Set<String>> = _resolvingCatalogueAppIds.asStateFlow()
+
+    private val _catalogueDownloadErrors = MutableStateFlow<Map<String, String>>(emptyMap())
+    val catalogueDownloadErrors: StateFlow<Map<String, String>> = _catalogueDownloadErrors.asStateFlow()
+
     // Search & filter state (persisted recent searches via DataStore)
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -562,7 +573,7 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                         forge = forge,
                         collection = collection,
                         sort = sort,
-                        enableRemote = q.trim().length >= 3,
+                        enableRemote = q.trim().length >= 2,
                     ).collect { snapshot ->
                         _unifiedSearchSnapshot.value = snapshot
                     }
@@ -601,6 +612,9 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                 val main = list.filter { it.sourceOrigin == "Orion-Data" }
                 if (main.isNotEmpty() && _storeState.value is LoadState.Loading) {
                     _storeState.value = LoadState.Success(main, isFromCache = true)
+                }
+                if (main.isNotEmpty()) {
+                    container.marketplaceCatalogueRepository.refreshModdedFromCommunity(main)
                 }
                 val shz = list.filter { it.sourceOrigin == "awesome-shizuku" }
                 if (shz.isNotEmpty() && _shizukuState.value is LoadState.Loading) {
@@ -673,6 +687,90 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         }
         _currentTab.value = tab
         _backStack.value = listOf(ZenqRoute.Main)
+        if (tab == AppTab.GENUINE && genuineCatalogueState.value.apps.isEmpty() && !genuineCatalogueState.value.isLoading) {
+            refreshGenuineCatalogue(force = false)
+        }
+    }
+
+    fun refreshGenuineCatalogue(force: Boolean = false) {
+        viewModelScope.launch {
+            container.marketplaceCatalogueRepository.loadGenuineApps(force = force)
+        }
+    }
+
+    fun loadMoreGenuineApps() {
+        viewModelScope.launch {
+            container.marketplaceCatalogueRepository.loadMoreGenuineApps()
+        }
+    }
+
+    fun searchGenuineApps(query: String) {
+        viewModelScope.launch {
+            container.marketplaceCatalogueRepository.searchGenuineApps(query)
+        }
+    }
+
+    fun selectGenuineSource(sourceId: String?) {
+        container.marketplaceCatalogueRepository.selectGenuineSource(sourceId)
+    }
+
+    fun selectGenuineCategory(category: String) {
+        container.marketplaceCatalogueRepository.selectGenuineCategory(category)
+    }
+
+    fun searchModdedApps(query: String) {
+        container.marketplaceCatalogueRepository.searchModdedApps(query)
+    }
+
+    fun selectModdedCategory(category: String) {
+        container.marketplaceCatalogueRepository.selectModdedCategory(category)
+    }
+
+    fun findCatalogueApp(stableId: String): com.example.data.catalogue.CatalogueApp? {
+        return genuineCatalogueState.value.apps.firstOrNull { it.stableId == stableId }
+            ?: moddedCatalogueState.value.apps.firstOrNull { it.stableId == stableId }
+    }
+
+    fun downloadCatalogueApp(app: com.example.data.catalogue.CatalogueApp) {
+        if (app.externalHandoffOnly || !app.supportsDirectDownload) {
+            if (app.webUrl.isNotBlank()) openExternalUrl(app.webUrl)
+            return
+        }
+        val backing = app.backingStoreApp
+        if (backing != null && app.classification == com.example.data.catalogue.AppClassification.MODDED) {
+            onHomeCardPrimaryAction(backing)
+            return
+        }
+        if (app.stableId in _resolvingCatalogueAppIds.value) return
+        viewModelScope.launch {
+            _resolvingCatalogueAppIds.value = _resolvingCatalogueAppIds.value + app.stableId
+            _catalogueDownloadErrors.value = _catalogueDownloadErrors.value - app.stableId
+            try {
+                val res = container.marketplaceCatalogueRepository.resolveGenuineDownload(app)
+                res.onSuccess { resolved ->
+                    val fileName = "${app.packageName.ifBlank { app.name.lowercase().replace(Regex("[^a-z0-9]+"), "_") }}_${resolved.versionCode}.apk"
+                    container.downloadEngine.enqueue(
+                        appId = app.stableId,
+                        appName = app.name,
+                        packageName = resolved.packageName,
+                        version = resolved.versionName,
+                        url = resolved.directApkUrl,
+                        fileName = fileName,
+                        iconUrl = app.iconUrl,
+                        expectedSha256 = resolved.sha256,
+                        sourceId = app.sourceId,
+                        storeId = com.example.core.store.StoreId.APP_MARKETPLACE.name,
+                    )
+                    showBanner("Queued ${app.name} v${resolved.versionName} from ${app.sourceName}")
+                }.onFailure { err ->
+                    val msg = err.localizedMessage ?: "Failed to resolve APK from ${app.sourceName}."
+                    _catalogueDownloadErrors.value = _catalogueDownloadErrors.value + (app.stableId to msg)
+                    showBanner(msg)
+                }
+            } finally {
+                _resolvingCatalogueAppIds.value = _resolvingCatalogueAppIds.value - app.stableId
+            }
+        }
     }
 
     fun navigateTo(route: ZenqRoute) {

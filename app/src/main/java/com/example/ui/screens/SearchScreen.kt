@@ -113,6 +113,7 @@ fun SearchScreen(
     unifiedSearchSnapshot: UnifiedSearchSnapshot? = null,
     onSelectSearchScope: (UnifiedSearchScope) -> Unit = {},
     onOpenExternalUrl: (String) -> Unit = {},
+    onDownloadUnifiedListing: (UnifiedListing) -> Unit = {},
 ) {
     val focusManager = LocalFocusManager.current
     val forges = listOf<ForgeType?>(null, ForgeType.GITHUB, ForgeType.GITLAB, ForgeType.CODEBERG)
@@ -545,8 +546,12 @@ fun SearchScreen(
             }
 
             // 5. Search Results (grouped by storefront while preserving original source identity)
-            val showCommunitySection = unifiedSearchScope != UnifiedSearchScope.APP_MARKETPLACE
-            val showMarketplaceSection = unifiedSearchScope != UnifiedSearchScope.COMMUNITY_HUB
+            val showCommunitySection = unifiedSearchScope == UnifiedSearchScope.ALL ||
+                unifiedSearchScope == UnifiedSearchScope.COMMUNITY_HUB ||
+                unifiedSearchScope == UnifiedSearchScope.MODDED
+            val showMarketplaceSection = unifiedSearchScope == UnifiedSearchScope.ALL ||
+                unifiedSearchScope == UnifiedSearchScope.GENUINE ||
+                unifiedSearchScope == UnifiedSearchScope.APP_MARKETPLACE
             val marketplaceItems = if (showMarketplaceSection) {
                 unifiedSearchSnapshot?.marketplaceResults.orEmpty()
             } else emptyList()
@@ -561,7 +566,7 @@ fun SearchScreen(
                         it.status == SourceStatus.DEGRADED
                 }.orEmpty()
 
-            if (degradedStatuses.isNotEmpty() && query.trim().length >= 3) {
+            if (degradedStatuses.isNotEmpty() && query.trim().length >= 2) {
                 item(key = "source_status_warnings") {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
@@ -657,6 +662,7 @@ fun SearchScreen(
                                 UnifiedExternalListingCard(
                                     listing = listing,
                                     onOpenExternalUrl = onOpenExternalUrl,
+                                    onDownloadListing = onDownloadUnifiedListing,
                                 )
                             }
                         }
@@ -717,11 +723,15 @@ fun SearchScreen(
             }
 
             if (showMarketplaceSection && marketplaceItems.isNotEmpty() &&
-                (query.trim().length >= 2 || unifiedSearchScope == UnifiedSearchScope.APP_MARKETPLACE)
+                (query.trim().length >= 2 || unifiedSearchScope == UnifiedSearchScope.GENUINE || unifiedSearchScope == UnifiedSearchScope.APP_MARKETPLACE)
             ) {
                 item(key = "marketplace_group_header") {
                     Text(
-                        text = "App Marketplace (External Handoffs & Official Sites)",
+                        text = if (unifiedSearchScope == UnifiedSearchScope.GENUINE) {
+                            "Genuine Apps (F-Droid, IzzyOnDroid)"
+                        } else {
+                            "Genuine Apps & Official Sites"
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.secondary,
@@ -733,15 +743,18 @@ fun SearchScreen(
                         UnifiedExternalListingCard(
                             listing = listing,
                             onOpenExternalUrl = onOpenExternalUrl,
+                            onDownloadListing = onDownloadUnifiedListing,
                         )
                     }
                 }
-            } else if (unifiedSearchScope == UnifiedSearchScope.APP_MARKETPLACE && marketplaceItems.isEmpty()) {
+            } else if ((unifiedSearchScope == UnifiedSearchScope.GENUINE || unifiedSearchScope == UnifiedSearchScope.APP_MARKETPLACE) &&
+                marketplaceItems.isEmpty()
+            ) {
                 item(key = "empty_marketplace_search") {
                     EmptyOrErrorState(
                         icon = Icons.Rounded.Search,
-                        title = "Search App Marketplace",
-                        message = "Type at least 2 characters to build official APKMirror, APKPure, Uptodown, and developer site links.",
+                        title = "Search Genuine Apps",
+                        message = "Type at least 2 characters to search F-Droid, IzzyOnDroid, and official developer sites.",
                         actionLabel = "Show All Stores",
                         onAction = { onSelectSearchScope(UnifiedSearchScope.ALL) },
                     )
@@ -774,9 +787,14 @@ fun SearchScreen(
 private fun UnifiedExternalListingCard(
     listing: UnifiedListing,
     onOpenExternalUrl: (String) -> Unit,
+    onDownloadListing: (UnifiedListing) -> Unit = {},
 ) {
+    val canDirectDownload = listing.supportsDirectDownload && !listing.externalHandoffOnly
     Surface(
-        onClick = { if (listing.webUrl.isNotBlank()) onOpenExternalUrl(listing.webUrl) },
+        onClick = {
+            if (canDirectDownload) onDownloadListing(listing)
+            else if (listing.webUrl.isNotBlank()) onOpenExternalUrl(listing.webUrl)
+        },
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier
@@ -790,6 +808,13 @@ private fun UnifiedExternalListingCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (listing.iconUrl.isNotBlank()) {
+                com.example.ui.components.ZenqAppIcon(
+                    appName = listing.name,
+                    iconUrl = listing.iconUrl,
+                    size = 44.dp,
+                )
+            }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = listing.name,
@@ -798,7 +823,7 @@ private fun UnifiedExternalListingCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "${listing.displayOrigin} • ${listing.capabilityNote.ifBlank { if (listing.externalHandoffOnly) "Web Handoff Only" else "Remote Result" }}",
+                    text = "${listing.displayOrigin} • ${listing.capabilityNote.ifBlank { if (canDirectDownload) "Direct APK" else "Web Handoff Only" }}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
@@ -815,9 +840,12 @@ private fun UnifiedExternalListingCard(
                 }
             }
             TextButton(
-                onClick = { if (listing.webUrl.isNotBlank()) onOpenExternalUrl(listing.webUrl) },
+                onClick = {
+                    if (canDirectDownload) onDownloadListing(listing)
+                    else if (listing.webUrl.isNotBlank()) onOpenExternalUrl(listing.webUrl)
+                },
             ) {
-                Text("Open")
+                Text(if (canDirectDownload) "Download" else "Open")
             }
         }
     }

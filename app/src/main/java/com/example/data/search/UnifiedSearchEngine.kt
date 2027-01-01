@@ -7,6 +7,8 @@ import com.example.core.store.StoreId
 import com.example.core.store.UnifiedListing
 import com.example.core.store.UnifiedSearchScope
 import com.example.core.store.UnifiedSearchSnapshot
+import com.example.data.catalogue.AppClassification
+import com.example.data.catalogue.AppClassificationPolicy
 import com.example.data.community.toCommunityUnifiedListing
 import com.example.data.orion.OrionCatalogProcessor
 import com.example.domain.ForgeType
@@ -23,21 +25,11 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeoutOrNull
 
-/**
- * Unified Search Engine across Store A (Community Hub) and Store B (App Marketplace).
- *
- * Guarantees:
- * - Local cached results emitted immediately before remote requests complete.
- * - Remote connectors run concurrently with per-source timeouts and fault isolation.
- * - Obsolete searches are cancelled cooperatively via structured concurrency.
- * - Conservative deduplication: listings are merged only when sharing the exact same
- *   (storeId, sourceId, stable identity) — preserving original source identity and never
- *   collapsing Community Hub and App Marketplace entries into one.
- */
 class UnifiedSearchEngine(
     private val communityRemoteConnectors: List<StoreConnector>,
     private val marketplaceConnectors: List<StoreConnector>,
     private val perSourceTimeoutMs: Long = 6_000L,
+    private val genuineRemoteConnectors: List<StoreConnector> = emptyList(),
 ) {
     fun search(
         query: String,
@@ -51,11 +43,17 @@ class UnifiedSearchEngine(
     ): Flow<UnifiedSearchSnapshot> = channelFlow {
         val trimmed = query.trim()
 
-        // 1. Immediate local search (Community Hub Orion-Data / shizuku cache)
-        val localSearch = if (scope != UnifiedSearchScope.APP_MARKETPLACE) {
+        val scopedCommunityPool = when (scope) {
+            UnifiedSearchScope.MODDED -> localCommunityApps.filter {
+                AppClassificationPolicy.classifyStoreApp(it) == AppClassification.MODDED
+            }
+            UnifiedSearchScope.GENUINE, UnifiedSearchScope.APP_MARKETPLACE -> emptyList()
+            else -> localCommunityApps
+        }
+        val localSearch = if (scopedCommunityPool.isNotEmpty()) {
             OrionCatalogProcessor.searchWithRelevance(
                 query = trimmed,
-                apps = localCommunityApps,
+                apps = scopedCommunityPool,
                 platform = StorePlatform.ALL,
                 category = category,
                 forge = forge,
@@ -69,13 +67,23 @@ class UnifiedSearchEngine(
         val initialCommunity = localSearch.primary.map { it.toCommunityUnifiedListing() }
         val initialDesc = localSearch.mentionedInDescription.map { it.toCommunityUnifiedListing() }
 
-        // 2. Immediate marketplace local/handoff results (non-blocking)
-        val initialMarketplaceResults = if (scope != UnifiedSearchScope.COMMUNITY_HUB) {
+        val includeMarketplace = scope == UnifiedSearchScope.ALL ||
+            scope == UnifiedSearchScope.APP_MARKETPLACE ||
+            scope == UnifiedSearchScope.GENUINE
+        val initialMarketplaceResults = if (includeMarketplace && scope != UnifiedSearchScope.GENUINE) {
             collectSyncMarketplacePreview(trimmed)
         } else emptyList()
         val initialMarketplace = initialMarketplaceResults.flatMap { it.listings }
 
-        val shouldQueryRemote = enableRemote && trimmed.length >= 3 && scope != UnifiedSearchScope.APP_MARKETPLACE
+        val activeConnectors = buildList {
+            if (scope == UnifiedSearchScope.ALL || scope == UnifiedSearchScope.COMMUNITY_HUB) {
+                addAll(communityRemoteConnectors)
+            }
+            if (includeMarketplace) {
+                addAll(genuineRemoteConnectors)
+            }
+        }
+        val shouldQueryRemote = enableRemote && trimmed.length >= 2 && activeConnectors.isNotEmpty()
         send(
             UnifiedSearchSnapshot(
                 query = trimmed,
@@ -90,12 +98,9 @@ class UnifiedSearchEngine(
 
         if (!shouldQueryRemote) return@channelFlow
 
-        // 3. Concurrent, fault-isolated remote connector fan-out
         val accumulatedCommunity = initialCommunity.toMutableList()
         val accumulatedMarketplace = initialMarketplace.toMutableList()
         val statusList = initialMarketplaceResults.toMutableList()
-
-        val activeConnectors = communityRemoteConnectors
 
         supervisorScope {
             val jobs = activeConnectors.map { connector ->
@@ -122,7 +127,6 @@ class UnifiedSearchEngine(
                 }
             }
 
-            // Collect fault-isolated results without letting any failing source drop others.
             val results = jobs.awaitAll()
             for (res in results) {
                 statusList.add(res)
@@ -174,11 +178,6 @@ class UnifiedSearchEngine(
     }
 
     companion object {
-        /**
-         * Conservative deduplication: only merges listings sharing the exact same store,
-         * source, AND canonical identity (packageName/repoUrl/stableId). Listings from
-         * different storefronts or sources are ALWAYS kept separate.
-         */
         fun deduplicateConservative(items: List<UnifiedListing>): List<UnifiedListing> {
             val seen = LinkedHashSet<String>()
             val out = ArrayList<UnifiedListing>(items.size)

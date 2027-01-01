@@ -126,6 +126,8 @@ data class ConnectorSearchResult(
  */
 enum class UnifiedSearchScope(val label: String) {
     ALL("All"),
+    GENUINE("Genuine Apps"),
+    MODDED("Modded Apps"),
     COMMUNITY_HUB("Community Hub"),
     APP_MARKETPLACE("App Marketplace"),
 }
@@ -146,8 +148,8 @@ data class UnifiedSearchSnapshot(
     val totalDirectCount: Int
         get() = when (scope) {
             UnifiedSearchScope.ALL -> communityResults.size + marketplaceResults.size
-            UnifiedSearchScope.COMMUNITY_HUB -> communityResults.size
-            UnifiedSearchScope.APP_MARKETPLACE -> marketplaceResults.size
+            UnifiedSearchScope.GENUINE, UnifiedSearchScope.APP_MARKETPLACE -> marketplaceResults.size
+            UnifiedSearchScope.MODDED, UnifiedSearchScope.COMMUNITY_HUB -> communityResults.size
         }
 
     val isEmpty: Boolean

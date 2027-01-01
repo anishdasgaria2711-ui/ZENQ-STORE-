@@ -100,6 +100,8 @@ enum class ForgeType(val label: String) {
 
 enum class AppTab(val label: String) {
     STORE("Store"),
+    GENUINE("Genuine"),
+    MODDED("Modded"),
     SEARCH("Search"),
     MY_APPS("My Apps"),
     ORBIT("Orbit"),
@@ -111,6 +113,7 @@ sealed interface ZenqRoute {
     data object Updates : ZenqRoute
     data object StoreUpdates : ZenqRoute
     data class AppDetail(val appId: String, val sourceHint: String = "store") : ZenqRoute
+    data class CatalogueAppDetail(val stableId: String) : ZenqRoute
     data object Sentinel : ZenqRoute
     data object ShizukuCatalog : ZenqRoute
     data object MagiskModules : ZenqRoute
