@@ -400,12 +400,14 @@ sealed interface InstallState {
         val progress: Float = -1f,
         val stageLabel: String = "",
         val filePath: String = "",
-        val canTrySystemInstaller: Boolean = false,
+        val iconUrl: String = "",
     ) : InstallState
     data class PendingUserAction(
         val packageName: String,
         val appName: String = "",
-        val canLaunchConfirm: Boolean = true,
+        val confirmationId: Long = 0L,
+        val handedOffToSystem: Boolean = false,
+        val iconUrl: String = "",
     ) : InstallState
     data class Success(val packageName: String, val appName: String) : InstallState
     data class Failed(
@@ -413,7 +415,8 @@ sealed interface InstallState {
         val reason: String,
         val appName: String = "",
         val filePath: String = "",
-        val canTrySystemInstaller: Boolean = false,
+        val iconUrl: String = "",
+        val canRetry: Boolean = false,
     ) : InstallState
 }
 

@@ -12,7 +12,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import androidx.core.content.FileProvider
 import com.example.domain.InstallState
 import com.example.domain.VersionUtils
 import kotlinx.coroutines.CoroutineScope
@@ -31,47 +30,151 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
+/**
+ * Single-flight coordinator for active PackageInstaller sessions and one-shot confirmation intents.
+ * Guarantees:
+ * - Only one active installation session can exist for a given package/file at a time.
+ * - Each PendingUserAction confirmation Intent can be consumed and launched at most once
+ *   even across Activity recreation or Compose recomposition.
+ * - Terminal callbacks cleanly clear session tracking so Retry and future installs work reliably.
+ */
 object InstallStatusBus {
     private val _state = MutableStateFlow<InstallState>(InstallState.Idle)
     val state: StateFlow<InstallState> = _state.asStateFlow()
 
-    @Volatile
-    var pendingConfirmIntent: Intent? = null
-        private set
+    private val confirmationSeq = AtomicLong(1L)
+    private val launchedConfirmationIds = ConcurrentHashMap.newKeySet<Long>()
+    private val activeLock = Any()
 
-    private val autoLaunchConsumed = AtomicBoolean(false)
+    @Volatile
+    private var pendingConfirmIntent: Intent? = null
+
+    @Volatile
+    private var pendingConfirmationId: Long = 0L
+
+    @Volatile
+    private var activeSessionId: Int = -1
+
+    @Volatile
+    private var activePackageKey: String = ""
+
+    @Volatile
+    private var activeFilePathKey: String = ""
+
+    @Volatile
+    private var activeIconUrl: String = ""
 
     fun emit(newState: InstallState) {
         _state.value = newState
     }
 
-    fun setPendingConfirmIntent(intent: Intent?) {
-        pendingConfirmIntent = intent
-        autoLaunchConsumed.set(false)
+    fun tryAcquireActiveInstall(filePath: String, packageName: String, iconUrl: String): Boolean {
+        synchronized(activeLock) {
+            val cleanPkg = packageName.trim().lowercase(Locale.US)
+            val cleanPath = filePath.trim()
+            val current = _state.value
+            val busy = activeSessionId != -1 ||
+                current is InstallState.Installing ||
+                current is InstallState.PendingUserAction
+            if (busy) {
+                // Reject duplicate rapid taps on the same package/file or while another session is active.
+                val sameTarget = (cleanPath.isNotBlank() && cleanPath == activeFilePathKey) ||
+                    (cleanPkg.isNotBlank() && cleanPkg == activePackageKey)
+                if (sameTarget || activeSessionId != -1 || current is InstallState.PendingUserAction) {
+                    return false
+                }
+            }
+            activeFilePathKey = cleanPath
+            activePackageKey = cleanPkg
+            activeIconUrl = iconUrl
+            return true
+        }
     }
 
-    fun consumeAutoLaunchConfirmIntent(): Intent? {
-        val current = pendingConfirmIntent ?: return null
-        return if (autoLaunchConsumed.compareAndSet(false, true)) current else null
+    fun updateActiveIdentity(sessionId: Int, packageName: String) {
+        synchronized(activeLock) {
+            if (sessionId != -1) activeSessionId = sessionId
+            if (packageName.isNotBlank()) activePackageKey = packageName.trim().lowercase(Locale.US)
+        }
     }
 
-    fun consumePendingConfirmIntent(): Intent? {
-        val current = pendingConfirmIntent
-        pendingConfirmIntent = null
-        autoLaunchConsumed.set(true)
-        return current
+    fun currentActiveSessionId(): Int = activeSessionId
+
+    fun currentActiveIconUrl(): String = activeIconUrl
+
+    fun registerPendingConfirmIntent(intent: Intent?): Long {
+        synchronized(activeLock) {
+            if (intent == null) {
+                pendingConfirmIntent = null
+                pendingConfirmationId = 0L
+                return 0L
+            }
+            val nextId = confirmationSeq.getAndIncrement()
+            pendingConfirmIntent = intent
+            pendingConfirmationId = nextId
+            return nextId
+        }
     }
 
-    fun peekPendingConfirmIntent(): Intent? = pendingConfirmIntent
+    /**
+     * Atomically consumes the pending confirmation Intent for [confirmationId] at most ONCE.
+     * Any subsequent call (due to Activity recreation, LaunchedEffect re-entry, or duplicate
+     * callbacks) returns null.
+     */
+    fun consumeConfirmIntentOnce(confirmationId: Long): Intent? {
+        if (confirmationId <= 0L) return null
+        synchronized(activeLock) {
+            if (confirmationId != pendingConfirmationId) return null
+            val intent = pendingConfirmIntent ?: return null
+            if (!launchedConfirmationIds.add(confirmationId)) return null
+            pendingConfirmIntent = null
+            return intent
+        }
+    }
+
+    fun markConfirmationHandedOff(confirmationId: Long) {
+        val current = _state.value
+        if (current is InstallState.PendingUserAction && current.confirmationId == confirmationId) {
+            _state.value = current.copy(handedOffToSystem = true)
+        }
+    }
+
+    fun hasActiveOrPendingSession(): Boolean {
+        val current = _state.value
+        return activeSessionId != -1 ||
+            current is InstallState.Installing ||
+            current is InstallState.PendingUserAction
+    }
+
+    fun clearActiveSession(terminalState: InstallState? = null) {
+        synchronized(activeLock) {
+            pendingConfirmIntent = null
+            pendingConfirmationId = 0L
+            activeSessionId = -1
+            activePackageKey = ""
+            activeFilePathKey = ""
+            activeIconUrl = ""
+        }
+        if (terminalState != null) {
+            _state.value = terminalState
+        }
+    }
 
     fun reset() {
-        pendingConfirmIntent = null
-        autoLaunchConsumed.set(false)
-        _state.value = InstallState.Idle
+        clearActiveSession(InstallState.Idle)
+    }
+
+    /** Exposed solely for deterministic unit tests to avoid cross-test static contamination. */
+    internal fun resetAllForTests() {
+        launchedConfirmationIds.clear()
+        confirmationSeq.set(1L)
+        clearActiveSession(InstallState.Idle)
     }
 }
 
@@ -82,7 +185,10 @@ class InstallResultReceiver : BroadcastReceiver() {
         val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
         val appName = intent.getStringExtra(EXTRA_APP_NAME).orEmpty().ifBlank { pkg }
         val filePath = intent.getStringExtra(EXTRA_FILE_PATH).orEmpty()
-        val isSingleApk = filePath.isNotBlank() && filePath.lowercase(Locale.US).endsWith(".apk")
+        val iconUrl = intent.getStringExtra(EXTRA_ICON_URL).orEmpty().ifBlank { InstallStatusBus.currentActiveIconUrl() }
+        val isBundle = filePath.lowercase(Locale.US).let {
+            it.endsWith(".apks") || it.endsWith(".xapk") || it.endsWith(".apkm") || it.endsWith(".zip")
+        }
 
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
@@ -93,126 +199,151 @@ class InstallResultReceiver : BroadcastReceiver() {
                     intent.getParcelableExtra(Intent.EXTRA_INTENT)
                 }
                 if (confirmIntent != null) {
+                    // Guard against duplicate STATUS_PENDING_USER_ACTION broadcasts for an already-handed-off session
+                    val existing = InstallStatusBus.state.value
+                    if (existing is InstallState.PendingUserAction &&
+                        existing.handedOffToSystem &&
+                        (pkg.isBlank() || existing.packageName == pkg)
+                    ) {
+                        return
+                    }
                     confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    // Store once and let foreground MainActivity's LaunchedEffect launch it cleanly
-                    // (eliminates double-startActivity races & BAL rejections on Android 12-16).
-                    InstallStatusBus.setPendingConfirmIntent(confirmIntent)
+                    val confirmId = InstallStatusBus.registerPendingConfirmIntent(confirmIntent)
                     InstallStatusBus.emit(
                         InstallState.PendingUserAction(
                             packageName = pkg,
                             appName = appName,
-                            canLaunchConfirm = true,
+                            confirmationId = confirmId,
+                            handedOffToSystem = false,
+                            iconUrl = iconUrl,
                         )
                     )
                 } else {
-                    InstallStatusBus.emit(
+                    InstallStatusBus.clearActiveSession(
                         InstallState.Failed(
                             packageName = pkg,
-                            reason = "System install confirmation dialog was unavailable.",
+                            reason = "Android installation confirmation dialog was unavailable. Tap Retry to try again.",
                             appName = appName,
                             filePath = filePath,
-                            canTrySystemInstaller = isSingleApk,
+                            iconUrl = iconUrl,
+                            canRetry = filePath.isNotBlank(),
                         )
                     )
                 }
             }
             PackageInstaller.STATUS_SUCCESS -> {
-                InstallStatusBus.setPendingConfirmIntent(null)
-                InstallStatusBus.emit(InstallState.Success(pkg, appName))
+                InstallStatusBus.clearActiveSession(InstallState.Success(pkg, appName))
             }
             PackageInstaller.STATUS_FAILURE_ABORTED -> {
-                InstallStatusBus.setPendingConfirmIntent(null)
-                InstallStatusBus.emit(
+                InstallStatusBus.clearActiveSession(
                     InstallState.Failed(
                         packageName = pkg,
-                        reason = "Installation cancelled.",
+                        reason = "Installation cancelled. Your downloaded APK is still saved if you want to retry.",
                         appName = appName,
                         filePath = filePath,
-                        canTrySystemInstaller = isSingleApk,
+                        iconUrl = iconUrl,
+                        canRetry = filePath.isNotBlank(),
                     )
                 )
             }
             PackageInstaller.STATUS_FAILURE_CONFLICT -> {
-                InstallStatusBus.setPendingConfirmIntent(null)
-                InstallStatusBus.emit(
+                InstallStatusBus.clearActiveSession(
                     InstallState.Failed(
                         packageName = pkg,
-                        reason = "Signature conflict or downgrade rejected. Uninstall the existing version signed by a different key before installing. ${message.takeIf { it.isNotBlank() }?.let { "($it)" }.orEmpty()}".trim(),
+                        reason = "Signing conflict or downgrade rejected. The installed version of $appName was signed by a different key or is newer. Uninstall the existing version first if you trust this source.${formatDetail(message)}",
                         appName = appName,
                         filePath = filePath,
-                        canTrySystemInstaller = false,
+                        iconUrl = iconUrl,
+                        canRetry = false,
                     )
                 )
             }
             PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> {
-                InstallStatusBus.setPendingConfirmIntent(null)
-                InstallStatusBus.emit(
+                InstallStatusBus.clearActiveSession(
                     InstallState.Failed(
                         packageName = pkg,
-                        reason = "Incompatible APK for this device's CPU (${Build.SUPPORTED_ABIS.joinToString()}) or Android version. Pick another variant. ${message.takeIf { it.isNotBlank() }?.let { "($it)" }.orEmpty()}".trim(),
+                        reason = "Incompatible package for this device's CPU (${Build.SUPPORTED_ABIS.joinToString()}) or Android version. Pick another variant.${formatDetail(message)}",
                         appName = appName,
                         filePath = filePath,
-                        canTrySystemInstaller = isSingleApk,
+                        iconUrl = iconUrl,
+                        canRetry = false,
                     )
                 )
             }
             PackageInstaller.STATUS_FAILURE_STORAGE -> {
-                InstallStatusBus.setPendingConfirmIntent(null)
-                InstallStatusBus.emit(
+                InstallStatusBus.clearActiveSession(
                     InstallState.Failed(
                         packageName = pkg,
-                        reason = "Insufficient free storage to install $appName. Free up space and retry.",
+                        reason = "Insufficient free storage to install $appName. Free up space and tap Retry.",
                         appName = appName,
                         filePath = filePath,
-                        canTrySystemInstaller = false,
+                        iconUrl = iconUrl,
+                        canRetry = filePath.isNotBlank(),
                     )
                 )
             }
             PackageInstaller.STATUS_FAILURE_INVALID -> {
-                InstallStatusBus.setPendingConfirmIntent(null)
-                InstallStatusBus.emit(
+                val reason = if (isBundle) {
+                    "Split APK installation failed: required package components could not be verified or installed. Re-download the bundle and retry.${formatDetail(message)}"
+                } else {
+                    "Invalid or incomplete APK package. Please re-download and retry.${formatDetail(message)}"
+                }
+                InstallStatusBus.clearActiveSession(
                     InstallState.Failed(
                         packageName = pkg,
-                        reason = "Invalid APK or missing split APKs inside the archive. Try re-downloading or using the system installer. ${message.takeIf { it.isNotBlank() }?.let { "($it)" }.orEmpty()}".trim(),
+                        reason = reason,
                         appName = appName,
                         filePath = filePath,
-                        canTrySystemInstaller = isSingleApk,
+                        iconUrl = iconUrl,
+                        canRetry = filePath.isNotBlank(),
                     )
                 )
             }
             PackageInstaller.STATUS_FAILURE_BLOCKED -> {
-                InstallStatusBus.setPendingConfirmIntent(null)
-                InstallStatusBus.emit(
+                InstallStatusBus.clearActiveSession(
                     InstallState.Failed(
                         packageName = pkg,
-                        reason = "Installation was blocked by Android security policy or device UI restrictions. You can try the system installer below. ${message.takeIf { it.isNotBlank() }?.let { "($it)" }.orEmpty()}".trim(),
+                        reason = "Installation was blocked by Android security policy or device restrictions.${formatDetail(message)}",
                         appName = appName,
                         filePath = filePath,
-                        canTrySystemInstaller = isSingleApk,
+                        iconUrl = iconUrl,
+                        canRetry = filePath.isNotBlank(),
                     )
                 )
             }
             else -> {
-                InstallStatusBus.setPendingConfirmIntent(null)
-                InstallStatusBus.emit(
+                InstallStatusBus.clearActiveSession(
                     InstallState.Failed(
                         packageName = pkg,
-                        reason = message.ifBlank { "PackageInstaller returned status $status" },
+                        reason = message.ifBlank { "Android PackageInstaller returned status $status." },
                         appName = appName,
                         filePath = filePath,
-                        canTrySystemInstaller = isSingleApk,
+                        iconUrl = iconUrl,
+                        canRetry = filePath.isNotBlank(),
                     )
                 )
             }
         }
     }
 
+    private fun formatDetail(message: String): String =
+        message.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+
     companion object {
         const val EXTRA_APP_NAME = "zenq_app_name"
         const val EXTRA_FILE_PATH = "zenq_file_path"
+        const val EXTRA_ICON_URL = "zenq_icon_url"
     }
 }
 
+/**
+ * Single installation authority for ZENQ STORE.
+ * Uses Android's native PackageInstaller.Session API exclusively for standard APKs,
+ * split APKs, APKS/XAPK/APKM bundles, and ZENQ STORE self-updates.
+ *
+ * Secondary FileProvider + Intent.ACTION_VIEW fallback routes have been intentionally removed
+ * so two competing installers can never race or show duplicate dialogs.
+ */
 class AppInstaller(private val context: Context) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -223,9 +354,6 @@ class AppInstaller(private val context: Context) {
     private var activeCallback: PackageInstaller.SessionCallback? = null
 
     @Volatile
-    private var activeInstallPath: String? = null
-
-    @Volatile
     private var currentSessionId: Int = -1
 
     @Volatile
@@ -234,8 +362,7 @@ class AppInstaller(private val context: Context) {
     fun cancelActiveInstall() {
         watchdogJob?.cancel()
         watchdogJob = null
-        activeInstallPath = null
-        val sid = currentSessionId
+        val sid = currentSessionId.takeIf { it != -1 } ?: InstallStatusBus.currentActiveSessionId()
         currentSessionId = -1
         val installer = context.packageManager.packageInstaller
         if (sid != -1) {
@@ -261,118 +388,92 @@ class AppInstaller(private val context: Context) {
         }
     }
 
-    fun installViaSystemIntent(filePath: String, appName: String, packageName: String): Boolean {
+    suspend fun installFile(
+        filePath: String,
+        appName: String,
+        packageName: String,
+        iconUrl: String = "",
+    ) = withContext(Dispatchers.IO) {
         val file = File(filePath)
-        if (!file.exists() || !file.canRead()) {
-            InstallStatusBus.emit(
-                InstallState.Failed(
-                    packageName = packageName,
-                    reason = "APK file not found on disk. Please re-download.",
-                    appName = appName,
-                )
-            )
-            return false
-        }
-        return runCatching {
-            val uri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                file,
-            )
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(intent)
-            InstallStatusBus.reset()
-            true
-        }.onFailure { e ->
-            InstallStatusBus.emit(
-                InstallState.Failed(
-                    packageName = packageName,
-                    reason = e.localizedMessage ?: "Unable to launch system installer.",
-                    appName = appName,
-                    filePath = filePath,
-                    canTrySystemInstaller = false,
-                )
-            )
-        }.getOrDefault(false)
-    }
-
-    suspend fun installFile(filePath: String, appName: String, packageName: String) = withContext(Dispatchers.IO) {
-        val file = File(filePath)
-        val isSingleApk = file.name.lowercase(Locale.US).endsWith(".apk")
         if (!file.exists() || !file.canRead() || file.length() < 256L) {
-            InstallStatusBus.emit(
+            InstallStatusBus.clearActiveSession(
                 InstallState.Failed(
                     packageName = packageName,
-                    reason = "Downloaded file is missing or incomplete. Please re-download.",
+                    reason = "Downloaded package is missing or incomplete. Please re-download.",
                     appName = appName,
+                    iconUrl = iconUrl,
+                    canRetry = false,
                 )
             )
             return@withContext
         }
         if (!canRequestPackageInstalls()) {
-            InstallStatusBus.emit(
+            InstallStatusBus.clearActiveSession(
                 InstallState.Failed(
                     packageName = packageName,
                     reason = "Enable 'Install unknown apps' for ZENQ STORE in Android Settings to install packages.",
                     appName = appName,
                     filePath = filePath,
-                    canTrySystemInstaller = isSingleApk,
+                    iconUrl = iconUrl,
+                    canRetry = true,
                 )
             )
             return@withContext
         }
 
-        // Ignore duplicate rapid taps while the exact same file is actively staging or awaiting confirmation.
-        if (activeInstallPath == filePath && installMutex.isLocked) {
-            return@withContext
-        }
-        val currentState = InstallStatusBus.state.value
-        if (currentState is InstallState.PendingUserAction &&
-            packageName.isNotBlank() &&
-            currentState.packageName == packageName
-        ) {
+        // Single-flight guard: reject duplicate rapid taps while a session is staging, committed, or awaiting user action.
+        if (!InstallStatusBus.tryAcquireActiveInstall(filePath, packageName, iconUrl)) {
             return@withContext
         }
 
         installMutex.withLock {
             watchdogJob?.cancel()
             watchdogJob = null
-            activeInstallPath = filePath
-            InstallStatusBus.setPendingConfirmIntent(null)
+            // Stage 1: Processing installation (indeterminate — no invented percentage)
             InstallStatusBus.emit(
                 InstallState.Installing(
                     packageName = packageName,
                     appName = appName,
-                    message = "Preparing package…",
+                    message = "Processing installation…",
                     progress = -1f,
-                    stageLabel = "Preparing",
-                    filePath = if (isSingleApk) filePath else "",
+                    stageLabel = "Processing installation",
+                    filePath = filePath,
+                    iconUrl = iconUrl,
                 )
             )
 
             var tempBaseFile: File? = null
             var bundleZip: ZipFile? = null
-            var createdSessionId: Int = -1
+            var createdSessionId = -1
+            val sessionCommitted = AtomicBoolean(false)
             val installer = context.packageManager.packageInstaller
             try {
-                // Clean up any stale uncommitted sessions from prior interrupted installs.
+                // Clean up only stale UNCOMMITTED sessions from prior interrupted attempts.
                 runCatching {
                     installer.mySessions.forEach { info ->
-                        if (!info.isCommitted) {
+                        if (!info.isCommitted && info.sessionId != currentSessionId) {
                             installer.abandonSession(info.sessionId)
                         }
                     }
                 }
 
+                // Stage 2: Validating application package
+                InstallStatusBus.emit(
+                    InstallState.Installing(
+                        packageName = packageName,
+                        appName = appName,
+                        message = "Validating application package…",
+                        progress = -1f,
+                        stageLabel = "Validating application package",
+                        filePath = filePath,
+                        iconUrl = iconUrl,
+                    )
+                )
+
                 val lower = file.name.lowercase(Locale.US)
                 val isBundle = lower.endsWith(".apks") || lower.endsWith(".xapk") || lower.endsWith(".apkm") || lower.endsWith(".zip")
 
                 var archiveInfo: PackageInfo? = null
-                var verifiedPkgName = ""
-                var effectivePkgName = packageName
                 var totalBytes = file.length().coerceAtLeast(1L)
                 var selectedBundleEntries: List<ZipEntry> = emptyList()
                 var baseBundleEntry: ZipEntry? = null
@@ -382,13 +483,14 @@ class AppInstaller(private val context: Context) {
                     bundleZip = openedZip
                     selectedBundleEntries = selectCompatibleBundleEntries(openedZip)
                     if (selectedBundleEntries.isEmpty()) {
-                        InstallStatusBus.emit(
+                        InstallStatusBus.clearActiveSession(
                             InstallState.Failed(
                                 packageName = packageName,
-                                reason = "No installable APK entries found inside bundle.",
+                                reason = "Split APK installation failed: no installable APK components were found inside the bundle.",
                                 appName = appName,
                                 filePath = filePath,
-                                canTrySystemInstaller = false,
+                                iconUrl = iconUrl,
+                                canRetry = false,
                             )
                         )
                         return@withLock
@@ -414,20 +516,33 @@ class AppInstaller(private val context: Context) {
                 } else {
                     archiveInfo = readPackageArchiveInfo(file)
                     if (archiveInfo == null && !hasManifestEntry(file)) {
-                        InstallStatusBus.emit(
+                        InstallStatusBus.clearActiveSession(
                             InstallState.Failed(
                                 packageName = packageName,
                                 reason = "Downloaded APK is corrupt or incomplete (not a valid Android package). Please delete and re-download.",
                                 appName = appName,
                                 filePath = filePath,
-                                canTrySystemInstaller = false,
+                                iconUrl = iconUrl,
+                                canRetry = false,
                             )
                         )
                         return@withLock
                     }
                 }
 
-                // Run pre-install compatibility & safety checks before opening a PackageInstaller session
+                // Stage 3: Checking compatibility
+                InstallStatusBus.emit(
+                    InstallState.Installing(
+                        packageName = packageName,
+                        appName = appName,
+                        message = "Checking device, signature, and version compatibility…",
+                        progress = -1f,
+                        stageLabel = "Checking compatibility",
+                        filePath = filePath,
+                        iconUrl = iconUrl,
+                    )
+                )
+
                 val compatibilityTargetFile = tempBaseFile ?: file
                 val resolvedArchiveInfo = archiveInfo ?: PackageCompatibilityChecker.readArchiveWithSignatures(context, compatibilityTargetFile)
                 val archivePkg = resolvedArchiveInfo?.packageName?.takeIf { it.isNotBlank() }.orEmpty()
@@ -457,25 +572,24 @@ class AppInstaller(private val context: Context) {
                 )
                 if (!compatReport.isCompatible) {
                     val primaryIssue = compatReport.blockingIssues.first()
-                    val allowSystemFallback = primaryIssue.code == CompatibilityIssueCode.ABI_MISMATCH && isSingleApk
-                    InstallStatusBus.emit(
+                    InstallStatusBus.clearActiveSession(
                         InstallState.Failed(
                             packageName = archivePkg.ifBlank { packageName },
                             reason = primaryIssue.message,
                             appName = appName,
                             filePath = filePath,
-                            canTrySystemInstaller = allowSystemFallback,
+                            iconUrl = iconUrl,
+                            canRetry = false,
                         )
                     )
                     return@withLock
                 }
 
-                verifiedPkgName = archivePkg
-                effectivePkgName = verifiedPkgName.ifBlank { packageName }
+                val verifiedPkgName = archivePkg
+                val effectivePkgName = verifiedPkgName.ifBlank { packageName }
                 val canAutoUpdate = effectivePkgName.isNotBlank() && canUpdateWithoutUserAction(effectivePkgName)
 
                 val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-                    // Only pin package name when confirmed directly from the APK's own manifest!
                     if (verifiedPkgName.isNotBlank()) {
                         setAppPackageName(verifiedPkgName)
                     }
@@ -485,8 +599,6 @@ class AppInstaller(private val context: Context) {
                         setInstallReason(PackageManager.INSTALL_REASON_USER)
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        // Only request USER_ACTION_NOT_REQUIRED when ZENQ STORE is the verified installer/update owner;
-                        // otherwise request confirmation upfront to avoid OEM PackageInstaller stalls.
                         setRequireUserAction(
                             if (canAutoUpdate) {
                                 PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED
@@ -503,14 +615,17 @@ class AppInstaller(private val context: Context) {
                 createdSessionId = installer.createSession(params)
                 val activeSessionId = createdSessionId
                 currentSessionId = activeSessionId
+                InstallStatusBus.updateActiveIdentity(activeSessionId, effectivePkgName)
                 registerProgressCallback(
                     installer = installer,
                     sessionId = activeSessionId,
                     packageName = effectivePkgName,
                     appName = appName,
-                    filePath = if (isSingleApk) filePath else "",
+                    filePath = filePath,
+                    iconUrl = iconUrl,
                 )
 
+                // Stage 4: Preparing installation (genuine byte-copy progress only)
                 var copiedTotal = 0L
                 var lastEmitTime = 0L
                 val buffer = ByteArray(2 * 1024 * 1024)
@@ -519,16 +634,21 @@ class AppInstaller(private val context: Context) {
                     val now = System.currentTimeMillis()
                     if (!force && now - lastEmitTime < 180L) return
                     lastEmitTime = now
-                    val copyProgress = (copiedTotal.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-                    val pct = (copyProgress * 100f).toInt()
+                    val hasRealTotal = totalBytes > 0L
+                    val copyProgress = if (hasRealTotal) (copiedTotal.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else -1f
                     InstallStatusBus.emit(
                         InstallState.Installing(
                             packageName = effectivePkgName,
                             appName = appName,
-                            message = "Staging package… $pct% (${VersionUtils.formatBytes(copiedTotal)} / ${VersionUtils.formatBytes(totalBytes)})",
-                            progress = copyProgress * 0.88f,
-                            stageLabel = "Staging ($pct%)",
-                            filePath = if (isSingleApk) filePath else "",
+                            message = if (hasRealTotal) {
+                                "Preparing installation… ${VersionUtils.formatBytes(copiedTotal)} / ${VersionUtils.formatBytes(totalBytes)}"
+                            } else {
+                                "Preparing installation…"
+                            },
+                            progress = if (hasRealTotal) copyProgress * 0.9f else -1f,
+                            stageLabel = "Preparing installation",
+                            filePath = filePath,
+                            iconUrl = iconUrl,
                         )
                     )
                 }
@@ -551,7 +671,6 @@ class AppInstaller(private val context: Context) {
                         val zf = bundleZip!!
                         val baseEntry = baseBundleEntry!!
                         val baseFile = tempBaseFile!!
-                        // Stream base.apk first, then compatible split entries directly from ZipFile (zero temp files)
                         FileInputStream(baseFile).use { input ->
                             session.openWrite("base.apk", 0, baseFile.length()).use { output ->
                                 while (true) {
@@ -587,15 +706,16 @@ class AppInstaller(private val context: Context) {
                         emitStagingProgress(force = true)
                     }
 
+                    // Stage 5: Processed — ready for Android installation
                     InstallStatusBus.emit(
                         InstallState.Installing(
                             packageName = effectivePkgName,
                             appName = appName,
-                            message = "Finalizing with Android PackageInstaller…",
-                            progress = 0.92f,
-                            stageLabel = "Finalizing",
-                            filePath = if (isSingleApk) filePath else "",
-                            canTrySystemInstaller = isSingleApk,
+                            message = "Processed — ready for Android installation.",
+                            progress = 1f,
+                            stageLabel = "Processed",
+                            filePath = filePath,
+                            iconUrl = iconUrl,
                         )
                     )
 
@@ -603,61 +723,56 @@ class AppInstaller(private val context: Context) {
                         setPackage(context.packageName)
                         putExtra(InstallResultReceiver.EXTRA_APP_NAME, appName)
                         putExtra(InstallResultReceiver.EXTRA_FILE_PATH, filePath)
+                        putExtra(InstallResultReceiver.EXTRA_ICON_URL, iconUrl)
                         putExtra(PackageInstaller.EXTRA_PACKAGE_NAME, effectivePkgName)
                     }
                     val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         PendingIntent.FLAG_MUTABLE
                     } else 0
                     val pi = PendingIntent.getBroadcast(context, activeSessionId, callbackIntent, flags)
-                    session.commit(pi.intentSender)
+                    if (sessionCommitted.compareAndSet(false, true)) {
+                        session.commit(pi.intentSender)
+                    }
                 }
 
-                startCommitWatchdog(
-                    sessionId = activeSessionId,
-                    filePath = filePath,
-                    isSingleApk = isSingleApk,
-                )
+                startCommitWatchdog(activeSessionId)
             } catch (e: Exception) {
                 watchdogJob?.cancel()
                 watchdogJob = null
-                if (createdSessionId != -1) {
+                if (createdSessionId != -1 && !sessionCommitted.get()) {
                     runCatching { installer.abandonSession(createdSessionId) }
-                    if (currentSessionId == createdSessionId) currentSessionId = -1
-                    unregisterProgressCallback(installer)
                 }
-                InstallStatusBus.emit(
+                if (currentSessionId == createdSessionId) currentSessionId = -1
+                unregisterProgressCallback(installer)
+                InstallStatusBus.clearActiveSession(
                     InstallState.Failed(
                         packageName = packageName,
-                        reason = e.localizedMessage ?: "Failed to create PackageInstaller session.",
+                        reason = e.localizedMessage ?: "Failed to prepare Android PackageInstaller session.",
                         appName = appName,
                         filePath = filePath,
-                        canTrySystemInstaller = isSingleApk,
+                        iconUrl = iconUrl,
+                        canRetry = file.exists(),
                     )
                 )
             } finally {
-                activeInstallPath = null
                 runCatching { bundleZip?.close() }
                 runCatching { tempBaseFile?.delete() }
             }
         }
     }
 
-    private fun startCommitWatchdog(
-        sessionId: Int,
-        filePath: String,
-        isSingleApk: Boolean,
-    ) {
+    private fun startCommitWatchdog(sessionId: Int) {
         watchdogJob?.cancel()
         watchdogJob = watchdogScope.launch {
-            delay(4_500L)
+            delay(5_000L)
             if (currentSessionId != sessionId) return@launch
             val current = InstallStatusBus.state.value
-            if (current is InstallState.Installing && isSingleApk) {
+            if (current is InstallState.Installing) {
                 InstallStatusBus.emit(
                     current.copy(
-                        message = "Waiting on Android PackageInstaller… Tap System Installer below if needed.",
-                        filePath = filePath,
-                        canTrySystemInstaller = true,
+                        message = "Waiting for Android confirmation…",
+                        progress = -1f,
+                        stageLabel = "Waiting for Android confirmation",
                     )
                 )
             }
@@ -693,55 +808,34 @@ class AppInstaller(private val context: Context) {
         )
     }
 
-    private fun isPackageInstalled(packageName: String): Boolean = runCatching {
-        val pm = context.packageManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0L))
-        } else {
-            @Suppress("DEPRECATION")
-            pm.getPackageInfo(packageName, 0)
-        }
-        true
-    }.getOrDefault(false)
-
     private fun registerProgressCallback(
         installer: PackageInstaller,
         sessionId: Int,
         packageName: String,
         appName: String,
         filePath: String,
+        iconUrl: String,
     ) {
         unregisterProgressCallback(installer)
-        val sessionActivated = AtomicBoolean(false)
         val callback = object : PackageInstaller.SessionCallback() {
             override fun onCreated(id: Int) = Unit
             override fun onBadgingChanged(id: Int) = Unit
-            override fun onActiveChanged(id: Int, active: Boolean) {
-                if (id == sessionId && active) {
-                    sessionActivated.set(true)
-                }
-            }
+            override fun onActiveChanged(id: Int, active: Boolean) = Unit
             override fun onProgressChanged(id: Int, progress: Float) {
                 if (id != sessionId) return
-                val clamped = progress.coerceIn(0f, 1f)
                 val current = InstallStatusBus.state.value
-                if (current is InstallState.Success || current is InstallState.Failed || current is InstallState.Idle) return
-                // Never overwrite PendingUserAction while waiting on the user's install confirmation tap
-                if (current is InstallState.PendingUserAction && !sessionActivated.get() && clamped < 0.85f) {
-                    return
-                }
-                // Keep progress monotonically advancing after 90% staging so bar never jumps back to 0%
-                val mappedProgress = (0.90f + clamped * 0.10f).coerceIn(0.90f, 0.99f)
-                val pct = (mappedProgress * 100f).toInt()
+                // Never re-open a ZENQ progress dialog on top of Android's confirmation UI or after a terminal result.
+                if (current !is InstallState.Installing) return
+                val clamped = progress.coerceIn(0f, 1f)
                 InstallStatusBus.emit(
                     InstallState.Installing(
                         packageName = packageName,
                         appName = appName,
-                        message = "Installing on device… $pct%",
-                        progress = mappedProgress,
-                        stageLabel = "Installing ($pct%)",
+                        message = "Waiting for Android confirmation…",
+                        progress = clamped,
+                        stageLabel = "Waiting for Android confirmation",
                         filePath = filePath,
-                        canTrySystemInstaller = (current as? InstallState.Installing)?.canTrySystemInstaller ?: filePath.isNotBlank(),
+                        iconUrl = iconUrl,
                     )
                 )
             }
@@ -839,7 +933,6 @@ class AppInstaller(private val context: Context) {
         val selectedAbiEntries = if (chosenAbi != null) {
             abiEntries.filter { it.first.equals(chosenAbi, ignoreCase = true) }.map { it.second }
         } else {
-            // Keep all if none match explicitly so PackageInstaller reports exact ABI incompatibility
             abiEntries.map { it.second }
         }
         return nonAbiEntries + selectedAbiEntries

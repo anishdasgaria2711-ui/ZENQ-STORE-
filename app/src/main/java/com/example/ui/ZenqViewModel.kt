@@ -574,7 +574,12 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
             viewModelScope.launch {
                 incrementProgress(xpDelta = 30, downloadsDelta = 1)
                 if (autoInstallTaskIds.remove(task.id)) {
-                    container.appInstaller.installFile(task.filePath, task.appName, task.packageName)
+                    container.appInstaller.installFile(
+                        filePath = task.filePath,
+                        appName = task.appName,
+                        packageName = task.packageName,
+                        iconUrl = task.iconUrl,
+                    )
                 }
             }
         }
@@ -1364,12 +1369,23 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     fun installDownloadedTask(task: DownloadTask) {
         viewModelScope.launch {
             val currentInstall = InstallStatusBus.state.value
-            val isStalledOrOther = (currentInstall is InstallState.PendingUserAction &&
-                currentInstall.packageName != task.packageName) ||
-                (currentInstall is InstallState.Installing &&
-                    (currentInstall.canTrySystemInstaller ||
-                        (currentInstall.filePath.isNotBlank() && currentInstall.filePath != task.filePath)))
-            if (isStalledOrOther) {
+            val sameActiveTarget = when (currentInstall) {
+                is InstallState.Installing ->
+                    (task.packageName.isNotBlank() && currentInstall.packageName == task.packageName) ||
+                        (task.filePath.isNotBlank() && currentInstall.filePath == task.filePath)
+                is InstallState.PendingUserAction ->
+                    task.packageName.isNotBlank() && currentInstall.packageName == task.packageName
+                else -> false
+            }
+            if (sameActiveTarget || currentInstall is InstallState.PendingUserAction) {
+                // Ignore rapid duplicate taps or unrelated starts while Android confirmation is active.
+                return@launch
+            }
+            if (currentInstall is InstallState.Installing &&
+                currentInstall.filePath.isNotBlank() &&
+                currentInstall.filePath != task.filePath &&
+                currentInstall.packageName != task.packageName
+            ) {
                 container.appInstaller.cancelActiveInstall()
             }
             val matchedApp = allApps.value.firstOrNull {
@@ -1384,12 +1400,25 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                     selectedArchitecture = VersionUtils.detectArchitecture(task.fileName),
                 )
             }
-            container.appInstaller.installFile(task.filePath, task.appName, task.packageName)
+            container.appInstaller.installFile(
+                filePath = task.filePath,
+                appName = task.appName,
+                packageName = task.packageName,
+                iconUrl = task.iconUrl.ifBlank { matchedApp?.iconUrl.orEmpty() },
+            )
         }
     }
 
-    fun installViaSystemInstaller(filePath: String, appName: String, packageName: String) {
-        container.appInstaller.installViaSystemIntent(filePath, appName, packageName)
+    fun retryInstall(filePath: String, appName: String, packageName: String, iconUrl: String = "") {
+        viewModelScope.launch {
+            if (filePath.isBlank()) return@launch
+            container.appInstaller.installFile(
+                filePath = filePath,
+                appName = appName,
+                packageName = packageName,
+                iconUrl = iconUrl,
+            )
+        }
     }
 
     fun cancelActiveInstall() = container.appInstaller.cancelActiveInstall()
@@ -1397,10 +1426,15 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     fun openInstallUnknownAppsSettings() = container.appInstaller.openInstallPermissionSettings()
     fun dismissInstallState() {
         val current = InstallStatusBus.state.value
-        if (current is InstallState.Installing || current is InstallState.PendingUserAction) {
-            container.appInstaller.cancelActiveInstall()
-        } else {
-            InstallStatusBus.reset()
+        when (current) {
+            is InstallState.Installing -> container.appInstaller.cancelActiveInstall()
+            is InstallState.PendingUserAction -> {
+                // Keep valid handed-off native installer sessions intact across unrelated UI dismissals.
+                if (!current.handedOffToSystem) {
+                    container.appInstaller.cancelActiveInstall()
+                }
+            }
+            else -> InstallStatusBus.reset()
         }
     }
 

@@ -6,13 +6,14 @@ import android.net.Uri
 import android.os.Build
 import android.os.StatFs
 import android.provider.Settings
-import androidx.core.content.FileProvider
 import com.example.branding.BrandConfig
 import com.example.data.local.ZenqPreferences
 import com.example.data.network.NetworkClient
 import com.example.domain.ForgeType
+import com.example.domain.InstallState
 import com.example.domain.VersionUtils
 import com.example.platform.AppInstaller
+import com.example.platform.InstallStatusBus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
@@ -1169,25 +1170,20 @@ class StoreUpdateRepository(
                 installerLauncher.invoke(file)
             } else {
                 val installer = appInstaller
-                if (installer != null && installer.canUpdateWithoutUserAction(BrandConfig.APPLICATION_ID)) {
+                if (installer == null) {
+                    Result.failure(IllegalStateException("Android package installer is unavailable."))
+                } else {
                     runCatching {
                         installer.installFile(
                             filePath = filePath,
                             appName = BrandConfig.APP_NAME,
                             packageName = BrandConfig.APPLICATION_ID,
                         )
-                    }
-                } else {
-                    val direct = launchInstallerInternal(file)
-                    if (direct.isSuccess || installer == null) {
-                        direct
-                    } else {
-                        runCatching {
-                            installer.installFile(
-                                filePath = filePath,
-                                appName = BrandConfig.APP_NAME,
-                                packageName = BrandConfig.APPLICATION_ID,
-                            )
+                        val latestState = InstallStatusBus.state.value
+                        if (latestState is InstallState.Failed &&
+                            (latestState.packageName.isBlank() || latestState.packageName == BrandConfig.APPLICATION_ID)
+                        ) {
+                            throw IllegalStateException(latestState.reason)
                         }
                     }
                 }
@@ -1308,39 +1304,14 @@ class StoreUpdateRepository(
     }
 
     /**
-     * Launches Android's official package installer via FileProvider content URI.
-     * Never attempts silent installation or bypasses Android security restrictions.
+     * Secondary FileProvider + Intent.ACTION_VIEW package installation has been removed so
+     * ZENQ STORE uses a single native PackageInstaller.Session authority across all flows.
+     * Use [installUpdate] for self-update installation.
      */
+    @Suppress("UNUSED_PARAMETER")
     fun launchInstaller(filePath: String): Result<Unit> {
-        val file = File(filePath)
-        if (!file.exists() || file.length() <= 0L) {
-            val msg = "Update APK file not found on device. Please download again."
-            updateDownloadState(StoreDownloadState.Failed(message = msg, canRetry = true))
-            return Result.failure(IllegalStateException(msg))
-        }
-        if (!canRequestPackageInstalls()) {
-            val msg = "Permission required: Enable \"Install unknown apps\" for ZENQ STORE, then tap Retry Install."
-            updateDownloadState(StoreDownloadState.Failed(message = msg, canRetry = true, cachedFilePath = filePath))
-            return Result.failure(IllegalStateException(msg))
-        }
-        return launchInstallerInternal(file).onFailure { err ->
-            val msg = err.localizedMessage?.takeIf { it.isNotBlank() }
-                ?: "Unable to launch Android installer."
-            updateDownloadState(StoreDownloadState.Failed(message = msg, canRetry = true, cachedFilePath = filePath))
-        }
-    }
-
-    private fun launchInstallerInternal(file: File): Result<Unit> = runCatching {
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            file,
-        )
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(intent)
+        val msg = "Direct ACTION_VIEW installer route is disabled. Use PackageInstaller.Session via installUpdate()."
+        return Result.failure(UnsupportedOperationException(msg))
     }
 
     private fun resolveReleaseForInstall(explicit: StoreReleaseInfo?): StoreReleaseInfo? {
