@@ -151,10 +151,10 @@ class ZenqDiscoveryAndTrendingTest {
     @Test
     fun trendingDiscoveryEngine_getPopularityLabel_transparentSourceBackedLabels() {
         val now = System.currentTimeMillis()
-        assertEquals("Most Downloaded • 10k+", TrendingDiscoveryEngine.getPopularityLabel(sampleStoreApp("d1", "D1", downloads = 50_000L)))
-        assertEquals("Popular • 1.5k★", TrendingDiscoveryEngine.getPopularityLabel(sampleStoreApp("s1", "S1", stars = 1500)))
-        assertEquals("New Discovery", TrendingDiscoveryEngine.getPopularityLabel(sampleStoreApp("n1", "N1", addedAtMs = now - 1000L)))
-        assertEquals("Recently Updated", TrendingDiscoveryEngine.getPopularityLabel(sampleStoreApp("u1", "U1", lastUpdatedMs = now - 1000L)))
+        assertEquals("50k downloads", TrendingDiscoveryEngine.getPopularityLabel(sampleStoreApp("d1", "D1", downloads = 50_000L)))
+        assertEquals("1.5k GitHub stars", TrendingDiscoveryEngine.getPopularityLabel(sampleStoreApp("s1", "S1", stars = 1500)))
+        assertEquals("Newly added", TrendingDiscoveryEngine.getPopularityLabel(sampleStoreApp("n1", "N1", addedAtMs = now - 1000L)))
+        assertEquals("Recently updated", TrendingDiscoveryEngine.getPopularityLabel(sampleStoreApp("u1", "U1", lastUpdatedMs = now - 1000L)))
         assertNull(TrendingDiscoveryEngine.getPopularityLabel(sampleStoreApp("p1", "P1")))
     }
 

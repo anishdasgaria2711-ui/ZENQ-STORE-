@@ -111,9 +111,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.branding.BrandConfig
+import com.example.data.catalogue.TrendingDiscoveryEngine
 import com.example.data.orion.OrionCatalogProcessor
 import com.example.domain.AnimationMode
 import com.example.domain.CardActionStatus
+import com.example.domain.CatalogueRefreshOutcome
+import com.example.domain.CatalogueRefreshStatus
 import com.example.domain.CuratedBundle
 import com.example.domain.DownloadTask
 import com.example.domain.ForgeType
@@ -133,6 +136,8 @@ import com.example.ui.components.AppListCard
 import com.example.ui.components.CardActionButton
 import com.example.ui.components.EmptyOrErrorState
 import com.example.ui.components.ForgeBadge
+import com.example.ui.components.MorpheEssentialsBundleCard
+import com.example.ui.components.MorpheEssentialsDefaults
 import com.example.ui.components.SkeletonAppCard
 import com.example.ui.components.ZenqAppIcon
 import com.example.ui.components.ZenqAppSquareTile
@@ -199,6 +204,13 @@ fun HomeScreen(
     onLoadMoreGenuine: () -> Unit = {},
     isRefreshingCatalogue: Boolean = false,
     lastCatalogueRefreshAt: Long = 0L,
+    catalogueRefreshStatus: CatalogueRefreshStatus = CatalogueRefreshStatus(),
+    allAppsForBundle: List<StoreApp> = emptyList(),
+    morpheBundleAddedIds: List<String> = emptyList(),
+    onAddAppToMorpheBundle: (String) -> Unit = {},
+    onRemoveAppFromMorpheBundle: (String) -> Unit = {},
+    onResetMorpheBundle: () -> Unit = {},
+    onDownloadMorpheBundle: (List<StoreApp>) -> Unit = {},
 ) {
     var showSortFilterDialog by remember { mutableStateOf(false) }
     var showPlatformMenu by remember { mutableStateOf(false) }
@@ -460,21 +472,50 @@ fun HomeScreen(
                             )
                         }
                     }
-                    if (lastCatalogueRefreshAt > 0L && storeState is LoadState.Success && !isRefreshingCatalogue) {
-                        val rel = remember(lastCatalogueRefreshAt) {
-                            formatRelativeRefresh(lastCatalogueRefreshAt)
+                    val effectiveRefreshTs = maxOf(lastCatalogueRefreshAt, catalogueRefreshStatus.lastSuccessfulRefreshAtMs)
+                    var tickerNowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+                    LaunchedEffect(effectiveRefreshTs, isRefreshingCatalogue) {
+                        while (true) {
+                            tickerNowMs = System.currentTimeMillis()
+                            delay(30_000L)
                         }
-                        if (rel.isNotEmpty()) {
-                            Text(
-                                text = "Updated $rel",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                                modifier = Modifier
-                                    .padding(horizontal = 4.dp)
-                                    .align(Alignment.End),
-                                maxLines = 1,
-                            )
+                    }
+                    val statusLineText = when {
+                        isRefreshingCatalogue || catalogueRefreshStatus.isRefreshing -> {
+                            val lastPart = if (effectiveRefreshTs > 0L) {
+                                " • Last synced ${formatRelativeRefresh(effectiveRefreshTs, tickerNowMs)}"
+                            } else ""
+                            "Refreshing catalogue…$lastPart"
                         }
+                        catalogueRefreshStatus.outcome == CatalogueRefreshOutcome.PARTIAL -> {
+                            val rel = if (effectiveRefreshTs > 0L) " (${formatRelativeRefresh(effectiveRefreshTs, tickerNowMs)})" else ""
+                            "Partially updated$rel — cached kept"
+                        }
+                        catalogueRefreshStatus.outcome == CatalogueRefreshOutcome.FAILED -> {
+                            val rel = if (effectiveRefreshTs > 0L) " (saved ${formatRelativeRefresh(effectiveRefreshTs, tickerNowMs)})" else ""
+                            "Refresh failed — showing saved catalogue$rel"
+                        }
+                        effectiveRefreshTs > 0L && storeState is LoadState.Success -> {
+                            "Updated ${formatRelativeRefresh(effectiveRefreshTs, tickerNowMs)}"
+                        }
+                        else -> ""
+                    }
+                    if (statusLineText.isNotEmpty()) {
+                        Text(
+                            text = statusLineText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = when (catalogueRefreshStatus.outcome) {
+                                CatalogueRefreshOutcome.FAILED -> MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+                                CatalogueRefreshOutcome.PARTIAL -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.90f)
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                            },
+                            modifier = Modifier
+                                .padding(horizontal = 4.dp)
+                                .align(Alignment.End)
+                                .testTag("home_refresh_status_text"),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
@@ -793,12 +834,12 @@ fun HomeScreen(
                     }
                 }
 
-                // 3c. Popular Apps (3)
+                // 3c. Popular Apps (3) — strictly verified download counts / GitHub stars
                 if (homeSections.popularApps.isNotEmpty()) {
                     item(key = "sec_popular_hdr") {
                         ZenqGlassSectionHeader(
                             title = "Popular Apps",
-                            subtitle = "Community recognized applications with highest popularity metrics",
+                            subtitle = "Ranked by verified downloads and GitHub stars",
                             actionIcon = Icons.AutoMirrored.Rounded.ArrowForward,
                             onActionClick = {
                                 openDrillSection(HomeDrillSection.MOST_POPULAR, SortOption.MOST_STARRED)
@@ -809,13 +850,31 @@ fun HomeScreen(
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.testTag("home_popular_apps_row"),
                         ) {
                             items(homeSections.popularApps, key = { "pop_${it.id}" }) { app ->
-                                ZenqAppSquareTile(
-                                    app = app,
-                                    isInstalled = app.packageName.isNotBlank() && installedByPackage.containsKey(app.packageName),
-                                    onClick = { onOpenApp(app) },
-                                )
+                                val popLabel = remember(app.id, app.downloadCount, app.stars) {
+                                    TrendingDiscoveryEngine.getPopularityLabel(app)
+                                }
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    ZenqAppSquareTile(
+                                        app = app,
+                                        isInstalled = app.packageName.isNotBlank() && installedByPackage.containsKey(app.packageName),
+                                        onClick = { onOpenApp(app) },
+                                    )
+                                    if (!popLabel.isNullOrBlank()) {
+                                        Text(
+                                            text = popLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1011,6 +1070,33 @@ fun HomeScreen(
                                 )
                             }
                         }
+                    }
+                }
+
+                // 3j-bis. Featured Recommended Bundle — Morphe Essentials (matches reference recording)
+                item(key = "sec_morphe_essentials_bundle") {
+                    val bundleCatalogPool = remember(allAppsForBundle, storeState) {
+                        if (allAppsForBundle.isNotEmpty()) allAppsForBundle
+                        else (storeState as? LoadState.Success)?.data.orEmpty()
+                    }
+                    if (bundleCatalogPool.isNotEmpty()) {
+                        val morpheEntries = remember(bundleCatalogPool, installedByPackage, morpheBundleAddedIds) {
+                            MorpheEssentialsDefaults.resolveEntries(
+                                allApps = bundleCatalogPool,
+                                installedByPackage = installedByPackage,
+                                customAddedIds = morpheBundleAddedIds,
+                            )
+                        }
+                        MorpheEssentialsBundleCard(
+                            entries = morpheEntries,
+                            allApps = bundleCatalogPool,
+                            onDownloadBundle = onDownloadMorpheBundle,
+                            onOpenApp = onOpenApp,
+                            onAddCustomApp = onAddAppToMorpheBundle,
+                            onRemoveCustomApp = onRemoveAppFromMorpheBundle,
+                            onResetBundle = onResetMorpheBundle,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
                     }
                 }
 
@@ -1954,9 +2040,9 @@ private fun CuratedBundleCollageCard(
     }
 }
 
-private fun formatRelativeRefresh(timestampMs: Long): String {
+private fun formatRelativeRefresh(timestampMs: Long, nowMs: Long = System.currentTimeMillis()): String {
     if (timestampMs <= 0L) return ""
-    val diffMs = (System.currentTimeMillis() - timestampMs).coerceAtLeast(0L)
+    val diffMs = (nowMs - timestampMs).coerceAtLeast(0L)
     val minutes = diffMs / 60_000L
     val hours = minutes / 60L
     val days = hours / 24L

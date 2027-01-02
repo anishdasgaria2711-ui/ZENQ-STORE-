@@ -50,9 +50,12 @@ class ZenqPreferences(private val context: Context) {
         val VERIFIED_STORE_APK_META_JSON = stringPreferencesKey("verified_store_apk_meta_json")
         val PENDING_STORE_INSTALL_JSON = stringPreferencesKey("pending_store_install_json")
         val LAST_CATALOGUE_REFRESH_AT = longPreferencesKey("last_catalogue_refresh_at")
+        val LAST_CATALOGUE_REFRESH_OUTCOME = stringPreferencesKey("last_catalogue_refresh_outcome")
+        val LAST_CATALOGUE_REFRESH_SUMMARY = stringPreferencesKey("last_catalogue_refresh_summary")
         val DAILY_FEATURED_DATE = stringPreferencesKey("daily_featured_date")
         val DAILY_FEATURED_SEED = intPreferencesKey("daily_featured_seed")
         val PREVIOUS_FEATURED_IDS = stringPreferencesKey("previous_featured_ids")
+        val MORPHE_BUNDLE_ADDED_IDS = stringPreferencesKey("morphe_bundle_added_ids")
         fun lockedVariant(appId: String) = stringPreferencesKey("locked_variant_$appId")
         fun preferredForge(appId: String) = stringPreferencesKey("preferred_forge_$appId")
     }
@@ -328,6 +331,28 @@ class ZenqPreferences(private val context: Context) {
         context.zenqDataStore.edit { it[Keys.LAST_CATALOGUE_REFRESH_AT] = timestamp }
     }
 
+    val lastCatalogueRefreshOutcome: Flow<String> = context.zenqDataStore.data.map {
+        it[Keys.LAST_CATALOGUE_REFRESH_OUTCOME].orEmpty()
+    }
+
+    val lastCatalogueRefreshSummary: Flow<String> = context.zenqDataStore.data.map {
+        it[Keys.LAST_CATALOGUE_REFRESH_SUMMARY].orEmpty()
+    }
+
+    suspend fun updateCatalogueRefreshMeta(
+        outcome: String,
+        summary: String,
+        successfulTimestampMs: Long? = null,
+    ) {
+        context.zenqDataStore.edit { prefs ->
+            prefs[Keys.LAST_CATALOGUE_REFRESH_OUTCOME] = outcome
+            prefs[Keys.LAST_CATALOGUE_REFRESH_SUMMARY] = summary
+            if (successfulTimestampMs != null && successfulTimestampMs > 0L) {
+                prefs[Keys.LAST_CATALOGUE_REFRESH_AT] = successfulTimestampMs
+            }
+        }
+    }
+
     suspend fun getDailyFeaturedDate(): String =
         context.zenqDataStore.data.first()[Keys.DAILY_FEATURED_DATE].orEmpty()
 
@@ -340,6 +365,46 @@ class ZenqPreferences(private val context: Context) {
             .map { it.trim() }
             .filter { it.isNotBlank() }
             .toSet()
+
+    val morpheBundleAddedIds: Flow<List<String>> = context.zenqDataStore.data.map { prefs ->
+        prefs[Keys.MORPHE_BUNDLE_ADDED_IDS].orEmpty()
+            .split(DELIM)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+    }
+
+    suspend fun addMorpheBundleAppId(appId: String) {
+        val clean = appId.trim()
+        if (clean.isEmpty()) return
+        context.zenqDataStore.edit { prefs ->
+            val current = prefs[Keys.MORPHE_BUNDLE_ADDED_IDS].orEmpty()
+                .split(DELIM)
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+            if (clean !in current) {
+                prefs[Keys.MORPHE_BUNDLE_ADDED_IDS] = (current + clean).joinToString(DELIM)
+            }
+        }
+    }
+
+    suspend fun removeMorpheBundleAppId(appId: String) {
+        val clean = appId.trim()
+        if (clean.isEmpty()) return
+        context.zenqDataStore.edit { prefs ->
+            val updated = prefs[Keys.MORPHE_BUNDLE_ADDED_IDS].orEmpty()
+                .split(DELIM)
+                .map { it.trim() }
+                .filter { it.isNotBlank() && it != clean }
+            if (updated.isEmpty()) prefs.remove(Keys.MORPHE_BUNDLE_ADDED_IDS)
+            else prefs[Keys.MORPHE_BUNDLE_ADDED_IDS] = updated.joinToString(DELIM)
+        }
+    }
+
+    suspend fun clearMorpheBundleAddedIds() {
+        context.zenqDataStore.edit { prefs ->
+            prefs.remove(Keys.MORPHE_BUNDLE_ADDED_IDS)
+        }
+    }
 
     suspend fun updateDailyFeaturedRotation(dateIso: String, seed: Int, previousIds: Set<String>) {
         context.zenqDataStore.edit {

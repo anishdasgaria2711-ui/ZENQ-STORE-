@@ -119,7 +119,12 @@ class ApkMirrorRssAdapter(
                 .takeIf { it.isNotBlank() && !it.contains("appeared first on", ignoreCase = true) }
                 ?: "Recent signed release listed on APKMirror. Open the official APKMirror page to download."
 
-            val cleanDate = rawPubDate.trim().substringBefore(" +").substringBefore(" GMT").trim()
+            val parsedMs = parseRfc822DateMs(rawPubDate)
+            val cleanDate = if (parsedMs > 0L) {
+                CatalogueNormalizer.formatDateLabel(parsedMs)
+            } else {
+                rawPubDate.trim().substringBefore(" +").substringBefore(" GMT").trim()
+            }
             val slug = safeLink.trimEnd('/').substringAfterLast('/').ifBlank { appName.lowercase(Locale.US) }
 
             return CatalogueApp(
@@ -135,12 +140,31 @@ class ApkMirrorRssAdapter(
                 sourceName = "APKMirror RSS",
                 classification = AppClassification.GENUINE,
                 lastUpdatedLabel = cleanDate,
+                lastUpdatedMs = parsedMs,
                 compatibilityNote = "Release metadata only • Download in browser",
                 webUrl = safeLink,
                 supportsDirectDownload = false,
                 externalHandoffOnly = true,
                 capabilityNote = "Metadata only • Opens APKMirror",
             )
+        }
+
+        fun parseRfc822DateMs(raw: String): Long {
+            val clean = raw.trim()
+            if (clean.isBlank()) return 0L
+            val patterns = listOf(
+                "EEE, dd MMM yyyy HH:mm:ss Z",
+                "EEE, d MMM yyyy HH:mm:ss Z",
+                "dd MMM yyyy HH:mm:ss Z",
+                "EEE, dd MMM yyyy HH:mm:ss zzz",
+            )
+            for (pat in patterns) {
+                val parsed = runCatching {
+                    java.text.SimpleDateFormat(pat, Locale.US).parse(clean)?.time
+                }.getOrNull()
+                if (parsed != null && parsed > 0L) return parsed
+            }
+            return 0L
         }
     }
 }

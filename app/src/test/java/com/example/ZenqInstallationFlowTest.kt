@@ -238,9 +238,9 @@ class ZenqInstallationFlowTest {
             }
         )
 
-        val failed = InstallStatusBus.state.value as InstallState.Failed
-        assertTrue(failed.canRetry)
-        assertEquals(apkFile.absolutePath, failed.filePath)
+        val cancelled = InstallStatusBus.state.value as InstallState.Cancelled
+        assertTrue(cancelled.canRetry)
+        assertEquals(apkFile.absolutePath, cancelled.filePath)
         assertTrue(apkFile.exists())
         assertFalse(InstallStatusBus.hasActiveOrPendingSession())
     }

@@ -24,50 +24,57 @@ class CatalogueRepository(
         list.map { it.toDomain() }
     }
 
+    private val fetchMutex = kotlinx.coroutines.sync.Mutex()
+
     /**
      * Fetches the live Orion-Data `data` branch catalogue (with GitHub, GitLab, Codeberg,
      * JSDelivr, and `main` failover) and enriches listings with real GitHub star counts
      * from `data/stars.json`. Never overwrites a populated cache with an empty response.
      */
     suspend fun fetchMainCatalogue(existingCount: Int = 0): Result<List<StoreApp>> = withContext(Dispatchers.IO) {
-        var lastError: Exception? = null
-        var parsedApps: List<StoreApp> = emptyList()
+        fetchMutex.lock()
+        try {
+            var lastError: Exception? = null
+            var parsedApps: List<StoreApp> = emptyList()
 
-        for (mirrorUrl in BrandConfig.CATALOG_APPS_MIRRORS) {
-            try {
-                val raw = networkClient.getString(mirrorUrl, maxRetries = 1)
-                val parsed = parseAppsJson(raw)
-                if (parsed.isNotEmpty()) {
-                    parsedApps = parsed
-                    break
+            for (mirrorUrl in BrandConfig.CATALOG_APPS_MIRRORS) {
+                try {
+                    val raw = networkClient.getString(mirrorUrl, maxRetries = 1)
+                    val parsed = parseAppsJson(raw)
+                    if (parsed.isNotEmpty()) {
+                        parsedApps = parsed
+                        break
+                    }
+                } catch (e: Exception) {
+                    lastError = e
                 }
-            } catch (e: Exception) {
-                lastError = e
             }
-        }
 
-        if (OrionCatalogProcessor.shouldKeepExistingCatalog(parsedApps.size, existingCount)) {
-            return@withContext Result.failure(
-                lastError ?: IllegalStateException("Catalogue mirror returned empty payload; keeping cached apps.")
-            )
-        }
-        if (parsedApps.isEmpty()) {
-            return@withContext Result.failure(
-                lastError ?: IllegalStateException("All Orion-Data mirrors failed.")
-            )
-        }
+            if (OrionCatalogProcessor.shouldKeepExistingCatalog(parsedApps.size, existingCount)) {
+                return@withContext Result.failure(
+                    lastError ?: IllegalStateException("Catalogue mirror returned empty payload; keeping cached apps.")
+                )
+            }
+            if (parsedApps.isEmpty()) {
+                return@withContext Result.failure(
+                    lastError ?: IllegalStateException("All Orion-Data mirrors failed.")
+                )
+            }
 
-        // Enrich with real GitHub stars from Orion-Data's data/stars.json
-        val stars = fetchStarsMap()
-        val enriched = if (stars.isNotEmpty()) {
-            OrionCatalogProcessor.applyStars(parsedApps, stars)
-        } else {
-            parsedApps
-        }
+            // Enrich with real GitHub stars from Orion-Data's data/stars.json
+            val stars = fetchStarsMap()
+            val enriched = if (stars.isNotEmpty()) {
+                OrionCatalogProcessor.applyStars(parsedApps, stars)
+            } else {
+                parsedApps
+            }
 
-        val now = System.currentTimeMillis()
-        cachedAppDao.replaceByOrigin("Orion-Data", enriched.map { it.toEntity(now) })
-        Result.success(enriched)
+            val now = System.currentTimeMillis()
+            cachedAppDao.replaceByOrigin("Orion-Data", enriched.map { it.toEntity(now) })
+            Result.success(enriched)
+        } finally {
+            fetchMutex.unlock()
+        }
     }
 
     suspend fun fetchStarsMap(): Map<String, Int> = withContext(Dispatchers.IO) {

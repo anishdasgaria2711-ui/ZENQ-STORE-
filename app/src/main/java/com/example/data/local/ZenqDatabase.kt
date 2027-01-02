@@ -98,6 +98,7 @@ data class DownloadRecordEntity(
     val errorMessage: String?,
     val iconUrl: String,
     val timestamp: Long,
+    val versionCode: Long = 0L,
 )
 
 @Entity(tableName = "tracked_installs")
@@ -356,7 +357,7 @@ interface CachedUpdateDao {
         UpdateEntity::class,
         SourceHealthEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class ZenqDatabase : RoomDatabase() {
@@ -388,7 +389,7 @@ abstract class ZenqDatabase : RoomDatabase() {
                     context.applicationContext,
                     ZenqDatabase::class.java,
                     "zenq_store.db",
-                ).addMigrations(MIGRATION_4_5)
+                ).addMigrations(MIGRATION_4_5, MIGRATION_5_6)
                     .fallbackToDestructiveMigrationFrom(dropAllTables = true, 1, 2, 3)
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()

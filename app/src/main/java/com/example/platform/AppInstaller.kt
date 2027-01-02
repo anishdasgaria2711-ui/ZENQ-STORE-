@@ -236,7 +236,7 @@ class InstallResultReceiver : BroadcastReceiver() {
             }
             PackageInstaller.STATUS_FAILURE_ABORTED -> {
                 InstallStatusBus.clearActiveSession(
-                    InstallState.Failed(
+                    InstallState.Cancelled(
                         packageName = pkg,
                         reason = "Installation cancelled. Your downloaded APK is still saved if you want to retry.",
                         appName = appName,
@@ -606,7 +606,6 @@ class AppInstaller(private val context: Context) {
 
                 val verifiedPkgName = archivePkg
                 val effectivePkgName = verifiedPkgName.ifBlank { packageName }
-                val canAutoUpdate = effectivePkgName.isNotBlank() && canUpdateWithoutUserAction(effectivePkgName)
 
                 val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
                     if (verifiedPkgName.isNotBlank()) {
@@ -618,13 +617,8 @@ class AppInstaller(private val context: Context) {
                         setInstallReason(PackageManager.INSTALL_REASON_USER)
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        setRequireUserAction(
-                            if (canAutoUpdate) {
-                                PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED
-                            } else {
-                                PackageInstaller.SessionParams.USER_ACTION_REQUIRED
-                            }
-                        )
+                        // Always require Android's real native confirmation UI for transparent standard install/update behavior
+                        setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                         setRequestUpdateOwnership(true)

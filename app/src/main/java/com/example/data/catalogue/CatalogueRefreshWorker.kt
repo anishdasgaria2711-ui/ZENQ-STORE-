@@ -24,9 +24,41 @@ class CatalogueRefreshWorker(
     override suspend fun doWork(): Result {
         val container = AppContainer.getInstance(applicationContext)
         return try {
-            val state = container.marketplaceCatalogueRepository.loadGenuineApps(force = false)
-            container.marketplaceCatalogueRepository.monitorModdedReleases(container.forgeResolver, force = false)
-            if (state.apps.isEmpty() && state.isOffline) {
+            val mainRes = container.catalogueRepository.fetchMainCatalogue()
+            val mainOk = mainRes.getOrNull()?.isNotEmpty() == true
+            val genuineState = container.marketplaceCatalogueRepository.loadGenuineApps(force = false)
+            val genuineOk = genuineState.apps.isNotEmpty() &&
+                genuineState.sources.any {
+                    it.status == com.example.core.store.SourceStatus.AVAILABLE ||
+                        it.status == com.example.core.store.SourceStatus.WEB_HANDOFF
+                }
+            mainRes.getOrNull()?.takeIf { it.isNotEmpty() }?.let { apps ->
+                container.marketplaceCatalogueRepository.refreshModdedFromCommunity(apps)
+            }
+            runCatching {
+                container.marketplaceCatalogueRepository.monitorModdedReleases(container.forgeResolver, force = false)
+            }
+
+            val now = System.currentTimeMillis()
+            when {
+                mainOk && genuineOk -> container.preferences.updateCatalogueRefreshMeta(
+                    outcome = com.example.domain.CatalogueRefreshOutcome.SUCCESS.name,
+                    summary = "Background refresh complete",
+                    successfulTimestampMs = now,
+                )
+                mainOk || genuineOk -> container.preferences.updateCatalogueRefreshMeta(
+                    outcome = com.example.domain.CatalogueRefreshOutcome.PARTIAL.name,
+                    summary = "Partial background refresh — cached entries kept for unavailable sources",
+                    successfulTimestampMs = now,
+                )
+                else -> container.preferences.updateCatalogueRefreshMeta(
+                    outcome = com.example.domain.CatalogueRefreshOutcome.FAILED.name,
+                    summary = "Background refresh failed — showing previously saved catalogue",
+                    successfulTimestampMs = null,
+                )
+            }
+
+            if (!mainOk && genuineState.apps.isEmpty() && genuineState.isOffline) {
                 Result.retry()
             } else {
                 Result.success()

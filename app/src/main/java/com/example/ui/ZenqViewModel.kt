@@ -1,8 +1,13 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.branding.BrandConfig
@@ -17,6 +22,8 @@ import com.example.data.catalogue.AppClassificationPolicy
 import com.example.data.catalogue.CatalogueApp
 import com.example.data.catalogue.CatalogueRefreshWorker
 import com.example.data.catalogue.CatalogueSortMode
+import com.example.data.catalogue.MajorAppVerificationReport
+import com.example.data.catalogue.MajorAppsVerifier
 import com.example.data.catalogue.MarketplaceCatalogueState
 import com.example.data.catalogue.ModCollectionFilter
 import com.example.data.catalogue.TrendingDiscoveryEngine
@@ -42,6 +49,8 @@ import com.example.domain.Achievement
 import com.example.domain.AnimationMode
 import com.example.domain.AppTab
 import com.example.domain.CardActionStatus
+import com.example.domain.CatalogueRefreshOutcome
+import com.example.domain.CatalogueRefreshStatus
 import com.example.domain.DependencyRegistry
 import com.example.domain.DependencyRule
 import com.example.domain.DependencyStatusKind
@@ -164,9 +173,89 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     val lastCatalogueRefreshAt: StateFlow<Long> = container.preferences.lastCatalogueRefreshAt
         .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
 
+    private val _liveRefreshStatus = MutableStateFlow(CatalogueRefreshStatus())
+    val catalogueRefreshStatus: StateFlow<CatalogueRefreshStatus> = combine(
+        _liveRefreshStatus,
+        container.preferences.lastCatalogueRefreshAt,
+        container.preferences.lastCatalogueRefreshOutcome,
+        container.preferences.lastCatalogueRefreshSummary,
+    ) { live, persistedTs, persistedOutcomeRaw, persistedSummary ->
+        val effectiveLastSuccess = maxOf(live.lastSuccessfulRefreshAtMs, persistedTs)
+        if (live.outcome == CatalogueRefreshOutcome.REFRESHING) {
+            live.copy(lastSuccessfulRefreshAtMs = effectiveLastSuccess)
+        } else if (live.outcome != CatalogueRefreshOutcome.IDLE) {
+            live.copy(lastSuccessfulRefreshAtMs = effectiveLastSuccess)
+        } else {
+            val persistedOutcome = runCatching {
+                CatalogueRefreshOutcome.valueOf(persistedOutcomeRaw)
+            }.getOrDefault(CatalogueRefreshOutcome.IDLE)
+            CatalogueRefreshStatus(
+                outcome = persistedOutcome,
+                startedAtMs = 0L,
+                lastSuccessfulRefreshAtMs = effectiveLastSuccess,
+                completedAtMs = effectiveLastSuccess,
+                message = persistedSummary,
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, CatalogueRefreshStatus())
+
+    // Morphe Essentials recommended bundle user-added app IDs
+    val morpheBundleAddedIds: StateFlow<List<String>> = container.preferences.morpheBundleAddedIds
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     private val _dailyFeaturedSeed = MutableStateFlow(OrionCatalogProcessor.dailySeed())
     private val _previousFeaturedIds = MutableStateFlow<Set<String>>(emptySet())
     private var refreshCatalogueJob: Job? = null
+    private var moddedMonitorJob: Job? = null
+    @Volatile
+    private var activeReleaseAppId: String? = null
+    @Volatile
+    private var pendingUninstallPackage: String? = null
+    private var packageReceiverRegistered = false
+
+    private val packageChangeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            val pkg = intent.data?.schemeSpecificPart?.takeIf { it.isNotBlank() } ?: return
+            when (action) {
+                Intent.ACTION_PACKAGE_ADDED,
+                Intent.ACTION_PACKAGE_REPLACED -> {
+                    viewModelScope.launch {
+                        val fastInfo = withContext(Dispatchers.IO) {
+                            container.installedAppsManager.loadInstalledPackageFast(pkg)
+                        }
+                        if (fastInfo != null) {
+                            _installedApps.value = (_installedApps.value.filterNot { it.packageName == pkg } + fastInfo)
+                                .sortedBy { it.appName.lowercase() }
+                            lastInstalledRefreshAtMs = System.currentTimeMillis()
+                            container.updateRepository.confirmInstallSuccess(
+                                packageName = pkg,
+                                verifiedInstalled = fastInfo,
+                                catalogApps = allApps.value,
+                            )
+                        } else {
+                            refreshInstalledApps(force = true)
+                        }
+                    }
+                }
+                Intent.ACTION_PACKAGE_REMOVED,
+                Intent.ACTION_PACKAGE_FULLY_REMOVED -> {
+                    val isReplacing = intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
+                    if (!isReplacing) {
+                        _installedApps.value = _installedApps.value.filterNot { it.packageName == pkg }
+                        lastInstalledRefreshAtMs = System.currentTimeMillis()
+                        if (pendingUninstallPackage == pkg) {
+                            pendingUninstallPackage = null
+                            showBanner("Uninstalled $pkg")
+                        }
+                        viewModelScope.launch {
+                            container.updateRepository.syncTrackedWithDevice(_installedApps.value)
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     private val _resolvingCatalogueAppIds = MutableStateFlow<Set<String>>(emptySet())
     val resolvingCatalogueAppIds: StateFlow<Set<String>> = _resolvingCatalogueAppIds.asStateFlow()
@@ -279,6 +368,20 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
 
     // All cached apps combined
     val allApps: StateFlow<List<StoreApp>> = container.catalogueRepository.cachedApps
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    // Honest verification reports for major requested apps (never fabricates URLs or mixes modded into genuine)
+    val majorAppReports: StateFlow<List<MajorAppVerificationReport>> = combine(
+        genuineCatalogueState,
+        allApps,
+        moddedCatalogueState,
+    ) { genuine, store, modded ->
+        MajorAppsVerifier.verifyAll(
+            genuineCatalogue = genuine.apps,
+            storeApps = store,
+            moddedCatalogue = modded.apps,
+        )
+    }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     // Unified Store + Genuine projection (deduplicated; explicitly modded builds stay in the independent Modded tab)
@@ -588,6 +691,22 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         )
         container.updateNotifier.ensureChannel()
         container.storeUpdateNotifier.ensureChannel()
+        runCatching {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_REPLACED)
+                addAction(Intent.ACTION_PACKAGE_REMOVED)
+                addAction(Intent.ACTION_PACKAGE_FULLY_REMOVED)
+                addDataScheme("package")
+            }
+            ContextCompat.registerReceiver(
+                getApplication(),
+                packageChangeReceiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED,
+            )
+            packageReceiverRegistered = true
+        }
         viewModelScope.launch {
             combine(
                 effectiveSearchQuery,
@@ -716,6 +835,10 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                             verifiedInstalled = verified,
                             catalogApps = allApps.value,
                         )
+                    }
+                } else if (state is InstallState.Cancelled) {
+                    if (state.packageName.equals(BrandConfig.APPLICATION_ID, ignoreCase = true)) {
+                        container.storeUpdateRepository.notifyInstallCancelled()
                     }
                 } else if (state is InstallState.Failed &&
                     state.packageName.equals(BrandConfig.APPLICATION_ID, ignoreCase = true) &&
@@ -1430,7 +1553,15 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshStoreCatalogue() {
         if (refreshCatalogueJob?.isActive == true) return
         refreshCatalogueJob = viewModelScope.launch {
+            val startedAt = System.currentTimeMillis()
             _isRefreshingCatalogue.value = true
+            _liveRefreshStatus.value = _liveRefreshStatus.value.copy(
+                outcome = CatalogueRefreshOutcome.REFRESHING,
+                startedAtMs = startedAt,
+                succeededSources = emptyList(),
+                failedSources = emptyList(),
+                message = "Refreshing catalogue…",
+            )
             try {
                 container.forgeResolver.clearShardCache()
                 val existing = allApps.value.filter { it.sourceOrigin == "Orion-Data" }
@@ -1439,6 +1570,11 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 var mainOk = false
                 var genuineOk = false
+                val succeededSources = mutableListOf<String>()
+                val failedSources = mutableListOf<String>()
+                var mainErrorMsg: String? = null
+                var genuineErrorMsg: String? = null
+
                 coroutineScope {
                     val mainJob = async {
                         container.catalogueRepository.fetchMainCatalogue(existingCount = existing.size)
@@ -1455,18 +1591,24 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                         .onSuccess { apps ->
                             mainOk = apps.isNotEmpty()
                             if (apps.isNotEmpty()) {
+                                succeededSources.add("Orion-Data")
                                 _storeState.value = LoadState.Success(apps, isFromCache = false)
                                 withContext(Dispatchers.Default) {
                                     container.marketplaceCatalogueRepository.refreshModdedFromCommunity(apps)
                                 }
-                            } else if (existing.isNotEmpty()) {
-                                _storeState.value = LoadState.Success(existing, isFromCache = true)
+                            } else {
+                                failedSources.add("Orion-Data")
+                                mainErrorMsg = "Empty response from Orion-Data"
+                                if (existing.isNotEmpty()) {
+                                    _storeState.value = LoadState.Success(existing, isFromCache = true)
+                                }
                             }
                         }
                         .onFailure { err ->
+                            failedSources.add("Orion-Data")
+                            mainErrorMsg = err.localizedMessage ?: "offline"
                             if (existing.isNotEmpty()) {
                                 _storeState.value = LoadState.Success(existing, isFromCache = true)
-                                showBanner("Showing cached catalogue — ${err.localizedMessage ?: "offline"}")
                             } else if (genuineCatalogueState.value.apps.isNotEmpty()) {
                                 _storeState.value = LoadState.Success(
                                     genuineCatalogueState.value.apps.map { it.toStoreAppProjection() },
@@ -1481,6 +1623,15 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
 
                     val genState = genuineJob.await()
                     genuineOk = genState.apps.isNotEmpty() && !genState.isOffline
+                    if (genuineOk) {
+                        succeededSources.add("FOSS Repositories")
+                    } else if (!genState.errorMessage.isNullOrBlank()) {
+                        failedSources.add("FOSS Repositories")
+                        genuineErrorMsg = genState.errorMessage
+                    } else if (genState.isOffline) {
+                        failedSources.add("FOSS Repositories")
+                        genuineErrorMsg = "offline"
+                    }
                     if (!mainOk && existing.isEmpty() && genState.apps.isNotEmpty()) {
                         _storeState.value = LoadState.Success(
                             genState.apps.map { it.toStoreAppProjection() },
@@ -1489,24 +1640,71 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                // Refresh modded release metadata concurrently in the background without blocking catalogue count
+                // Determine honest refresh outcome (never mark total failure as fresh!)
+                val completedAt = System.currentTimeMillis()
+                val outcome = when {
+                    mainOk && genuineOk && failedSources.isEmpty() -> CatalogueRefreshOutcome.SUCCESS
+                    succeededSources.isNotEmpty() -> CatalogueRefreshOutcome.PARTIAL
+                    else -> CatalogueRefreshOutcome.FAILED
+                }
+                val summaryMessage = when (outcome) {
+                    CatalogueRefreshOutcome.SUCCESS -> "All catalogue sources synced"
+                    CatalogueRefreshOutcome.PARTIAL -> {
+                        val failedLabel = failedSources.joinToString(", ").ifBlank { "some sources" }
+                        "Partially updated ($failedLabel unavailable — cached kept)"
+                    }
+                    CatalogueRefreshOutcome.FAILED -> {
+                        val reason = mainErrorMsg ?: genuineErrorMsg ?: "Unable to reach sources"
+                        "Refresh failed ($reason)"
+                    }
+                    else -> ""
+                }
+                val persistedSuccessTs = if (outcome == CatalogueRefreshOutcome.SUCCESS || outcome == CatalogueRefreshOutcome.PARTIAL) {
+                    completedAt
+                } else {
+                    null
+                }
+                val currentLastSuccess = persistedSuccessTs ?: maxOf(
+                    _liveRefreshStatus.value.lastSuccessfulRefreshAtMs,
+                    lastCatalogueRefreshAt.value,
+                )
+                _liveRefreshStatus.value = CatalogueRefreshStatus(
+                    outcome = outcome,
+                    startedAtMs = startedAt,
+                    lastSuccessfulRefreshAtMs = currentLastSuccess,
+                    completedAtMs = completedAt,
+                    succeededSources = succeededSources,
+                    failedSources = failedSources,
+                    message = summaryMessage,
+                )
+                container.preferences.updateCatalogueRefreshMeta(
+                    outcome = outcome.name,
+                    summary = summaryMessage,
+                    successfulTimestampMs = persistedSuccessTs,
+                )
+                if (outcome == CatalogueRefreshOutcome.SUCCESS || outcome == CatalogueRefreshOutcome.PARTIAL) {
+                    initDailyFeaturedRotation()
+                }
+                if (outcome == CatalogueRefreshOutcome.FAILED && existing.isNotEmpty()) {
+                    showBanner("Showing saved catalogue — ${mainErrorMsg ?: genuineErrorMsg ?: "offline"}")
+                }
+
+                // Decouple slow modded release monitoring so core catalogue refresh completes promptly
                 val latestCommunity = allApps.value.filter { it.sourceOrigin == "Orion-Data" }
                 if (latestCommunity.isNotEmpty()) {
                     if (!mainOk) {
                         container.marketplaceCatalogueRepository.refreshModdedFromCommunity(latestCommunity)
                     }
-                    runCatching {
-                        container.marketplaceCatalogueRepository.monitorModdedReleases(
-                            container.forgeResolver,
-                            force = false,
-                        )
+                    if (moddedMonitorJob?.isActive != true) {
+                        moddedMonitorJob = viewModelScope.launch {
+                            runCatching {
+                                container.marketplaceCatalogueRepository.monitorModdedReleases(
+                                    container.forgeResolver,
+                                    force = false,
+                                )
+                            }
+                        }
                     }
-                }
-
-                if (mainOk || genuineOk) {
-                    val now = System.currentTimeMillis()
-                    container.preferences.updateLastCatalogueRefreshAt(now)
-                    initDailyFeaturedRotation()
                 }
             } finally {
                 _isRefreshingCatalogue.value = false
@@ -1545,8 +1743,12 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Release resolution for AppDetail (uses fresh upstream check so Download Latest always targets newest release)
+    // Release resolution for AppDetail (scoped by appId so switching apps never shows stale release data)
     fun loadReleaseForApp(app: StoreApp, overrideForge: ForgeType? = null) {
+        if (activeReleaseAppId != app.id || overrideForge != null) {
+            _activeRelease.value = LoadState.Loading
+        }
+        activeReleaseAppId = app.id
         loadReleaseJob?.cancel()
         loadReleaseJob = viewModelScope.launch {
             _activeRelease.value = LoadState.Loading
@@ -1561,12 +1763,46 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                 preferLiveUpstream = true,
                 bypassCache = overrideForge != null,
             )
-                .onSuccess { release -> _activeRelease.value = LoadState.Success(release) }
+                .onSuccess { release ->
+                    if (activeReleaseAppId == app.id) {
+                        _activeRelease.value = LoadState.Success(release)
+                    }
+                }
                 .onFailure { e ->
-                    if (e !is CancellationException) {
+                    if (e !is CancellationException && activeReleaseAppId == app.id) {
                         _activeRelease.value = LoadState.Error(e.localizedMessage ?: "Failed to fetch release metadata.")
                     }
                 }
+        }
+    }
+
+    // Morphe Essentials bundle actions
+    fun addAppToMorpheBundle(appId: String) {
+        viewModelScope.launch {
+            container.preferences.addMorpheBundleAppId(appId)
+        }
+    }
+
+    fun removeAppFromMorpheBundle(appId: String) {
+        viewModelScope.launch {
+            container.preferences.removeMorpheBundleAppId(appId)
+        }
+    }
+
+    fun resetMorpheBundle() {
+        viewModelScope.launch {
+            container.preferences.clearMorpheBundleAddedIds()
+            showBanner("Morphe Essentials bundle reset to defaults")
+        }
+    }
+
+    fun downloadBundleApps(apps: List<StoreApp>) {
+        if (apps.isEmpty()) return
+        val queued = apps.filter { it.id !in _resolvingAppIds.value }
+        if (queued.isEmpty()) return
+        showBanner("Queueing ${queued.size} app${if (queued.size == 1) "" else "s"} from Morphe Essentials…")
+        queued.forEach { app ->
+            triggerDownloadLatest(app, skipDependencyCheck = true)
         }
     }
 
@@ -1870,8 +2106,9 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshInstalledApps() = refreshInstalledApps(force = true)
 
     fun refreshInstalledApps(force: Boolean) {
+        val hadPendingUninstall = pendingUninstallPackage != null
         val now = System.currentTimeMillis()
-        if (!force && now - lastInstalledRefreshAtMs < 12_000L && _installedApps.value.isNotEmpty()) {
+        if (!force && !hadPendingUninstall && now - lastInstalledRefreshAtMs < 12_000L && _installedApps.value.isNotEmpty()) {
             return
         }
         viewModelScope.launch {
@@ -1881,6 +2118,17 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
             _installedApps.value = fresh
             lastInstalledRefreshAtMs = System.currentTimeMillis()
             container.updateRepository.syncTrackedWithDevice(fresh)
+
+            val pendingPkg = pendingUninstallPackage
+            if (pendingPkg != null) {
+                val stillInstalled = fresh.any { it.packageName == pendingPkg }
+                pendingUninstallPackage = null
+                if (!stillInstalled) {
+                    showBanner("Uninstalled $pendingPkg")
+                } else {
+                    showBanner("Uninstall cancelled — app is still installed")
+                }
+            }
         }
     }
 
@@ -1899,7 +2147,29 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openAppInfo(pkg: String) = container.installedAppsManager.openAppDetailsSettings(pkg)
-    fun uninstallApp(pkg: String) = container.installedAppsManager.requestUninstall(pkg)
+
+    fun uninstallApp(pkg: String) {
+        if (pkg.isBlank()) {
+            showBanner("Package name unavailable for uninstall.")
+            return
+        }
+        container.installedAppsManager.requestUninstall(pkg)
+            .onSuccess {
+                pendingUninstallPackage = pkg
+            }
+            .onFailure { err ->
+                pendingUninstallPackage = null
+                showBanner(err.localizedMessage ?: "Unable to uninstall $pkg")
+            }
+    }
+
+    override fun onCleared() {
+        if (packageReceiverRegistered) {
+            runCatching { getApplication<Application>().unregisterReceiver(packageChangeReceiver) }
+            packageReceiverRegistered = false
+        }
+        super.onCleared()
+    }
 
     // Environment tools (off main thread)
     fun refreshEnvironmentStatus() {
@@ -2401,7 +2671,12 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
             val completedTask = matchingTasks.firstOrNull { task ->
                 task.status == DownloadStatus.COMPLETED &&
                     File(task.filePath).exists() &&
-                    (installed == null || VersionUtils.isUpdateAvailable(installed.versionName, task.version))
+                    (installed == null || VersionUtils.isUpdateAvailable(
+                        installedVersion = installed.versionName,
+                        latestVersion = task.version,
+                        installedVersionCode = installed.versionCode.takeIf { it > 0L },
+                        latestVersionCode = task.versionCode.takeIf { it > 0L },
+                    ))
             }
             if (completedTask != null) return CardActionStatus.InstallReady(completedTask)
 

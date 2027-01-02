@@ -60,24 +60,34 @@ object OrionCatalogProcessor {
     fun normalizeToken(value: String): String =
         value.lowercase(Locale.US).replace(NON_ALNUM, " ").replace(SPACES, " ").trim()
 
-    /** Maps duplicate/case-variant category labels onto Orion's canonical categories. */
+    /** Maps duplicate/case-variant category labels onto canonical categories. */
     fun canonicalCategory(raw: String): String = when (normalizeToken(raw)) {
-        "utilities", "utility", "tools", "tool" -> "Utility"
-        "media", "streaming" -> "Media"
-        "productivity" -> "Productivity"
-        "music" -> "Music"
-        "customization" -> "Customization"
-        "privacy" -> "Privacy"
-        "social" -> "Social"
-        "developer", "development" -> "Development"
-        "reading", "news" -> "Reading"
-        "games", "game" -> "Games"
-        "anime" -> "Anime"
-        "health" -> "Health"
-        "educational", "education" -> "Education"
-        "browsers", "browser" -> "Browsers"
-        "tv" -> "TV"
-        else -> raw.trim().ifEmpty { "Utility" }
+        "utilities", "utility", "tools", "tool", "tools utilities", "system", "automation" -> "Utility"
+        "media", "streaming", "video", "multimedia", "media audio", "media entertainment" -> "Media"
+        "entertainment", "movies", "iptv" -> "Entertainment"
+        "productivity", "office", "notes", "calendar", "tasks", "todo" -> "Productivity"
+        "music", "audio", "podcast", "podcasts", "radio" -> "Music"
+        "customization", "theming", "launcher", "wallpaper", "personalization", "icon pack" -> "Customization"
+        "privacy", "vpn", "adblock", "dns" -> "Privacy"
+        "security", "security privacy", "password", "encryption", "authenticator", "2fa" -> "Security"
+        "communication", "messaging", "messenger", "chat", "email", "mail", "sms" -> "Communication"
+        "social", "fediverse", "reddit", "twitter", "bluesky" -> "Social"
+        "developer", "development", "coding", "git", "terminal" -> "Development"
+        "reading", "news", "books", "ebook", "rss", "reader" -> "Reading"
+        "games", "game", "emulator", "gaming" -> "Games"
+        "anime", "manga", "comics" -> "Anime"
+        "health", "fitness", "wellness", "sports health" -> "Health"
+        "educational", "education", "science education", "learning", "reference" -> "Education"
+        "browsers", "browser", "browsers net", "internet", "web" -> "Browsers"
+        "finance", "money", "budget", "banking", "crypto", "wallet" -> "Finance"
+        "file", "files", "file manager", "file management", "storage", "backup" -> "File Management"
+        "photography", "camera", "gallery", "photo", "graphics" -> "Photography"
+        "navigation", "maps", "gps", "transit", "travel", "navigation life" -> "Navigation"
+        "lifestyle", "weather", "food", "shopping", "recipes" -> "Lifestyle"
+        "patched", "revanced", "morphe", "mod", "modded" -> "Patched"
+        "tv", "android tv" -> "TV"
+        "other", "misc", "miscellaneous" -> "Other"
+        else -> raw.trim().ifEmpty { "Other" }
     }
 
     /** Preserves Orion's asset leaf decoding so checksum/signature files are never chosen as APKs. */
@@ -276,8 +286,11 @@ object OrionCatalogProcessor {
         for (pair in matchingPairs) {
             val (rel, asset) = pair
             val tagV = VersionUtils.normalize(rel.tag)
-                .takeIf { it.isNotBlank() && !it.equals("latest", ignoreCase = true) && !it.equals("all", ignoreCase = true) && it.any(Char::isDigit) && it.contains('.') }
-            val resolvedVersion = tagV ?: extractVersionFromAssetName(asset.name, rel.tag.ifBlank { "Latest" })
+                .takeIf { it.isNotBlank() && !it.equals("latest", ignoreCase = true) && !it.equals("vlatest", ignoreCase = true) && !it.equals("all", ignoreCase = true) && it.any(Char::isDigit) && it.contains('.') }
+            val safeFallbackTag = rel.tag.trim().takeUnless {
+                it.isBlank() || it.equals("latest", ignoreCase = true) || it.equals("vlatest", ignoreCase = true)
+            }.orEmpty()
+            val resolvedVersion = tagV ?: extractVersionFromAssetName(asset.name, safeFallbackTag).ifBlank { asset.name.substringBeforeLast('.') }
             grouped.getOrPut(resolvedVersion) { mutableListOf() }.add(pair)
         }
 
@@ -657,8 +670,14 @@ object OrionCatalogProcessor {
 
     /** Formats real star or download counts compactly (e.g. 1286658 -> "1.3M", 5646 -> "5.6k"). */
     fun formatCompactCount(count: Long): String = when {
-        count >= 1_000_000L -> String.format(Locale.US, "%.1fM", count / 1_000_000.0)
-        count >= 1_000L -> String.format(Locale.US, "%.1fk", count / 1_000.0)
+        count >= 1_000_000L -> {
+            val formatted = String.format(Locale.US, "%.1f", count / 1_000_000.0).removeSuffix(".0")
+            "${formatted}M"
+        }
+        count >= 1_000L -> {
+            val formatted = String.format(Locale.US, "%.1f", count / 1_000.0).removeSuffix(".0")
+            "${formatted}k"
+        }
         count > 0L -> count.toString()
         else -> ""
     }

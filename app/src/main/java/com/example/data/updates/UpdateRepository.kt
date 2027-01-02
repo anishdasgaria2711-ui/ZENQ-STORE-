@@ -216,7 +216,13 @@ class UpdateRepository(
         trackedInstallDao.upsert(entity)
         // Clear any stale cached update entry if device now has >= that version
         val cached = cachedUpdateDao.getAllOnce().firstOrNull { it.packageName == packageName }
-        if (cached != null && !VersionUtils.isUpdateAvailable(entity.installedVersionName, cached.latestVersion)) {
+        if (cached != null && !VersionUtils.isUpdateAvailable(
+                installedVersion = entity.installedVersionName,
+                latestVersion = cached.latestVersion,
+                installedVersionCode = entity.installedVersionCode.takeIf { it > 0L },
+                latestVersionCode = null,
+            )
+        ) {
             cachedUpdateDao.delete(packageName)
         }
     }

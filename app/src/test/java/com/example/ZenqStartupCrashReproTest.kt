@@ -20,6 +20,7 @@ import com.example.data.catalogue.AppClassificationPolicy
 import com.example.data.catalogue.CatalogueApp
 import com.example.data.local.CachedAppEntity
 import com.example.data.local.MIGRATION_4_5
+import com.example.data.local.MIGRATION_5_6
 import com.example.data.local.ZenqDatabase
 import com.example.data.selfupdate.StoreUpdateWorker
 import com.example.data.updates.UpdateWorker
@@ -113,7 +114,7 @@ class ZenqStartupCrashReproTest {
         v4Helper.close()
 
         val upgraded = Room.databaseBuilder(context, ZenqDatabase::class.java, dbName)
-            .addMigrations(MIGRATION_4_5)
+            .addMigrations(MIGRATION_4_5, MIGRATION_5_6)
             .fallbackToDestructiveMigrationFrom(dropAllTables = true, 1, 2, 3)
             .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
             .build()
@@ -149,7 +150,7 @@ class ZenqStartupCrashReproTest {
         v1Helper.close()
 
         val upgraded = Room.databaseBuilder(context, ZenqDatabase::class.java, dbName)
-            .addMigrations(MIGRATION_4_5)
+            .addMigrations(MIGRATION_4_5, MIGRATION_5_6)
             .fallbackToDestructiveMigrationFrom(dropAllTables = true, 1, 2, 3)
             .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
             .build()

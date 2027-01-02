@@ -337,6 +337,7 @@ data class DownloadTask(
     val storeId: String = "COMMUNITY_HUB",
     val sourceId: String = "community_orion_data",
     val releaseKey: String = "",
+    val versionCode: Long = 0L,
 ) {
     val progress: Float
         get() = if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
@@ -472,6 +473,14 @@ sealed interface InstallState {
         val iconUrl: String = "",
     ) : InstallState
     data class Success(val packageName: String, val appName: String) : InstallState
+    data class Cancelled(
+        val packageName: String,
+        val reason: String,
+        val appName: String = "",
+        val filePath: String = "",
+        val iconUrl: String = "",
+        val canRetry: Boolean = false,
+    ) : InstallState
     data class Failed(
         val packageName: String,
         val reason: String,
@@ -480,6 +489,26 @@ sealed interface InstallState {
         val iconUrl: String = "",
         val canRetry: Boolean = false,
     ) : InstallState
+}
+
+enum class CatalogueRefreshOutcome {
+    IDLE,
+    REFRESHING,
+    SUCCESS,
+    PARTIAL,
+    FAILED,
+}
+
+data class CatalogueRefreshStatus(
+    val outcome: CatalogueRefreshOutcome = CatalogueRefreshOutcome.IDLE,
+    val startedAtMs: Long = 0L,
+    val lastSuccessfulRefreshAtMs: Long = 0L,
+    val completedAtMs: Long = 0L,
+    val succeededSources: List<String> = emptyList(),
+    val failedSources: List<String> = emptyList(),
+    val message: String = "",
+) {
+    val isRefreshing: Boolean get() = outcome == CatalogueRefreshOutcome.REFRESHING
 }
 
 data class ReleaseNoteEntry(

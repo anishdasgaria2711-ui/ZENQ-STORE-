@@ -134,6 +134,7 @@ class DownloadEngine(
         sourceId: String = StoreSourceIds.ORION_DATA,
         releaseKey: String = "",
         expectedSignerSha256: String = "",
+        versionCode: Long = 0L,
     ): DownloadTask {
         val computedReleaseKey = releaseKey.ifBlank {
             buildReleaseKey(storeId, sourceId, packageName.ifBlank { appId }, version, url)
@@ -176,6 +177,7 @@ class DownloadEngine(
                 storeId = storeId,
                 sourceId = sourceId,
                 releaseKey = computedReleaseKey,
+                versionCode = versionCode,
             )
             controlActions.remove(newTask.id)
             replaceTaskLocked(newTask)
@@ -965,6 +967,7 @@ class DownloadEngine(
         errorMessage = errorMessage,
         iconUrl = iconUrl,
         timestamp = timestamp,
+        versionCode = versionCode,
     )
 
     private fun DownloadRecordEntity.toDomain() = DownloadTask(
@@ -984,5 +987,6 @@ class DownloadEngine(
         errorMessage = errorMessage,
         iconUrl = iconUrl,
         timestamp = timestamp,
+        versionCode = versionCode,
     )
 }

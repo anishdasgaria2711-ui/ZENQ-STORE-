@@ -112,11 +112,34 @@ class InstalledAppsManager(private val context: Context) {
         runCatching { context.startActivity(intent) }
     }
 
-    fun requestUninstall(packageName: String) {
+    fun isPackageInstalled(packageName: String): Boolean {
+        val cleanPkg = packageName.trim()
+        if (cleanPkg.isBlank()) return false
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageInfo(cleanPkg, PackageManager.PackageInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(cleanPkg, 0)
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    fun requestUninstall(packageName: String): Result<Unit> {
+        val cleanPkg = packageName.trim()
+        if (cleanPkg.isBlank()) {
+            return Result.failure(IllegalArgumentException("Missing package name for uninstall."))
+        }
+        if (!isPackageInstalled(cleanPkg)) {
+            return Result.failure(IllegalStateException("This app is not currently installed on your device."))
+        }
         val intent = Intent(
             Intent.ACTION_DELETE,
-            Uri.parse("package:$packageName"),
+            Uri.parse("package:$cleanPkg"),
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(intent) }
+        return runCatching {
+            context.startActivity(intent)
+        }
     }
 }

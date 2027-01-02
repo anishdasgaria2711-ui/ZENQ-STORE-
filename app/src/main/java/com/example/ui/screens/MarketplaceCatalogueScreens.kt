@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,8 +34,11 @@ import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material.icons.rounded.Extension
@@ -78,6 +82,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -90,13 +95,18 @@ import com.example.data.catalogue.MarketplaceCatalogueState
 import com.example.data.catalogue.ModCollectionFilter
 import com.example.domain.DownloadStatus
 import com.example.domain.DownloadTask
+import com.example.domain.InstallState
+import com.example.domain.InstalledAppInfo
 import com.example.domain.VersionUtils
 import com.example.ui.components.EmptyOrErrorState
 import com.example.ui.components.SubScreenTopBar
 import com.example.ui.components.ZenqAppIcon
 import com.example.ui.components.ZenqGlassFilterPill
+import com.example.ui.components.zenqLiquidGlass
 import com.example.ui.theme.StatusDanger
 import com.example.ui.theme.StatusSafe
+import com.example.ui.theme.StatusWarn
+import com.example.ui.theme.ZenqMonoSmallStyle
 
 @Composable
 fun GenuineAppsScreen(
@@ -118,6 +128,8 @@ fun GenuineAppsScreen(
     onDownload: (CatalogueApp) -> Unit,
     onInstallTask: (DownloadTask) -> Unit,
     onOpenExternalUrl: (String) -> Unit,
+    installedByPackage: Map<String, InstalledAppInfo> = emptyMap(),
+    onLaunchInstalled: (String) -> Unit = {},
 ) {
     CatalogueMarketplaceScreen(
         title = "Genuine Apps",
@@ -132,6 +144,7 @@ fun GenuineAppsScreen(
         downloadErrors = downloadErrors,
         sourceOptions = emptyList(),
         modCollections = emptyList(),
+        installedByPackage = installedByPackage,
         onRefresh = onRefresh,
         onSearch = onSearch,
         onSelectSource = onSelectSource,
@@ -145,6 +158,7 @@ fun GenuineAppsScreen(
         onDownload = onDownload,
         onInstallTask = onInstallTask,
         onOpenExternalUrl = onOpenExternalUrl,
+        onLaunchInstalled = onLaunchInstalled,
     )
 }
 
@@ -166,6 +180,8 @@ fun ModdedAppsScreen(
     onDownload: (CatalogueApp) -> Unit,
     onInstallTask: (DownloadTask) -> Unit,
     onOpenExternalUrl: (String) -> Unit,
+    installedByPackage: Map<String, InstalledAppInfo> = emptyMap(),
+    onLaunchInstalled: (String) -> Unit = {},
 ) {
     CatalogueMarketplaceScreen(
         title = "Modded Apps",
@@ -180,6 +196,7 @@ fun ModdedAppsScreen(
         downloadErrors = downloadErrors,
         sourceOptions = emptyList(),
         modCollections = ModCollectionFilter.entries.filter { it != ModCollectionFilter.ALL },
+        installedByPackage = installedByPackage,
         onRefresh = onRefresh,
         onSearch = onSearch,
         onSelectSource = {},
@@ -193,6 +210,7 @@ fun ModdedAppsScreen(
         onDownload = onDownload,
         onInstallTask = onInstallTask,
         onOpenExternalUrl = onOpenExternalUrl,
+        onLaunchInstalled = onLaunchInstalled,
     )
 }
 
@@ -210,6 +228,7 @@ private fun CatalogueMarketplaceScreen(
     downloadErrors: Map<String, String>,
     sourceOptions: List<Pair<String, String>>,
     modCollections: List<ModCollectionFilter>,
+    installedByPackage: Map<String, InstalledAppInfo> = emptyMap(),
     onRefresh: () -> Unit,
     onSearch: (String) -> Unit,
     onSelectSource: (String?) -> Unit,
@@ -223,6 +242,7 @@ private fun CatalogueMarketplaceScreen(
     onDownload: (CatalogueApp) -> Unit,
     onInstallTask: (DownloadTask) -> Unit,
     onOpenExternalUrl: (String) -> Unit,
+    onLaunchInstalled: (String) -> Unit = {},
 ) {
     var localQuery by rememberSaveable(screenTag) { mutableStateOf(state.query) }
     var sourceMenuExpanded by remember { mutableStateOf(false) }
@@ -716,16 +736,19 @@ private fun CatalogueMarketplaceScreen(
                                     (app.packageName.isNotBlank() && it.packageName == app.packageName) ||
                                     (app.backingStoreApp != null && it.appId == app.backingStoreApp.id)
                             }
+                            val installedInfo = app.packageName.takeIf { it.isNotBlank() }?.let { installedByPackage[it] }
                             Box(modifier = Modifier.weight(1f)) {
                                 CatalogueAppRowCard(
                                     app = app,
                                     accentColor = accentColor,
+                                    installedInfo = installedInfo,
                                     isResolving = app.stableId in resolvingIds,
                                     downloadTask = task,
                                     errorText = downloadErrors[app.stableId],
                                     onOpenDetail = { onOpenDetail(app) },
                                     onDownload = { onDownload(app) },
                                     onInstallTask = onInstallTask,
+                                    onLaunchInstalled = onLaunchInstalled,
                                     onOpenExternalUrl = onOpenExternalUrl,
                                 )
                             }
@@ -824,14 +847,30 @@ private fun DiscoveryCarouselShelf(
 private fun CatalogueAppRowCard(
     app: CatalogueApp,
     accentColor: Color,
+    installedInfo: InstalledAppInfo? = null,
     isResolving: Boolean,
     downloadTask: DownloadTask?,
     errorText: String?,
     onOpenDetail: () -> Unit,
     onDownload: () -> Unit,
     onInstallTask: (DownloadTask) -> Unit,
+    onLaunchInstalled: (String) -> Unit = {},
     onOpenExternalUrl: (String) -> Unit,
 ) {
+    val hasUpdate = installedInfo != null && app.versionName.isNotBlank() &&
+        VersionUtils.isUpdateAvailable(
+            installedVersion = installedInfo.versionName,
+            latestVersion = app.versionName,
+            installedVersionCode = installedInfo.versionCode.takeIf { it > 0L },
+            latestVersionCode = app.versionCode.takeIf { it > 0L },
+        )
+    val completedNeedsInstall = downloadTask?.status == DownloadStatus.COMPLETED &&
+        (installedInfo == null || VersionUtils.isUpdateAvailable(
+            installedVersion = installedInfo.versionName,
+            latestVersion = downloadTask.version,
+            installedVersionCode = installedInfo.versionCode.takeIf { it > 0L },
+            latestVersionCode = downloadTask.versionCode.takeIf { it > 0L },
+        ))
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -917,12 +956,29 @@ private fun CatalogueAppRowCard(
                         }
                     }
                 }
-                downloadTask?.status == DownloadStatus.COMPLETED -> {
+                completedNeedsInstall && downloadTask != null -> {
                     Button(
                         onClick = { onInstallTask(downloadTask) },
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     ) {
                         Text("Install")
+                    }
+                }
+                hasUpdate && app.canDownloadDirectly -> {
+                    Button(
+                        onClick = onDownload,
+                        colors = ButtonDefaults.buttonColors(containerColor = StatusWarn),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text("Update")
+                    }
+                }
+                installedInfo != null -> {
+                    OutlinedButton(
+                        onClick = { onLaunchInstalled(installedInfo.packageName) },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text("Open")
                     }
                 }
                 app.canDownloadDirectly -> {
@@ -942,7 +998,7 @@ private fun CatalogueAppRowCard(
                     ) {
                         Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Open")
+                        Text("Web")
                     }
                 }
             }
@@ -964,302 +1020,451 @@ fun CatalogueAppDetailScreen(
     onPauseDownload: (String) -> Unit = {},
     onResumeDownload: (String) -> Unit = {},
     onCancelDownload: (String) -> Unit = {},
+    installedInfo: InstalledAppInfo? = null,
+    onLaunchInstalled: (String) -> Unit = {},
+    onUninstallInstalled: ((String) -> Unit)? = null,
+    installState: InstallState = InstallState.Idle,
 ) {
     BackHandler { onBack() }
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .testTag("catalogue_app_detail_screen"),
     ) {
-        SubScreenTopBar(
-            title = app?.name ?: "App Details",
-            subtitle = app?.developer?.ifBlank { app.category } ?: "",
-            onBack = onBack,
-        )
-        if (app == null) {
-            EmptyOrErrorState(
-                icon = Icons.Rounded.Info,
-                title = "Listing unavailable",
-                message = "Return to the catalogue and refresh to reload this app.",
-                actionLabel = "Go Back",
-                onAction = onBack,
+        Column(modifier = Modifier.fillMaxSize()) {
+            SubScreenTopBar(
+                title = app?.name ?: "App Details",
+                subtitle = app?.developer?.ifBlank { app.category } ?: "",
+                onBack = onBack,
             )
-            return@Column
-        }
-        val accent = if (app.classification == AppClassification.GENUINE) StatusSafe else MaterialTheme.colorScheme.tertiary
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("detail_lazy_list"),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item(key = "detail_header") {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    ZenqAppIcon(appName = app.name, iconUrl = app.iconUrl, size = 72.dp)
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(app.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                        val detailSubtitle = app.developer.ifBlank { app.category }
-                        if (detailSubtitle.isNotBlank()) {
-                            Text(
-                                text = detailSubtitle,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = accent,
-                            )
-                        }
-                        if (app.packageName.isNotBlank()) {
-                            Text(
-                                text = app.packageName,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
+            if (app == null) {
+                EmptyOrErrorState(
+                    icon = Icons.Rounded.Info,
+                    title = "Listing unavailable",
+                    message = "Return to the catalogue and refresh to reload this app.",
+                    actionLabel = "Go Back",
+                    onAction = onBack,
+                )
+                return@Column
             }
+            val accent = if (app.classification == AppClassification.GENUINE) StatusSafe else MaterialTheme.colorScheme.tertiary
+            val hasUpdate = installedInfo != null && app.versionName.isNotBlank() &&
+                VersionUtils.isUpdateAvailable(
+                    installedVersion = installedInfo.versionName,
+                    latestVersion = app.versionName,
+                    installedVersionCode = installedInfo.versionCode.takeIf { it > 0L },
+                    latestVersionCode = app.versionCode.takeIf { it > 0L },
+                )
+            val completedNeedsInstall = downloadTask?.status == DownloadStatus.COMPLETED &&
+                (installedInfo == null || VersionUtils.isUpdateAvailable(
+                    installedVersion = installedInfo.versionName,
+                    latestVersion = downloadTask.version,
+                    installedVersionCode = installedInfo.versionCode.takeIf { it > 0L },
+                    latestVersionCode = downloadTask.versionCode.takeIf { it > 0L },
+                ))
+            val isInstallingThis = installState is InstallState.Installing &&
+                ((app.packageName.isNotBlank() && installState.packageName == app.packageName) ||
+                    (downloadTask != null && installState.filePath.isNotBlank() && installState.filePath == downloadTask.filePath))
+            val isPendingThis = installState is InstallState.PendingUserAction &&
+                app.packageName.isNotBlank() && installState.packageName == app.packageName
 
-            if (downloadTask != null &&
-                (downloadTask.status == DownloadStatus.DOWNLOADING ||
-                    downloadTask.status == DownloadStatus.QUEUED ||
-                    downloadTask.status == DownloadStatus.PAUSED)
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("detail_lazy_list"),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 132.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                item(key = "live_download_progress") {
-                    val progress = if (downloadTask.totalBytes > 0L) {
-                        (downloadTask.downloadedBytes.toFloat() / downloadTask.totalBytes.toFloat()).coerceIn(0f, 1f)
-                    } else -1f
-                    val pct = if (progress >= 0f) (progress * 100f).toInt() else -1
-                    val etaText = if (downloadTask.totalBytes > downloadTask.downloadedBytes && downloadTask.speedBytesPerSec > 0L) {
-                        val secs = (downloadTask.totalBytes - downloadTask.downloadedBytes) / downloadTask.speedBytesPerSec
-                        " • ETA ${formatEtaSeconds(secs)}"
-                    } else ""
+                item(key = "detail_header") {
                     Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("detail_download_progress_card"),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                     ) {
                         Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = when (downloadTask.status) {
-                                        DownloadStatus.PAUSED -> "Paused"
-                                        DownloadStatus.QUEUED -> "Queued…"
-                                        else -> if (pct >= 0) "Downloading $pct%" else "Downloading…"
-                                    },
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                if (downloadTask.speedBytesPerSec > 0L) {
-                                    Text(
-                                        text = VersionUtils.formatSpeed(downloadTask.speedBytesPerSec) + etaText,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            if (progress >= 0f) {
-                                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                            } else {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
-                                val bytesText = buildString {
-                                    append(VersionUtils.formatBytes(downloadTask.downloadedBytes))
-                                    if (downloadTask.totalBytes > 0L) {
-                                        append(" / ${VersionUtils.formatBytes(downloadTask.totalBytes)}")
-                                    }
-                                }
-                                Text(
-                                    text = bytesText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    if (downloadTask.status == DownloadStatus.PAUSED) {
-                                        IconButton(onClick = { onResumeDownload(downloadTask.id) }) {
-                                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume download")
-                                        }
-                                    } else {
-                                        IconButton(onClick = { onPauseDownload(downloadTask.id) }) {
-                                            Icon(Icons.Rounded.Pause, contentDescription = "Pause download")
-                                        }
-                                    }
-                                    IconButton(onClick = { onCancelDownload(downloadTask.id) }) {
-                                        Icon(Icons.Rounded.Cancel, contentDescription = "Cancel download")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            item(key = "primary_actions") {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    when {
-                        downloadTask?.status == DownloadStatus.COMPLETED -> Button(
-                            onClick = { onInstallTask(downloadTask) },
-                            modifier = Modifier.weight(1f),
-                        ) { Text("Install APK") }
-                        app.canDownloadDirectly -> Button(
-                            onClick = { onDownload(app) },
-                            enabled = !isResolving,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            if (isResolving) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = ButtonDefaults.buttonColors().contentColor,
-                                )
-                            } else {
-                                Icon(Icons.Rounded.Download, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                val sizeSuffix = if (app.sizeBytes > 0L) " (${VersionUtils.formatBytes(app.sizeBytes)})" else ""
-                                Text("Download APK$sizeSuffix")
-                            }
-                        }
-                        else -> Button(
-                            onClick = { if (app.webUrl.isNotBlank()) onOpenExternalUrl(app.webUrl) },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Open Download Page")
-                        }
-                    }
-                }
-            }
-
-            if (!errorText.isNullOrBlank()) {
-                item(key = "error_banner") {
-                    Text(errorText, color = StatusDanger, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-
-            if (app.screenshots.isNotEmpty()) {
-                item(key = "screenshots_strip") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Screenshots", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(app.screenshots.take(8), key = { it }) { url ->
-                                AsyncImage(
-                                    model = url,
-                                    contentDescription = "${app.name} screenshot",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(width = 160.dp, height = 270.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (app.description.isNotBlank() || app.summary.isNotBlank()) {
-                item(key = "about_card") {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("About", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text(app.description.ifBlank { app.summary }, style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                }
-            }
-
-            if (app.changelog.isNotBlank()) {
-                item(key = "whats_new_card") {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("What's New", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text(app.changelog, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-            }
-
-            item(key = "provenance_card") {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("App Details", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                        if (app.developer.isNotBlank()) DetailRow("Developer", app.developer)
-                        if (app.versionName.isNotBlank()) {
-                            val verStr = if (app.versionCode > 0L) "${app.versionName} (${app.versionCode})" else app.versionName
-                            DetailRow("Version", verStr)
-                        }
-                        if (app.sizeBytes > 0L) DetailRow("APK Size", VersionUtils.formatBytes(app.sizeBytes))
-                        if (app.minSdkVersion > 0) DetailRow("Min Android", "API ${app.minSdkVersion}+")
-                        if (app.supportedAbis.isNotEmpty()) DetailRow("ABIs", app.supportedAbis.joinToString(", "))
-                        if (app.category.isNotBlank()) DetailRow("Category", app.category)
-                        if (app.license.isNotBlank()) DetailRow("License", app.license)
-                        val updatedText = app.lastUpdatedLabel.ifBlank { CatalogueNormalizer.formatDateLabel(app.lastUpdatedMs) }
-                        if (updatedText.isNotBlank()) DetailRow("Updated", updatedText)
-                        if (app.expectedSha256.isNotBlank()) DetailRow("SHA-256", "${app.expectedSha256.take(16)}…")
-                        if (app.expectedSignerSha256.isNotBlank()) DetailRow("Signer Cert", "${app.expectedSignerSha256.take(16)}…")
-                        if (app.compatibilityNote.isNotBlank()) DetailRow("Compatibility", app.compatibilityNote)
-                        DetailRow("Download Mode", app.capabilityNote.ifBlank { if (app.canDownloadDirectly) "Direct APK" else "External page only" })
-                    }
-                }
-            }
-
-            if (app.patches.isNotEmpty()) {
-                item(key = "patches_card") {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Included Patches (${app.patches.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                app.patches.take(30).forEach { patch ->
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    ) {
+                                ZenqAppIcon(appName = app.name, iconUrl = app.iconUrl, size = 72.dp, cornerRadius = 20.dp)
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(app.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                                    val detailSubtitle = app.developer.ifBlank { app.category }
+                                    if (detailSubtitle.isNotBlank()) {
                                         Text(
-                                            text = patch,
-                                            style = MaterialTheme.typography.labelSmall,
+                                            text = detailSubtitle,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = accent,
+                                        )
+                                    }
+                                    if (app.packageName.isNotBlank()) {
+                                        Text(
+                                            text = app.packageName,
+                                            style = ZenqMonoSmallStyle,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }
                             }
+                            if (installedInfo != null) {
+                                Surface(
+                                    color = StatusSafe.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(14.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = StatusSafe, modifier = Modifier.size(18.dp))
+                                            Text(
+                                                "Installed: v${installedInfo.versionName.ifBlank { "?" }}",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = StatusSafe,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Row {
+                                            if (onUninstallInstalled != null) {
+                                                IconButton(
+                                                    onClick = { onUninstallInstalled(installedInfo.packageName) },
+                                                    modifier = Modifier.testTag("catalogue_detail_uninstall_button"),
+                                                ) {
+                                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Uninstall app", tint = StatusDanger)
+                                                }
+                                            }
+                                            IconButton(onClick = { onLaunchInstalled(installedInfo.packageName) }) {
+                                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Open app", tint = StatusSafe)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
+                }
+
+                if (downloadTask != null &&
+                    (downloadTask.status == DownloadStatus.DOWNLOADING ||
+                        downloadTask.status == DownloadStatus.QUEUED ||
+                        downloadTask.status == DownloadStatus.PAUSED)
+                ) {
+                    item(key = "live_download_progress") {
+                        val progress = if (downloadTask.totalBytes > 0L) {
+                            (downloadTask.downloadedBytes.toFloat() / downloadTask.totalBytes.toFloat()).coerceIn(0f, 1f)
+                        } else -1f
+                        val pct = if (progress >= 0f) (progress * 100f).toInt() else -1
+                        val etaText = if (downloadTask.totalBytes > downloadTask.downloadedBytes && downloadTask.speedBytesPerSec > 0L) {
+                            val secs = (downloadTask.totalBytes - downloadTask.downloadedBytes) / downloadTask.speedBytesPerSec
+                            " • ETA ${formatEtaSeconds(secs)}"
+                        } else ""
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("detail_download_progress_card"),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = when (downloadTask.status) {
+                                            DownloadStatus.PAUSED -> "Paused"
+                                            DownloadStatus.QUEUED -> "Queued…"
+                                            else -> if (pct >= 0) "Downloading $pct%" else "Downloading…"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    if (downloadTask.speedBytesPerSec > 0L) {
+                                        Text(
+                                            text = VersionUtils.formatSpeed(downloadTask.speedBytesPerSec) + etaText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                if (progress >= 0f) {
+                                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                                } else {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    val bytesText = buildString {
+                                        append(VersionUtils.formatBytes(downloadTask.downloadedBytes))
+                                        if (downloadTask.totalBytes > 0L) {
+                                            append(" / ${VersionUtils.formatBytes(downloadTask.totalBytes)}")
+                                        }
+                                    }
+                                    Text(
+                                        text = bytesText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        if (downloadTask.status == DownloadStatus.PAUSED) {
+                                            IconButton(onClick = { onResumeDownload(downloadTask.id) }) {
+                                                Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume download")
+                                            }
+                                        } else {
+                                            IconButton(onClick = { onPauseDownload(downloadTask.id) }) {
+                                                Icon(Icons.Rounded.Pause, contentDescription = "Pause download")
+                                            }
+                                        }
+                                        IconButton(onClick = { onCancelDownload(downloadTask.id) }) {
+                                            Icon(Icons.Rounded.Cancel, contentDescription = "Cancel download")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (!errorText.isNullOrBlank()) {
+                    item(key = "error_banner") {
+                        Text(errorText, color = StatusDanger, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+
+                if (app.screenshots.isNotEmpty()) {
+                    item(key = "screenshots_strip") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Screenshots", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(app.screenshots.take(8), key = { it }) { url ->
+                                    AsyncImage(
+                                        model = url,
+                                        contentDescription = "${app.name} screenshot",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(width = 160.dp, height = 270.dp)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (app.description.isNotBlank() || app.summary.isNotBlank()) {
+                    item(key = "about_card") {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("About", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text(app.description.ifBlank { app.summary }, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+
+                if (app.changelog.isNotBlank()) {
+                    item(key = "whats_new_card") {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("What's New", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text(app.changelog, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+
+                item(key = "provenance_card") {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("App Details", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            if (app.developer.isNotBlank()) DetailRow("Developer", app.developer)
+                            if (app.versionName.isNotBlank()) {
+                                val verStr = if (app.versionCode > 0L) "${app.versionName} (${app.versionCode})" else app.versionName
+                                DetailRow("Version", verStr)
+                            }
+                            if (app.sizeBytes > 0L) DetailRow("APK Size", VersionUtils.formatBytes(app.sizeBytes))
+                            if (app.minSdkVersion > 0) DetailRow("Min Android", "API ${app.minSdkVersion}+")
+                            if (app.supportedAbis.isNotEmpty()) DetailRow("ABIs", app.supportedAbis.joinToString(", "))
+                            if (app.category.isNotBlank()) DetailRow("Category", app.category)
+                            if (app.license.isNotBlank()) DetailRow("License", app.license)
+                            val updatedText = app.lastUpdatedLabel.ifBlank { CatalogueNormalizer.formatDateLabel(app.lastUpdatedMs) }
+                            if (updatedText.isNotBlank()) DetailRow("Updated", updatedText)
+                            if (app.expectedSha256.isNotBlank()) DetailRow("SHA-256", "${app.expectedSha256.take(16)}…", isMono = true)
+                            if (app.expectedSignerSha256.isNotBlank()) DetailRow("Signer Cert", "${app.expectedSignerSha256.take(16)}…", isMono = true)
+                            if (app.compatibilityNote.isNotBlank()) DetailRow("Compatibility", app.compatibilityNote)
+                            DetailRow("Download Mode", app.capabilityNote.ifBlank { if (app.canDownloadDirectly) "Direct APK" else "External page only" })
+                        }
+                    }
+                }
+
+                if (app.patches.isNotEmpty()) {
+                    item(key = "patches_card") {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Included Patches (${app.patches.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    app.patches.take(30).forEach { patch ->
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        ) {
+                                            Text(
+                                                text = patch,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Single sticky bottom action bar (never overlaps content or duplicates inline button)
+        if (app != null) {
+            val isDownloading = downloadTask?.status == DownloadStatus.DOWNLOADING ||
+                downloadTask?.status == DownloadStatus.QUEUED
+            val isPendingConfirm = installState is InstallState.PendingUserAction &&
+                app.packageName.isNotBlank() && installState.packageName == app.packageName
+            val isInstalling = installState is InstallState.Installing &&
+                ((app.packageName.isNotBlank() && installState.packageName == app.packageName) ||
+                    (downloadTask != null && installState.filePath.isNotBlank() && installState.filePath == downloadTask.filePath))
+            val hasUpdate = installedInfo != null && app.versionName.isNotBlank() &&
+                VersionUtils.isUpdateAvailable(
+                    installedVersion = installedInfo.versionName,
+                    latestVersion = app.versionName,
+                    installedVersionCode = installedInfo.versionCode.takeIf { it > 0L },
+                    latestVersionCode = app.versionCode.takeIf { it > 0L },
+                )
+            val completedNeedsInstall = downloadTask?.status == DownloadStatus.COMPLETED &&
+                (installedInfo == null || VersionUtils.isUpdateAvailable(
+                    installedVersion = installedInfo.versionName,
+                    latestVersion = downloadTask.version,
+                    installedVersionCode = installedInfo.versionCode.takeIf { it > 0L },
+                    latestVersionCode = downloadTask.versionCode.takeIf { it > 0L },
+                ))
+            val primaryText = when {
+                isPendingConfirm -> "Waiting for Android confirmation…"
+                isInstalling -> "Preparing installation…"
+                isResolving -> "Resolving APK…"
+                isDownloading && downloadTask != null -> {
+                    val pct = if (downloadTask.totalBytes > 0L) " ${(downloadTask.progress * 100).toInt()}%" else "…"
+                    "Downloading$pct"
+                }
+                completedNeedsInstall -> "Install App"
+                hasUpdate && app.canDownloadDirectly -> "Update to v${app.versionName}"
+                installedInfo != null && !hasUpdate -> "Open App"
+                app.canDownloadDirectly -> {
+                    val sz = if (app.sizeBytes > 0L) " • ${VersionUtils.formatBytes(app.sizeBytes)}" else ""
+                    "Download APK$sz"
+                }
+                else -> "Open Download Page"
+            }
+            val primaryColor = when {
+                completedNeedsInstall -> StatusSafe
+                hasUpdate && app.canDownloadDirectly -> StatusWarn
+                else -> MaterialTheme.colorScheme.primary
+            }
+            val buttonEnabled = !isResolving && !isDownloading && !isInstalling && !isPendingConfirm
+
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .zenqLiquidGlass(shape = CircleShape)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    onClick = {
+                        when {
+                            completedNeedsInstall && downloadTask != null -> onInstallTask(downloadTask)
+                            hasUpdate && app.canDownloadDirectly -> onDownload(app)
+                            installedInfo != null && !hasUpdate -> onLaunchInstalled(installedInfo.packageName)
+                            app.canDownloadDirectly -> onDownload(app)
+                            else -> if (app.webUrl.isNotBlank()) onOpenExternalUrl(app.webUrl)
+                        }
+                    },
+                    enabled = buttonEnabled,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("catalogue_detail_sticky_action_button"),
+                ) {
+                    when {
+                        isResolving || isDownloading || isInstalling || isPendingConfirm -> {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        }
+                        completedNeedsInstall -> Icon(Icons.Rounded.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
+                        installedInfo != null && !hasUpdate -> Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                        app.canDownloadDirectly -> Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        else -> Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = primaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
         }
@@ -1267,19 +1472,33 @@ fun CatalogueAppDetailScreen(
 }
 
 @Composable
-private fun DetailRow(label: String, value: String) {
+private fun DetailRow(
+    label: String,
+    value: String,
+    isMono: Boolean = false,
+) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top,
     ) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(0.42f),
+        )
         Spacer(Modifier.width(12.dp))
         Text(
             text = value,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.Medium,
+            style = if (isMono) ZenqMonoSmallStyle else MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.End,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(0.58f),
         )
     }
 }

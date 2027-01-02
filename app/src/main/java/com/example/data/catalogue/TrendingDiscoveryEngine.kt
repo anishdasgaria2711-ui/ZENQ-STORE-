@@ -64,93 +64,114 @@ object TrendingDiscoveryEngine {
 
         // 2. Most Downloaded: ONLY include when verified download count exists and > 0! Never invent counts.
         val withRealDownloads = platformApps.filter { (it.downloadCount ?: 0L) > 0L }
-            .sortedByDescending { it.downloadCount }
-        val mostDownloaded = if (withRealDownloads.size >= 3) withRealDownloads.take(10) else emptyList()
-
-        // 3. Popular Apps (High stars, community recognition, verified metrics)
-        val popularCandidates = platformApps
-            .filter { it.id !in usedAppIds && ((it.stars ?: 0) > 0 || (it.downloadCount ?: 0L) > 0L) }
-            .sortedByDescending { (it.stars ?: 0).toLong() * 10L + (it.downloadCount ?: 0L) }
-            .take(10)
-        val popularApps = popularCandidates.ifEmpty {
-            platformApps.filter { (it.stars ?: 0) > 0 }.sortedByDescending { it.stars }.take(10)
-        }
-        usedAppIds.addAll(popularApps.take(4).map { it.id })
-
-        // 4. New & Rising (Recent discovery with high activity or fresh releases)
-        val newAndRising = platformApps
-            .filter { (it.isNew || it.addedAtMs > 0L) && it.id !in usedAppIds }
             .sortedWith(
-                compareByDescending<StoreApp> { (it.stars ?: 0).toLong() * 5L + (it.downloadCount ?: 0L) }
-                    .thenByDescending { it.addedAtMs }
-                    .thenByDescending { it.lastUpdatedMs }
-            )
-            .take(10)
-        usedAppIds.addAll(newAndRising.take(3).map { it.id })
-
-        // 5. Recently Updated (Sorted strictly by newest lastUpdatedMs)
-        val recentlyUpdated = platformApps
-            .filter { it.lastUpdatedMs > 0L }
-            .sortedByDescending { it.lastUpdatedMs }
-            .take(10)
-
-        // 6. Newly Added Apps (Sorted by addedAtMs descending or isNew)
-        val newlyAdded = platformApps
-            .filter { it.addedAtMs > 0L || it.isNew }
-            .sortedWith(
-                compareByDescending<StoreApp> { it.addedAtMs }
-                    .thenByDescending { it.isNew }
+                compareByDescending<StoreApp> { it.downloadCount ?: 0L }
+                    .thenByDescending { it.stars ?: 0 }
                     .thenBy { it.name.lowercase(Locale.US) }
             )
-            .take(10)
+        val mostDownloaded = if (withRealDownloads.size >= 3) withRealDownloads.take(12) else emptyList()
 
-        // 7. Recommended Applications (Intelligent recommendation: well-maintained, complete metadata, avoiding repeats)
-        val recommendedApps = platformApps
-            .filter { it.id !in usedAppIds && it.description.isNotBlank() && it.downloadUrl.isNotBlank() }
+        // 3. Popular Apps: strictly verified signals (prefer verified downloads, then GitHub stars — never fabricate)
+        val popularCandidates = platformApps
+            .filter { it.id !in usedAppIds && ((it.stars ?: 0) > 0 || (it.downloadCount ?: 0L) > 0L) }
             .sortedWith(
-                compareByDescending<StoreApp> { it.screenshots.isNotEmpty() }
+                compareByDescending<StoreApp> { (it.downloadCount ?: 0L) > 0L }
+                    .thenByDescending { it.downloadCount ?: 0L }
                     .thenByDescending { it.stars ?: 0 }
                     .thenByDescending { it.lastUpdatedMs }
                     .thenBy { it.name.lowercase(Locale.US) }
             )
-            .take(10)
+            .take(12)
+        val popularApps = popularCandidates.ifEmpty {
+            platformApps.filter { (it.stars ?: 0) > 0 || (it.downloadCount ?: 0L) > 0L }
+                .sortedWith(
+                    compareByDescending<StoreApp> { it.downloadCount ?: 0L }
+                        .thenByDescending { it.stars ?: 0 }
+                )
+                .take(12)
+        }
+        usedAppIds.addAll(popularApps.take(4).map { it.id })
 
-        // Category Shelves helper (case-insensitive mapping to standard categories)
-        fun appsInCategories(vararg keywords: String): List<StoreApp> {
-            val keys = keywords.map { it.lowercase(Locale.US) }
-            return platformApps.filter { app ->
-                val cat = OrionCatalogProcessor.canonicalCategory(app.category).lowercase(Locale.US)
-                val rawCat = app.category.lowercase(Locale.US)
-                keys.any { cat.contains(it) || rawCat.contains(it) }
-            }.sortedWith(
-                compareByDescending<StoreApp> { (it.stars ?: 0).toLong() * 10L + (it.downloadCount ?: 0L) }
+        // 4. New & Rising: genuinely recent discovery (addedAtMs or isNew) not already dominating Hero/Popular
+        val newAndRising = platformApps
+            .filter { (it.isNew || it.addedAtMs > 0L) && it.id !in usedAppIds }
+            .sortedWith(
+                compareByDescending<StoreApp> { maxOf(it.addedAtMs, it.lastUpdatedMs) }
+                    .thenByDescending { (it.stars ?: 0) }
+                    .thenByDescending { (it.downloadCount ?: 0L) }
+                    .thenBy { it.name.lowercase(Locale.US) }
+            )
+            .take(12)
+        usedAppIds.addAll(newAndRising.take(3).map { it.id })
+
+        // 5. Recently Updated: strictly genuine upstream lastUpdatedMs descending (never confuse with addedAtMs)
+        val recentlyUpdated = platformApps
+            .filter { it.lastUpdatedMs > 0L }
+            .sortedWith(
+                compareByDescending<StoreApp> { it.lastUpdatedMs }
+                    .thenBy { it.id in usedAppIds }
+                    .thenBy { it.name.lowercase(Locale.US) }
+            )
+            .take(12)
+
+        // 6. Newly Added Apps: distinct from Recently Updated, ordered by ZENQ discovery timestamp (addedAtMs)
+        val recentUpdatedIds = recentlyUpdated.take(4).mapTo(HashSet()) { it.id }
+        val newlyAdded = platformApps
+            .filter { it.addedAtMs > 0L || it.isNew }
+            .sortedWith(
+                compareBy<StoreApp> { it.id in recentUpdatedIds && it.addedAtMs == 0L }
+                    .thenByDescending { it.addedAtMs }
+                    .thenByDescending { it.isNew }
+                    .thenBy { it.name.lowercase(Locale.US) }
+            )
+            .take(12)
+
+        // 7. Recommended Applications: complete metadata, active maintenance, balanced with fresh picks
+        val recommendedApps = platformApps
+            .filter { it.id !in usedAppIds && it.description.isNotBlank() && (it.downloadUrl.isNotBlank() || it.availableForges.isNotEmpty()) }
+            .sortedWith(
+                compareByDescending<StoreApp> { it.screenshots.isNotEmpty() }
+                    .thenByDescending { it.lastUpdatedMs > 0L }
+                    .thenByDescending { it.stars ?: 0 }
                     .thenByDescending { it.lastUpdatedMs }
                     .thenBy { it.name.lowercase(Locale.US) }
-            ).take(10)
+            )
+            .take(12)
+
+        // Category Shelves helper: mixes popular established apps with newly released apps in that category
+        fun appsInCategories(vararg keywords: String): List<StoreApp> {
+            val keys = keywords.map { it.lowercase(Locale.US) }
+            val matches = platformApps.filter { app ->
+                val cats = buildSet {
+                    add(OrionCatalogProcessor.canonicalCategory(app.category).lowercase(Locale.US))
+                    add(CatalogueNormalizer.normalizeCategory(app.category, app.tags).lowercase(Locale.US))
+                    add(app.category.lowercase(Locale.US))
+                }
+                keys.any { k -> cats.any { c -> c.contains(k) } }
+            }
+            if (matches.isEmpty()) return emptyList()
+            val topEstablished = matches.sortedWith(
+                compareByDescending<StoreApp> { (it.downloadCount ?: 0L) > 0L }
+                    .thenByDescending { it.stars ?: 0 }
+                    .thenByDescending { it.lastUpdatedMs }
+                    .thenBy { it.name.lowercase(Locale.US) }
+            )
+            val freshest = matches.filter { it.lastUpdatedMs > 0L || it.addedAtMs > 0L || it.isNew }
+                .sortedByDescending { maxOf(it.lastUpdatedMs, it.addedAtMs) }
+            // Distribute up to 3 genuinely recent releases into the category shelf alongside top picks
+            return (topEstablished.take(5) + freshest.take(3) + topEstablished.drop(5))
+                .distinctBy { it.id }
+                .take(10)
         }
 
-        // 8. Productivity
         val productivity = appsInCategories("productivity", "office", "notes", "calendar", "finance", "tasks")
-
-        // 9. Entertainment
         val entertainment = appsInCategories("entertainment", "media", "music", "video", "games", "audio", "anime")
-
-        // 10. Communication
         val communication = appsInCategories("communication", "social", "messaging", "chat", "email")
-
-        // 11. Photography
         val photography = appsInCategories("photography", "gallery", "photo", "camera", "graphics")
-
-        // 12. Tools & Utilities
         val toolsAndUtilities = appsInCategories("utility", "tools", "system", "file", "backup")
-
-        // 13. Security & Privacy
         val securityAndPrivacy = appsInCategories("privacy", "security", "vpn", "password", "encryption")
-
-        // 14. Customization
         val customization = appsInCategories("customization", "theming", "launcher", "wallpaper", "personalization")
 
-        // 15. Open Source Discoveries (Explicitly open-source repository sources or tags)
         val openSourceDiscoveries = platformApps.filter { app ->
             val isOssSource = app.sourceOrigin.contains("F-Droid", ignoreCase = true) ||
                 app.sourceOrigin.contains("IzzyOnDroid", ignoreCase = true) ||
@@ -158,17 +179,19 @@ object TrendingDiscoveryEngine {
                 app.codebergRepo.isNotBlank() || app.gitlabRepo.isNotBlank()
             isOssSource && !app.isNonFree
         }.sortedWith(
-            compareByDescending<StoreApp> { it.stars ?: 0 }
-                .thenByDescending { it.lastUpdatedMs }
+            compareByDescending<StoreApp> { it.lastUpdatedMs }
+                .thenByDescending { it.stars ?: 0 }
                 .thenBy { it.name.lowercase(Locale.US) }
         ).take(10)
 
-        // Backward compatibility mappings
-        val counts = platformApps.groupingBy { OrionCatalogProcessor.canonicalCategory(it.category) }.eachCount()
+        // Full normalized category counts — never inserts fake entries into empty categories
+        val counts = platformApps.groupingBy { CatalogueNormalizer.normalizeCategory(it.category, it.tags) }.eachCount()
         val orderedCats = listOf(
-            "Media", "Music", "Utility", "Productivity", "Privacy",
-            "Customization", "Browsers", "Social", "Reading", "Development",
-            "Games", "Anime", "Education", "Health",
+            "Media", "Music", "Anime", "Games", "Finance", "File Management",
+            "Reading", "Health", "Browsers", "Privacy", "Security", "Social",
+            "Communication", "Entertainment", "Productivity", "Education",
+            "Photography", "Customization", "Navigation", "Lifestyle",
+            "Development", "Tools & Utilities", "Other",
         ).mapNotNull { cat ->
             val count = counts[cat] ?: 0
             if (count > 0) cat to count else null
@@ -177,15 +200,30 @@ object TrendingDiscoveryEngine {
             val bundleApps = b.appIds.mapNotNull { byId[it] }
             if (bundleApps.size >= 2) b to bundleApps else null
         }
-        val mostStarred = platformApps.filter { (it.stars ?: 0) > 0 }.sortedByDescending { it.stars }.take(10)
+        val mostStarred = platformApps.filter { (it.stars ?: 0) > 0 }
+            .sortedByDescending { it.stars }
+            .take(12)
         val topIds = mostStarred.take(12).map { it.id }.toSet()
-        val hiddenGems = mostStarred.asReversed().filter { it.id !in topIds }.take(10)
-        val groupedByCat = platformApps.groupBy { OrionCatalogProcessor.canonicalCategory(it.category) }
+        val hiddenGems = platformApps
+            .filter { it.id !in topIds && it.id !in usedAppIds && (it.stars ?: 0) in 10..499 && it.description.length >= 16 }
+            .sortedWith(
+                compareByDescending<StoreApp> { it.lastUpdatedMs }
+                    .thenByDescending { it.stars ?: 0 }
+            )
+            .take(10)
+            .ifEmpty {
+                mostStarred.asReversed().filter { it.id !in topIds }.take(10)
+            }
+        val groupedByCat = platformApps.groupBy { CatalogueNormalizer.normalizeCategory(it.category, it.tags) }
         val topByCategory = orderedCats.mapNotNull { (cat, _) ->
             val list = groupedByCat[cat].orEmpty()
-            if (list.size < 4) null
-            else cat to list.sortedByDescending { (it.stars ?: 0).toLong() * 10L + (it.downloadCount ?: 0L) }.take(10)
-        }.take(8)
+            if (list.size < 3) null
+            else cat to list.sortedWith(
+                compareByDescending<StoreApp> { (it.downloadCount ?: 0L) > 0L }
+                    .thenByDescending { it.stars ?: 0 }
+                    .thenByDescending { it.lastUpdatedMs }
+            ).take(10)
+        }.take(10)
 
         return HomeDiscoverySections(
             trendingNow = trendingNow,
@@ -207,24 +245,12 @@ object TrendingDiscoveryEngine {
             categoryCounts = orderedCats,
             mostStarred = mostStarred,
             resolvedBundles = resolvedBundles,
-            newArrivals = newlyAdded.ifEmpty { platformApps.take(10) },
+            newArrivals = newlyAdded.ifEmpty { recentlyUpdated },
             hiddenGems = hiddenGems,
             topByCategory = topByCategory,
         )
     }
 
-    /**
-     * Builds all 9 Modded marketplace sections prioritizing newest releases:
-     * 1. Latest Mods (strictly sorted newest releases first!)
-     * 2. Recently Released
-     * 3. Recently Updated
-     * 4. New Patch Releases
-     * 5. ReVanced
-     * 6. Morphe
-     * 7. Patched Applications
-     * 8. Community Releases
-     * 9. Popular Mods (ONLY when actual popularity evidence exists)
-     */
     private fun selectFeaturedDiscoveries(
         platformApps: List<StoreApp>,
         byId: Map<String, StoreApp>,
@@ -235,14 +261,17 @@ object TrendingDiscoveryEngine {
     ): List<StoreApp> {
         val curated = curatedSpotlightIds.mapNotNull { byId[it] }
         val highQualityPool = platformApps.filter {
-            it.description.length >= 16 && (it.iconUrl.isNotBlank() || it.screenshots.isNotEmpty())
+            it.name.isNotBlank() &&
+                !CatalogueNormalizer.isPlaceholderOrArtifactName(it.name) &&
+                it.description.length >= 16 &&
+                (it.iconUrl.isNotBlank() || it.screenshots.isNotEmpty())
         }.ifEmpty { platformApps }
 
         val rankedPool = (curated +
             highQualityPool.filter { it.featured } +
             highQualityPool.sortedWith(
                 compareByDescending<StoreApp> { it.lastUpdatedMs > 0L }
-                    .thenByDescending { (it.stars ?: 0).toLong() * 10L + (it.downloadCount ?: 0L) }
+                    .thenByDescending { (it.stars ?: 0).toLong() + ((it.downloadCount ?: 0L).coerceAtMost(500_000L) / 100L) }
                     .thenByDescending { it.screenshots.isNotEmpty() }
             ).take(48)
         ).distinctBy { it.id }
@@ -259,7 +288,7 @@ object TrendingDiscoveryEngine {
         // Pass 1: strict 1-per-category diversity
         for (app in orderedPool) {
             if (picked.size >= maxItems) break
-            val cat = OrionCatalogProcessor.canonicalCategory(app.category)
+            val cat = CatalogueNormalizer.normalizeCategory(app.category, app.tags)
             if ((categoryCounts[cat] ?: 0) == 0) {
                 picked.add(app)
                 categoryCounts[cat] = 1
@@ -271,7 +300,7 @@ object TrendingDiscoveryEngine {
             for (app in orderedPool) {
                 if (picked.size >= maxItems) break
                 if (app.id in pickedIds) continue
-                val cat = OrionCatalogProcessor.canonicalCategory(app.category)
+                val cat = CatalogueNormalizer.normalizeCategory(app.category, app.tags)
                 if ((categoryCounts[cat] ?: 0) < 2) {
                     picked.add(app)
                     pickedIds.add(app.id)
@@ -296,26 +325,38 @@ object TrendingDiscoveryEngine {
     fun buildModdedSections(apps: List<CatalogueApp>): MarketplaceDiscoverySections {
         if (apps.isEmpty()) return MarketplaceDiscoverySections()
 
-        // 1. Latest Mods: strictly upstream release timestamp desc, then semantic version desc, then versionCode desc
+        // 1. Latest Mods: strictly upstream release timestamp desc, ignore placeholder versions, then semver desc
         val latestMods = apps.sortedWith { a, b ->
-            val tsCmp = b.lastUpdatedMs.compareTo(a.lastUpdatedMs)
-            if (tsCmp != 0) tsCmp
+            val aValidTs = a.lastUpdatedMs > 0L
+            val bValidTs = b.lastUpdatedMs > 0L
+            val hasTsCmp = bValidTs.compareTo(aValidTs)
+            if (hasTsCmp != 0) hasTsCmp
             else {
-                val verCmp = VersionUtils.compareVersions(b.versionName, a.versionName)
-                if (verCmp != 0) verCmp
+                val tsCmp = b.lastUpdatedMs.compareTo(a.lastUpdatedMs)
+                if (tsCmp != 0) tsCmp
                 else {
-                    val vcCmp = b.versionCode.compareTo(a.versionCode)
-                    if (vcCmp != 0) vcCmp
+                    val aPlaceholder = CatalogueNormalizer.isPlaceholderVersion(a.versionName)
+                    val bPlaceholder = CatalogueNormalizer.isPlaceholderVersion(b.versionName)
+                    val verValidCmp = aPlaceholder.compareTo(bPlaceholder)
+                    if (verValidCmp != 0) verValidCmp
                     else {
-                        val addedCmp = b.addedAtMs.compareTo(a.addedAtMs)
-                        if (addedCmp != 0) addedCmp
-                        else a.name.lowercase(Locale.US).compareTo(b.name.lowercase(Locale.US))
+                        val verCmp = VersionUtils.compareVersions(b.versionName, a.versionName)
+                        if (verCmp != 0) verCmp
+                        else {
+                            val vcCmp = b.versionCode.compareTo(a.versionCode)
+                            if (vcCmp != 0) vcCmp
+                            else {
+                                val addedCmp = b.addedAtMs.compareTo(a.addedAtMs)
+                                if (addedCmp != 0) addedCmp
+                                else a.name.lowercase(Locale.US).compareTo(b.name.lowercase(Locale.US))
+                            }
+                        }
                     }
                 }
             }
         }.take(12)
 
-        // 2. Recently Released: Explicit timestamp > 0, newest first
+        // 2. Recently Released: Explicit timestamp > 0 only, newest first
         val recentlyReleased = apps
             .filter { it.lastUpdatedMs > 0L }
             .sortedByDescending { it.lastUpdatedMs }
@@ -331,7 +372,7 @@ object TrendingDiscoveryEngine {
             )
             .take(10)
 
-        // 4. New Patch Releases: Patches present and recent version
+        // 4. New Patch Releases: Patches present and recent valid version
         val newPatchReleases = apps
             .filter { it.patches.isNotEmpty() }
             .sortedWith(
@@ -379,7 +420,9 @@ object TrendingDiscoveryEngine {
         val popularMods = apps
             .filter { (it.stars ?: 0) > 0 || (it.downloadCount ?: 0L) > 0L }
             .sortedWith(
-                compareByDescending<CatalogueApp> { (it.stars ?: 0).toLong() * 10L + (it.downloadCount ?: 0L) }
+                compareByDescending<CatalogueApp> { (it.downloadCount ?: 0L) > 0L }
+                    .thenByDescending { it.downloadCount ?: 0L }
+                    .thenByDescending { it.stars ?: 0 }
                     .thenByDescending { it.patches.size }
             )
             .take(10)
@@ -418,13 +461,14 @@ object TrendingDiscoveryEngine {
             .take(10)
 
         val popularOrTrending = apps
-            .filter { it.canDownloadDirectly && ((it.stars ?: 0) > 0 || (it.downloadCount ?: 0L) > 0L || it.lastUpdatedMs > 0L) }
+            .filter { it.canDownloadDirectly && ((it.stars ?: 0) > 0 || (it.downloadCount ?: 0L) > 0L) }
             .sortedWith(
-                compareByDescending<CatalogueApp> { (it.stars ?: 0).toLong() * 5L + (it.downloadCount ?: 0L) }
+                compareByDescending<CatalogueApp> { (it.downloadCount ?: 0L) > 0L }
+                    .thenByDescending { it.downloadCount ?: 0L }
+                    .thenByDescending { it.stars ?: 0 }
                     .thenByDescending { it.lastUpdatedMs }
-                    .thenByDescending { CatalogueNormalizer.metadataQualityScore(it) }
             )
-            .take(10)
+            .take(12)
 
         val recentlyUpdated = apps
             .filter { it.lastUpdatedMs > 0L }
@@ -444,11 +488,11 @@ object TrendingDiscoveryEngine {
 
         val categoryPicks = apps
             .filter { it.canDownloadDirectly && it.category.isNotBlank() && it.category != "Latest Releases" }
-            .groupBy { it.category }
+            .groupBy { CatalogueNormalizer.normalizeCategory(it.category) }
             .entries
             .filter { it.value.size >= 3 }
             .sortedByDescending { it.value.size }
-            .take(5)
+            .take(6)
             .map { (cat, list) ->
                 cat to list.sortedWith(
                     compareByDescending<CatalogueApp> { CatalogueNormalizer.metadataQualityScore(it) }
@@ -475,24 +519,19 @@ object TrendingDiscoveryEngine {
 
     /**
      * Computes a transparent, source-backed popularity or discovery label.
-     * Never fabricates ratings or download numbers.
+     * Clearly distinguishes verified downloads from GitHub stars — never fabricates metrics.
      */
     fun getPopularityLabel(app: StoreApp): String? {
         val downloads = app.downloadCount ?: 0L
         val stars = app.stars ?: 0
         return when {
-            downloads >= 100_000L -> "Most Downloaded • 100k+"
-            downloads >= 10_000L -> "Most Downloaded • 10k+"
-            downloads >= 1_000L -> "Most Downloaded • 1k+"
-            downloads > 0L -> "Most Downloaded"
-            stars >= 1_000 -> "Popular • ${OrionCatalogProcessor.formatCompactCount(stars.toLong())}★"
-            stars >= 100 -> "Popular • ${stars}★"
-            stars > 0 -> "${stars}★ on GitHub"
+            downloads > 0L -> "${OrionCatalogProcessor.formatCompactCount(downloads)} downloads"
+            stars > 0 -> "${OrionCatalogProcessor.formatCompactCount(stars.toLong())} GitHub stars"
             app.sourceOrigin.contains("F-Droid", ignoreCase = true) && app.featured -> "Featured on F-Droid"
             app.sourceOrigin.contains("IzzyOnDroid", ignoreCase = true) && app.featured -> "Featured on IzzyOnDroid"
             app.featured -> "Featured"
-            app.isNew || app.addedAtMs > 0L -> "New Discovery"
-            app.lastUpdatedMs > 0L -> "Recently Updated"
+            app.addedAtMs > 0L -> "Newly added"
+            app.lastUpdatedMs > 0L -> "Recently updated"
             else -> null
         }
     }
@@ -504,18 +543,13 @@ object TrendingDiscoveryEngine {
         val downloads = app.downloadCount ?: 0L
         val stars = app.stars ?: 0
         return when {
-            downloads >= 100_000L -> "Most Downloaded • 100k+"
-            downloads >= 10_000L -> "Most Downloaded • 10k+"
-            downloads >= 1_000L -> "Most Downloaded • 1k+"
-            downloads > 0L -> "Most Downloaded"
-            stars >= 1_000 -> "Popular • ${OrionCatalogProcessor.formatCompactCount(stars.toLong())}★"
-            stars >= 100 -> "Popular • ${stars}★"
-            stars > 0 -> "${stars}★ on GitHub"
+            downloads > 0L -> "${OrionCatalogProcessor.formatCompactCount(downloads)} downloads"
+            stars > 0 -> "${OrionCatalogProcessor.formatCompactCount(stars.toLong())} GitHub stars"
             app.sourceName.contains("F-Droid", ignoreCase = true) && app.isFeatured -> "Featured on F-Droid"
             app.sourceName.contains("IzzyOnDroid", ignoreCase = true) && app.isFeatured -> "Featured on IzzyOnDroid"
             app.isFeatured -> "Featured"
-            app.addedAtMs > 0L -> "New Discovery"
-            app.lastUpdatedMs > 0L -> "Recently Updated"
+            app.addedAtMs > 0L -> "Newly added"
+            app.lastUpdatedMs > 0L -> "Recently updated"
             else -> null
         }
     }

@@ -16,7 +16,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -56,12 +58,14 @@ class MarketplaceCatalogueRepository(
     )
     val moddedState: StateFlow<MarketplaceCatalogueState> = _moddedState.asStateFlow()
 
+    private val genuineLoadMutex = Mutex()
     private var izzyLoadedOffset = 0
     private var lastCommunitySnapshot: List<StoreApp> = emptyList()
 
     private fun isSourceEnabled(sourceId: String): Boolean = sourceRegistry?.isEnabled(sourceId) ?: true
 
     suspend fun loadGenuineApps(force: Boolean = false): MarketplaceCatalogueState = withContext(Dispatchers.IO) {
+        genuineLoadMutex.withLock {
         val cached = readGenuineCache()
         val now = clockMs()
         val prev = _genuineState.value
@@ -203,14 +207,22 @@ class MarketplaceCatalogueRepository(
         val allSources = statuses + unavailableThirdPartySources()
         val normalized = CatalogueNormalizer.normalizeList(collected)
         val finishedAt = clockMs()
+        val succeededCount = statuses.count {
+            it.status == SourceStatus.AVAILABLE || it.status == SourceStatus.WEB_HANDOFF
+        }
+        val failedNames = statuses.filter {
+            it.status == SourceStatus.OFFLINE || it.status == SourceStatus.DEGRADED || it.status == SourceStatus.RATE_LIMITED
+        }.map { it.sourceName }
 
         val finalApps = if (normalized.isNotEmpty()) {
             val preservedCached = cached?.apps?.filter { old ->
                 val srcStatus = statuses.firstOrNull { it.sourceId == old.sourceId }
-                srcStatus == null || srcStatus.status != SourceStatus.AVAILABLE
+                srcStatus == null || (srcStatus.status != SourceStatus.AVAILABLE && srcStatus.status != SourceStatus.WEB_HANDOFF)
             }.orEmpty()
             val merged = CatalogueNormalizer.normalizeList(normalized + preservedCached)
-            writeGenuineCache(merged, statuses, finishedAt)
+            // Only advance savedAtMs when at least one source genuinely returned fresh data
+            val effectiveTimestamp = if (succeededCount > 0) finishedAt else cached?.savedAtMs ?: 0L
+            writeGenuineCache(merged, statuses, effectiveTimestamp)
             merged
         } else {
             cached?.apps?.let { CatalogueNormalizer.normalizeList(it).filter { a -> isSourceEnabled(a.sourceId) } }.orEmpty()
@@ -220,6 +232,8 @@ class MarketplaceCatalogueRepository(
             finalApps.isEmpty() && anyRateLimited -> "Sources are rate limited. Please retry shortly."
             finalApps.isEmpty() && allFailedOffline -> "Offline or unable to reach Genuine Apps sources. Check your connection and retry."
             finalApps.isEmpty() -> "No apps returned from enabled Genuine Apps sources."
+            succeededCount == 0 && failedNames.isNotEmpty() -> "Showing cached catalogue — unable to reach ${failedNames.joinToString(", ")}."
+            failedNames.isNotEmpty() -> "Partial refresh — ${failedNames.joinToString(", ")} unavailable (cached data preserved)."
             else -> null
         }
 
@@ -231,15 +245,16 @@ class MarketplaceCatalogueRepository(
             sources = allSources,
             query = "",
             errorMessage = errorMsg,
-            isOffline = finalApps.isEmpty() && allFailedOffline,
+            isOffline = (finalApps.isEmpty() && allFailedOffline) || (succeededCount == 0 && allFailedOffline),
             isRateLimited = finalApps.isEmpty() && anyRateLimited,
-            lastRefreshedMs = if (normalized.isNotEmpty()) finishedAt else cached?.savedAtMs ?: 0L,
+            lastRefreshedMs = if (succeededCount > 0 && normalized.isNotEmpty()) finishedAt else cached?.savedAtMs ?: 0L,
             canLoadMore = isSourceEnabled(AppClassificationPolicy.SOURCE_IZZYONDROID) &&
                 izzyLoadedOffset < izzyAdapter.totalIndexedCount(),
             sections = TrendingDiscoveryEngine.buildGenuineSections(finalApps),
         )
         _genuineState.value = next
         next
+        }
     }
 
     suspend fun loadMoreGenuineApps(): MarketplaceCatalogueState = withContext(Dispatchers.IO) {

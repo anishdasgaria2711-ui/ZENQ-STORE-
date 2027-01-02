@@ -412,6 +412,8 @@ private fun ZenqStoreApp(
     val isAiBusy by vm.isAiBusy.collectAsStateWithLifecycle()
     val rateLimits by vm.rateLimits.collectAsStateWithLifecycle()
     val bannerMessage by vm.bannerMessage.collectAsStateWithLifecycle()
+    val catalogueRefreshStatus by vm.catalogueRefreshStatus.collectAsStateWithLifecycle()
+    val morpheBundleAddedIds by vm.morpheBundleAddedIds.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var myAppsInitialTab by remember { mutableIntStateOf(0) }
@@ -552,6 +554,16 @@ private fun ZenqStoreApp(
                                 onLoadMoreGenuine = vm::loadMoreGenuineApps,
                                 isRefreshingCatalogue = isRefreshingCatalogue,
                                 lastCatalogueRefreshAt = lastCatalogueRefreshAt,
+                                catalogueRefreshStatus = catalogueRefreshStatus,
+                                allAppsForBundle = allApps,
+                                morpheBundleAddedIds = morpheBundleAddedIds,
+                                onAddAppToMorpheBundle = vm::addAppToMorpheBundle,
+                                onRemoveAppFromMorpheBundle = vm::removeAppFromMorpheBundle,
+                                onResetMorpheBundle = vm::resetMorpheBundle,
+                                onDownloadMorpheBundle = { apps ->
+                                    requestNotifPermissionIfNeeded()
+                                    vm.downloadBundleApps(apps)
+                                },
                             )
                             AppTab.MODDED -> com.example.ui.screens.ModdedAppsScreen(
                                 state = moddedCatalogueState,
@@ -573,6 +585,8 @@ private fun ZenqStoreApp(
                                 },
                                 onInstallTask = vm::installDownloadedTask,
                                 onOpenExternalUrl = vm::openExternalUrl,
+                                installedByPackage = installedByPkg,
+                                onLaunchInstalled = vm::launchInstalledApp,
                             )
                             AppTab.SEARCH -> SearchScreen(
                                 query = searchQuery,
@@ -800,6 +814,8 @@ private fun ZenqStoreApp(
                                             vm.navigateTo(ZenqRoute.AppDetail(companion.id))
                                         }
                                     },
+                                    onUninstallInstalled = vm::uninstallApp,
+                                    installState = installState,
                                 )
                             } else {
                                 LaunchedEffect(route.appId) { vm.popBack() }
@@ -956,6 +972,10 @@ private fun ZenqStoreApp(
                                     vm.resumeDownload(id)
                                 },
                                 onCancelDownload = vm::cancelDownload,
+                                installedInfo = catApp?.packageName?.takeIf { it.isNotBlank() }?.let { installedByPkg[it] },
+                                onLaunchInstalled = vm::launchInstalledApp,
+                                onUninstallInstalled = vm::uninstallApp,
+                                installState = installState,
                             )
                         }
 
@@ -976,7 +996,6 @@ private fun ZenqStoreApp(
                             onToggleEnabled = vm::toggleSourceEnabled,
                             onRefreshSource = vm::refreshSingleSource,
                             onRefreshAll = {
-                                vm.refreshGenuineCatalogue(force = true)
                                 vm.refreshStoreCatalogue()
                             },
                             onOpenExternalUrl = vm::openExternalUrl,
@@ -1344,6 +1363,53 @@ private fun ZenqStoreApp(
                             }
                         },
                         dismissButton = if (needsPermission || canRetryNative) {
+                            { TextButton(onClick = vm::dismissInstallState) { Text("Dismiss") } }
+                        } else null,
+                    )
+                }
+                is InstallState.Cancelled -> {
+                    val canRetryNative = state.canRetry && state.filePath.isNotBlank()
+                    AlertDialog(
+                        onDismissRequest = vm::dismissInstallState,
+                        title = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                if (state.iconUrl.isNotBlank() || state.appName.isNotBlank()) {
+                                    ZenqAppIcon(
+                                        iconUrl = state.iconUrl,
+                                        appName = state.appName.ifBlank { state.packageName },
+                                        size = 34.dp,
+                                        cornerRadius = 10.dp,
+                                    )
+                                }
+                                Text("Installation Cancelled")
+                            }
+                        },
+                        text = { Text(state.reason.ifBlank { "Installation was cancelled. The downloaded APK is still available if you want to retry." }) },
+                        confirmButton = {
+                            if (canRetryNative) {
+                                Button(
+                                    onClick = {
+                                        val fp = state.filePath
+                                        val name = state.appName
+                                        val pkg = state.packageName
+                                        val icon = state.iconUrl
+                                        vm.dismissInstallState()
+                                        vm.retryInstall(fp, name, pkg, icon)
+                                    },
+                                    modifier = Modifier.testTag("install_retry_button"),
+                                ) { Text("Retry Install") }
+                            } else {
+                                Button(
+                                    onClick = vm::dismissInstallState,
+                                    modifier = Modifier.testTag("install_ok_button"),
+                                ) { Text("OK") }
+                            }
+                        },
+                        dismissButton = if (canRetryNative) {
                             { TextButton(onClick = vm::dismissInstallState) { Text("Dismiss") } }
                         } else null,
                     )

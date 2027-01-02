@@ -284,10 +284,17 @@ class ZenqVerificationAndDiscoveryTest {
             stars = null,
             downloadCount = null,
         )
-        val sections = TrendingDiscoveryEngine.buildGenuineSections(listOf(valid, unranked))
-        assertEquals(listOf("org.example.valid"), sections.recentlyUpdated.map { it.packageName })
-        assertEquals(listOf("org.example.valid"), sections.newlyAdded.map { it.packageName })
-        assertEquals(listOf("org.example.valid"), sections.popularOrTrending.map { it.packageName })
+        val starred = valid.copy(
+            stableId = "genuine:izzy:org.example.starred",
+            packageName = "org.example.starred",
+            name = "Starred App",
+            stars = 420,
+            downloadCount = null,
+        )
+        val sections = TrendingDiscoveryEngine.buildGenuineSections(listOf(valid, unranked, starred))
+        assertEquals(listOf("org.example.valid", "org.example.starred"), sections.recentlyUpdated.map { it.packageName })
+        assertEquals(listOf("org.example.valid", "org.example.starred"), sections.newlyAdded.map { it.packageName })
+        assertEquals(listOf("org.example.starred"), sections.popularOrTrending.map { it.packageName })
     }
 
     @Test

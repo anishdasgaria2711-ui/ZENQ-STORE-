@@ -120,37 +120,79 @@ object CatalogueNormalizer {
         return score
     }
 
-    fun normalizeCategory(raw: String): String {
+    fun isPlaceholderVersion(rawVersion: String): Boolean {
+        val clean = rawVersion.trim().lowercase(Locale.US)
+        if (clean.isBlank()) return true
+        return clean in setOf("latest", "vlatest", "unknown", "n/a", "na", "none", "null", "tbd", "-")
+    }
+
+    /**
+     * Parses single or multi-value category strings (comma, pipe, semicolon, or " & " separated)
+     * into unique canonical category labels. Returns empty list if indeterminate.
+     */
+    fun normalizeCategories(raw: String, fallbackTags: List<String> = emptyList()): List<String> {
+        val tokens = raw.split(Regex("[,;|/]+"))
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+        val normalized = linkedSetOf<String>()
+        for (token in tokens) {
+            val mapped = mapCategoryToken(token)
+            if (mapped != null) normalized.add(mapped)
+        }
+        if (normalized.size < 3 && fallbackTags.isNotEmpty()) {
+            for (tag in fallbackTags) {
+                val mapped = mapCategoryToken(tag)
+                if (mapped != null && mapped != "Other") {
+                    normalized.add(mapped)
+                    if (normalized.size >= 3) break
+                }
+            }
+        }
+        return normalized.toList()
+    }
+
+    fun normalizeCategory(raw: String, fallbackTags: List<String> = emptyList()): String {
+        val multi = normalizeCategories(raw, fallbackTags)
+        if (multi.isNotEmpty()) return multi.first()
         val clean = raw.trim()
-        if (clean.isBlank()) return "Tools & Utilities"
+        if (clean.isBlank()) return "Other"
+        return "Other"
+    }
+
+    private fun mapCategoryToken(raw: String): String? {
+        val clean = raw.trim()
+        if (clean.isBlank()) return null
         val lower = clean.lowercase(Locale.US)
+            .replace(Regex("[^a-z0-9&\\s\\-]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
         return when {
-            lower in setOf("internet", "browser", "browsers", "connectivity", "web") -> "Browsers"
-            lower in setOf("privacy", "vpn", "adblock") -> "Privacy"
-            lower in setOf("security", "security & privacy", "password", "encryption", "authenticator") -> "Security"
-            lower in setOf("social", "fediverse", "reddit", "twitter") -> "Social"
-            lower in setOf("communication", "messaging", "chat", "email", "phone & sms", "contacts") -> "Communication"
-            lower in setOf("music", "audio", "podcast", "podcasts", "radio") -> "Music"
-            lower in setOf("anime", "manga") -> "Anime"
-            lower in setOf("reading", "news", "books", "ebook", "rss", "reader") -> "Reading"
-            lower in setOf("entertainment", "streaming", "tv") -> "Entertainment"
-            lower in setOf("multimedia", "media", "video", "media & entertainment") -> "Media"
-            lower in setOf("finance", "money", "budget", "banking", "crypto") -> "Finance"
-            lower in setOf("office", "productivity", "notes", "time", "writing", "calendar", "tasks") -> "Productivity"
-            lower in setOf("education", "science & education", "science", "reference", "dictionary", "learning") -> "Education"
-            lower in setOf("graphics", "photography", "camera", "gallery", "photo") -> "Photography"
-            lower in setOf("theming", "customization", "launcher", "wallpaper", "icon pack", "personalization") -> "Customization"
-            lower in setOf("navigation", "maps", "travel", "gps", "transit") -> "Navigation"
-            lower in setOf("sports & health", "health", "fitness", "wellness") -> "Health"
-            lower in setOf("lifestyle", "food", "weather", "shopping") -> "Lifestyle"
-            lower in setOf("file", "files", "file manager", "file management", "storage", "backup") -> "File Management"
-            lower in setOf("development", "developer", "coding", "git", "terminal") -> "Development"
-            lower in setOf("system", "tools", "utility", "utilities", "tools & utilities", "automation") -> "Tools & Utilities"
-            lower in setOf("games", "game", "emulator", "gaming") -> "Games"
-            lower in setOf("patched", "revanced", "morphe") -> "Patched"
+            lower in setOf("internet", "browser", "browsers", "browsers & net", "connectivity", "web", "web browser") -> "Browsers"
+            lower in setOf("privacy", "vpn", "adblock", "adblocker", "ad-blocker", "tracker blocker", "firewall", "dns") -> "Privacy"
+            lower in setOf("security", "security & privacy", "password", "passwords", "encryption", "authenticator", "2fa", "totp", "passkey", "antivirus") -> "Security"
+            lower in setOf("social", "fediverse", "mastodon", "lemmy", "reddit", "twitter", "bluesky", "social media") -> "Social"
+            lower in setOf("communication", "messaging", "messenger", "chat", "email", "mail", "phone & sms", "sms", "contacts", "voip", "dialer") -> "Communication"
+            lower in setOf("music", "audio", "podcast", "podcasts", "radio", "music player", "streaming music") -> "Music"
+            lower in setOf("anime", "manga", "comics", "manhwa", "light novel", "manga & anime", "anime & manga", "manga and anime", "anime and manga") -> "Anime"
+            lower in setOf("reading", "news", "books", "ebook", "ebooks", "rss", "reader", "rss reader", "feed reader") -> "Reading"
+            lower in setOf("entertainment", "streaming", "tv", "android tv", "movies", "iptv") -> "Entertainment"
+            lower in setOf("multimedia", "media", "video", "media & audio", "media & entertainment", "video player") -> "Media"
+            lower in setOf("finance", "money", "budget", "banking", "crypto", "wallet", "expenses", "expense tracker", "currency") -> "Finance"
+            lower in setOf("office", "productivity", "notes", "note-taking", "time", "writing", "calendar", "tasks", "todo", "to-do", "markdown", "scanner", "pdf") -> "Productivity"
+            lower in setOf("education", "educational", "science & education", "science", "reference", "dictionary", "learning", "flashcards", "language", "study") -> "Education"
+            lower in setOf("graphics", "photography", "camera", "gallery", "photo", "photos", "photo editor", "image editor") -> "Photography"
+            lower in setOf("theming", "customization", "launcher", "launchers", "wallpaper", "wallpapers", "icon pack", "icons", "personalization", "widgets", "keyboard") -> "Customization"
+            lower in setOf("navigation", "maps", "travel", "gps", "transit", "navigation & life", "offline maps") -> "Navigation"
+            lower in setOf("sports & health", "health", "fitness", "fitness tracker", "health & fitness", "step counter", "workout tracker", "wellness", "sleep", "workout", "meditation", "medical") -> "Health"
+            lower in setOf("lifestyle", "food", "weather", "shopping", "recipes", "home", "smart home") -> "Lifestyle"
+            lower in setOf("file", "files", "file manager", "file management", "storage", "backup", "file transfer", "sync", "archive") -> "File Management"
+            lower in setOf("development", "developer", "coding", "git", "terminal", "ide", "api", "debugging", "devtools") -> "Development"
+            lower in setOf("system", "tools", "tool", "utility", "utilities", "tools & utilities", "automation", "calculator", "clipboard", "shizuku", "root") -> "Tools & Utilities"
+            lower in setOf("games", "game", "emulator", "emulators", "gaming", "retro", "puzzle") -> "Games"
+            lower in setOf("patched", "revanced", "morphe", "mod", "modded", "rvx") -> "Patched"
             lower in setOf("latest releases") -> "Latest Releases"
-            lower in setOf("other", "misc", "miscellaneous") -> "Other"
-            else -> clean.replaceFirstChar { it.titlecase(Locale.US) }
+            lower in setOf("other", "misc", "miscellaneous", "uncategorized") -> "Other"
+            else -> null
         }
     }
 
@@ -161,5 +203,23 @@ object CatalogueNormalizer {
             fmt.timeZone = TimeZone.getTimeZone("UTC")
             fmt.format(Date(epochMs))
         }.getOrDefault("")
+    }
+
+    fun formatReadableDate(rawIsoOrDate: String): String {
+        val clean = rawIsoOrDate.trim()
+        if (clean.isBlank()) return ""
+        val isoPrefix = Regex("""^(\d{4})-(\d{2})-(\d{2})""").find(clean)
+        if (isoPrefix != null) {
+            return runCatching {
+                val parser = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }
+                val date = parser.parse(isoPrefix.value) ?: return clean
+                SimpleDateFormat("MMM d, yyyy", Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }.format(date)
+            }.getOrDefault(clean.take(10))
+        }
+        return clean
     }
 }

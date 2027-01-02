@@ -122,10 +122,27 @@ val Typography = Typography(
         letterSpacing = 0.3.sp,
     ),
     labelSmall = TextStyle(
-        fontFamily = JetBrainsMonoFontFamily,
+        fontFamily = InterFontFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = 10.sp,
-        lineHeight = 14.sp,
+        fontSize = 11.sp,
+        lineHeight = 15.sp,
         letterSpacing = 0.2.sp,
     ),
+)
+
+/** Monospace style strictly reserved for technical values (package IDs, hashes, certs, raw tags). */
+val ZenqMonoStyle = TextStyle(
+    fontFamily = JetBrainsMonoFontFamily,
+    fontWeight = FontWeight.Medium,
+    fontSize = 12.sp,
+    lineHeight = 17.sp,
+    letterSpacing = 0.1.sp,
+)
+
+val ZenqMonoSmallStyle = TextStyle(
+    fontFamily = JetBrainsMonoFontFamily,
+    fontWeight = FontWeight.Medium,
+    fontSize = 11.sp,
+    lineHeight = 15.sp,
+    letterSpacing = 0.1.sp,
 )
