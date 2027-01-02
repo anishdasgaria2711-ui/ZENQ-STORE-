@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "packageName": "com.zenq.store",
+  "versionName": "1.0.48",
+  "versionCode": 48,
+  "tag": "v1.0.48",
+  "name": "ZENQ STORE v1.0.48",
+  "publishedAt": "2027-01-02T16:35:42Z",
+  "commitSha": "fdae33eb728918509073f936d82d474aff0180c8",
+  "assetName": "Zenq-Store-latest.apk",
+  "downloadUrl": "https://github.com/anishdasgaria2711-ui/ZENQ-STORE-/releases/download/latest/Zenq-Store-latest.apk",
+  "sizeBytes": 21676873,
+  "sha256": "020cab2361f783afc06fbd6c6efb9143101f4ece47c2cfbe4979868db9ed2395",
+  "signingCertSha256": "a2309a81c4bdf7b848a557dab70892fbe1818ab0731aa0f46851efcab9c3b896",
+  "notes": "feat: update UI components and improve uninstallation feedback"
+}
