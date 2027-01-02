@@ -72,9 +72,6 @@
 2. **Open:** Tap the downloaded file in your browser downloads or file manager.
 3. **Install:** If prompted, allow **"Install unknown apps"** for your browser, then tap **Install**.
 
-> **Integrity Guarantee:** Every official release is signed with ZENQ STORE's permanent production release key:  
-> `SHA-256: a2309a81c4bdf7b848a557dab70892fbe1818ab0731aa0f46851efcab9c3b896`
-
 ---
 
 ## ✨ Features
