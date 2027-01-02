@@ -1,19 +1,26 @@
 package com.example
 
 import android.content.Context
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.catalogue.ApkMirrorRssAdapter
 import com.example.data.catalogue.AppClassification
 import com.example.data.catalogue.AppClassificationPolicy
 import com.example.data.catalogue.CatalogueApp
+import com.example.data.catalogue.CatalogueNormalizer
 import com.example.data.catalogue.FDroidGenuineAdapter
 import com.example.data.catalogue.IzzyOnDroidGenuineAdapter
 import com.example.data.catalogue.MarketplaceCatalogueRepository
 import com.example.data.catalogue.TrendingDiscoveryEngine
+import com.example.data.local.CachedAppEntity
+import com.example.data.local.ZenqDatabase
 import com.example.data.network.NetworkClient
 import com.example.domain.StoreApp
 import com.example.domain.StoreConfigData
 import com.example.domain.StorePlatform
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -145,7 +152,7 @@ class ZenqDiscoveryAndTrendingTest {
     fun trendingDiscoveryEngine_getPopularityLabel_transparentSourceBackedLabels() {
         val now = System.currentTimeMillis()
         assertEquals("Most Downloaded • 10k+", TrendingDiscoveryEngine.getPopularityLabel(sampleStoreApp("d1", "D1", downloads = 50_000L)))
-        assertEquals("Popular (1500★)", TrendingDiscoveryEngine.getPopularityLabel(sampleStoreApp("s1", "S1", stars = 1500)))
+        assertEquals("Popular • 1.5k★", TrendingDiscoveryEngine.getPopularityLabel(sampleStoreApp("s1", "S1", stars = 1500)))
         assertEquals("New Discovery", TrendingDiscoveryEngine.getPopularityLabel(sampleStoreApp("n1", "N1", addedAtMs = now - 1000L)))
         assertEquals("Recently Updated", TrendingDiscoveryEngine.getPopularityLabel(sampleStoreApp("u1", "U1", lastUpdatedMs = now - 1000L)))
         assertNull(TrendingDiscoveryEngine.getPopularityLabel(sampleStoreApp("p1", "P1")))
@@ -241,5 +248,159 @@ class ZenqDiscoveryAndTrendingTest {
         izzyFails = true
         val afterFailure = repo.loadGenuineApps(force = true)
         assertEquals(120, afterFailure.apps.count { it.sourceId == AppClassificationPolicy.SOURCE_IZZYONDROID })
+    }
+
+    @Test
+    fun cachedAppDao_replaceByOrigin_isAtomicWithNoEmptyEmission() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, ZenqDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            fun entity(id: String, origin: String) = CachedAppEntity(
+                id = id,
+                name = "App $id",
+                description = "Desc",
+                iconUrl = "",
+                repoUrl = "",
+                githubRepo = "",
+                gitlabRepo = "",
+                gitlabDomain = "",
+                codebergRepo = "",
+                releaseKeyword = "",
+                packageName = "com.example.$id",
+                category = "Utility",
+                author = "Author",
+                downloadUrl = "",
+                screenshotsJoined = "",
+                platform = "Android",
+                isShizuku = false,
+                latestVersion = "1.0.0",
+                featured = false,
+                isNew = false,
+                sourceOrigin = origin,
+                cachedAt = 1_000L,
+            )
+
+            val dao = db.cachedAppDao()
+            dao.upsertAll(
+                listOf(
+                    entity("orion_1", "Orion-Data"),
+                    entity("orion_2", "Orion-Data"),
+                    entity("shz_1", "awesome-shizuku"),
+                )
+            )
+
+            val emissions = mutableListOf<List<CachedAppEntity>>()
+            val firstEmissionSeen = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val job = launch {
+                dao.observeAll().take(2).collect { rows ->
+                    emissions.add(rows)
+                    if (!firstEmissionSeen.isCompleted) firstEmissionSeen.complete(Unit)
+                }
+            }
+            firstEmissionSeen.await()
+
+            dao.replaceByOrigin(
+                "Orion-Data",
+                listOf(
+                    entity("orion_1", "Orion-Data"),
+                    entity("orion_2", "Orion-Data"),
+                    entity("orion_3", "Orion-Data"),
+                ),
+            )
+            job.join()
+
+            assertEquals(2, emissions.size)
+            assertEquals(2, emissions[0].count { it.sourceOrigin == "Orion-Data" })
+            assertEquals(3, emissions[1].count { it.sourceOrigin == "Orion-Data" })
+            assertTrue("Must never emit 0 Orion-Data rows during replaceByOrigin", emissions.all { rows ->
+                rows.count { it.sourceOrigin == "Orion-Data" } >= 2
+            })
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun trendingDiscoveryEngine_excludesModdedAppsFromStoreHeroAndShelves() {
+        val modded = sampleStoreApp(
+            id = "youtube-morphe",
+            name = "YouTube Morphe",
+            category = "Media",
+            stars = 50_000,
+            downloads = 999_999L,
+            sourceOrigin = "Orion-Data",
+            tags = listOf("morphe", "patched"),
+        ).copy(featured = true, patches = listOf("SponsorBlock"))
+
+        val genuine1 = sampleStoreApp("gen1", "LocalSend", category = "Utility", stars = 10_000, sourceOrigin = "F-Droid")
+        val genuine2 = sampleStoreApp("gen2", "Cromite", category = "Browsers", stars = 8_000, sourceOrigin = "F-Droid")
+
+        val sections = TrendingDiscoveryEngine.buildHomeSections(
+            apps = listOf(modded, genuine1, genuine2),
+            config = StoreConfigData(curatedSpotlightIds = listOf("youtube-morphe")),
+            platform = StorePlatform.ALL,
+        )
+
+        assertFalse(sections.trendingNow.any { it.id == "youtube-morphe" })
+        assertFalse(sections.popularApps.any { it.id == "youtube-morphe" })
+        assertFalse(sections.entertainment.any { it.id == "youtube-morphe" })
+        assertTrue(sections.trendingNow.isNotEmpty())
+    }
+
+    @Test
+    fun trendingDiscoveryEngine_dailyRotationChangesAcrossSeedsAndAvoidsPreviousDay() {
+        val cats = listOf("Media", "Music", "Utility", "Productivity", "Privacy", "Browsers", "Social", "Games", "Reading", "Health")
+        val pool = (1..20).map { i ->
+            sampleStoreApp(
+                id = "app_$i",
+                name = "App $i",
+                category = cats[i % cats.size],
+                stars = 1000 + i * 50,
+                sourceOrigin = "F-Droid",
+            )
+        }
+
+        val day1A = TrendingDiscoveryEngine.buildHomeSections(pool, dailySeed = 20270101, previousFeaturedIds = emptySet()).trendingNow
+        val day1B = TrendingDiscoveryEngine.buildHomeSections(pool, dailySeed = 20270101, previousFeaturedIds = emptySet()).trendingNow
+        assertEquals("Same daily seed must be stable within a session", day1A.map { it.id }, day1B.map { it.id })
+
+        val day2 = TrendingDiscoveryEngine.buildHomeSections(
+            pool,
+            dailySeed = 20270102,
+            previousFeaturedIds = day1A.map { it.id }.toSet(),
+        ).trendingNow
+
+        assertTrue(day2.size >= 6)
+        val distinctCategories = day2.map { it.category }.toSet()
+        assertTrue("Featured carousel should span diverse categories", distinctCategories.size >= 5)
+        assertTrue(
+            "Next day should avoid exact previous day picks when alternatives exist",
+            day2.map { it.id }.toSet().intersect(day1A.map { it.id }.toSet()).size < day1A.size,
+        )
+    }
+
+    @Test
+    fun trendingDiscoveryEngine_buildModdedSections_sortsBySemanticVersionWhenTimestampTies() {
+        val ts = 1_700_000_000_000L
+        val v1 = sampleModdedApp("m_old", "Mod Old", lastUpdatedMs = ts).copy(versionName = "1.9.9")
+        val v2 = sampleModdedApp("m_new", "Mod New", lastUpdatedMs = ts).copy(versionName = "1.10.0")
+        val sections = TrendingDiscoveryEngine.buildModdedSections(listOf(v1, v2))
+        assertEquals("m_new", sections.latestMods.first().stableId)
+    }
+
+    @Test
+    fun catalogueNormalizer_preservesDistinctMarketplaceCategories() {
+        assertEquals("Music", CatalogueNormalizer.normalizeCategory("audio"))
+        assertEquals("Anime", CatalogueNormalizer.normalizeCategory("anime"))
+        assertEquals("Finance", CatalogueNormalizer.normalizeCategory("finance"))
+        assertEquals("File Management", CatalogueNormalizer.normalizeCategory("file manager"))
+        assertEquals("Reading", CatalogueNormalizer.normalizeCategory("books"))
+        assertEquals("Health", CatalogueNormalizer.normalizeCategory("fitness"))
+        assertEquals("Tools & Utilities", CatalogueNormalizer.normalizeCategory("utility"))
+        assertEquals("Browsers", CatalogueNormalizer.normalizeCategory("browser"))
+        assertEquals("Privacy", CatalogueNormalizer.normalizeCategory("vpn"))
+        assertEquals("Security", CatalogueNormalizer.normalizeCategory("password"))
     }
 }

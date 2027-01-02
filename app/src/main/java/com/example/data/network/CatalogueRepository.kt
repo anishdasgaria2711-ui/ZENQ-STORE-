@@ -66,8 +66,7 @@ class CatalogueRepository(
         }
 
         val now = System.currentTimeMillis()
-        cachedAppDao.deleteByOrigin("Orion-Data")
-        cachedAppDao.upsertAll(enriched.map { it.toEntity(now) })
+        cachedAppDao.replaceByOrigin("Orion-Data", enriched.map { it.toEntity(now) })
         Result.success(enriched)
     }
 
@@ -103,8 +102,7 @@ class CatalogueRepository(
             val parsed = parseAwesomeShizuku(md)
             if (parsed.isNotEmpty()) {
                 val now = System.currentTimeMillis()
-                cachedAppDao.deleteByOrigin("awesome-shizuku")
-                cachedAppDao.upsertAll(parsed.map { it.toEntity(now) })
+                cachedAppDao.replaceByOrigin("awesome-shizuku", parsed.map { it.toEntity(now) })
             }
             Result.success(parsed)
         } catch (e: Exception) {

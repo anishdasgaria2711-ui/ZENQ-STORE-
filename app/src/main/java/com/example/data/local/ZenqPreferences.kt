@@ -49,6 +49,10 @@ class ZenqPreferences(private val context: Context) {
         val CACHED_STORE_RELEASE_JSON = stringPreferencesKey("cached_store_release_json")
         val VERIFIED_STORE_APK_META_JSON = stringPreferencesKey("verified_store_apk_meta_json")
         val PENDING_STORE_INSTALL_JSON = stringPreferencesKey("pending_store_install_json")
+        val LAST_CATALOGUE_REFRESH_AT = longPreferencesKey("last_catalogue_refresh_at")
+        val DAILY_FEATURED_DATE = stringPreferencesKey("daily_featured_date")
+        val DAILY_FEATURED_SEED = intPreferencesKey("daily_featured_seed")
+        val PREVIOUS_FEATURED_IDS = stringPreferencesKey("previous_featured_ids")
         fun lockedVariant(appId: String) = stringPreferencesKey("locked_variant_$appId")
         fun preferredForge(appId: String) = stringPreferencesKey("preferred_forge_$appId")
     }
@@ -311,6 +315,41 @@ class ZenqPreferences(private val context: Context) {
         context.zenqDataStore.edit {
             if (json.isBlank()) it.remove(Keys.PENDING_STORE_INSTALL_JSON)
             else it[Keys.PENDING_STORE_INSTALL_JSON] = json
+        }
+    }
+
+    val lastCatalogueRefreshAt: Flow<Long> = context.zenqDataStore.data.map {
+        it[Keys.LAST_CATALOGUE_REFRESH_AT] ?: 0L
+    }
+
+    suspend fun getLastCatalogueRefreshAt(): Long = lastCatalogueRefreshAt.first()
+
+    suspend fun updateLastCatalogueRefreshAt(timestamp: Long) {
+        context.zenqDataStore.edit { it[Keys.LAST_CATALOGUE_REFRESH_AT] = timestamp }
+    }
+
+    suspend fun getDailyFeaturedDate(): String =
+        context.zenqDataStore.data.first()[Keys.DAILY_FEATURED_DATE].orEmpty()
+
+    suspend fun getDailyFeaturedSeed(): Int =
+        context.zenqDataStore.data.first()[Keys.DAILY_FEATURED_SEED] ?: 0
+
+    suspend fun getPreviousFeaturedIds(): Set<String> =
+        context.zenqDataStore.data.first()[Keys.PREVIOUS_FEATURED_IDS].orEmpty()
+            .split(DELIM)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .toSet()
+
+    suspend fun updateDailyFeaturedRotation(dateIso: String, seed: Int, previousIds: Set<String>) {
+        context.zenqDataStore.edit {
+            it[Keys.DAILY_FEATURED_DATE] = dateIso
+            it[Keys.DAILY_FEATURED_SEED] = seed
+            if (previousIds.isEmpty()) {
+                it.remove(Keys.PREVIOUS_FEATURED_IDS)
+            } else {
+                it[Keys.PREVIOUS_FEATURED_IDS] = previousIds.take(40).joinToString(DELIM)
+            }
         }
     }
 

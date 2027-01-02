@@ -640,8 +640,16 @@ class MarketplaceCatalogueRepository(
                                         val relTs = runCatching {
                                             java.time.Instant.parse(rel.publishedAt).toEpochMilli()
                                         }.getOrDefault(modApp.lastUpdatedMs)
+                                        val relVersion = rel.version.trim()
+                                        val isPlaceholderVersion = relVersion.equals("latest", ignoreCase = true) ||
+                                            relVersion.equals("vlatest", ignoreCase = true)
+                                        val effectiveVersion = when {
+                                            relVersion.isNotBlank() && !isPlaceholderVersion -> relVersion
+                                            modApp.versionName.isNotBlank() -> modApp.versionName
+                                            else -> relVersion
+                                        }
                                         modApp.copy(
-                                            versionName = rel.version.ifBlank { modApp.versionName },
+                                            versionName = effectiveVersion,
                                             directDownloadUrl = topAsset?.downloadUrl ?: modApp.directDownloadUrl,
                                             changelog = rel.changelog.ifBlank { modApp.changelog },
                                             lastUpdatedMs = if (relTs > 0L) relTs else modApp.lastUpdatedMs,

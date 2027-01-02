@@ -368,6 +368,8 @@ private fun ZenqStoreApp(
     val moddedCatalogueState by vm.moddedCatalogueState.collectAsStateWithLifecycle()
     val registeredSources by vm.registeredSources.collectAsStateWithLifecycle()
     val refreshingSourceIds by vm.refreshingSourceIds.collectAsStateWithLifecycle()
+    val isRefreshingCatalogue by vm.isRefreshingCatalogue.collectAsStateWithLifecycle()
+    val lastCatalogueRefreshAt by vm.lastCatalogueRefreshAt.collectAsStateWithLifecycle()
     val resolvingCatalogueIds by vm.resolvingCatalogueAppIds.collectAsStateWithLifecycle()
     val catalogueDownloadErrors by vm.catalogueDownloadErrors.collectAsStateWithLifecycle()
     val marketplaceUpdateState by vm.marketplaceUpdateState.collectAsStateWithLifecycle()
@@ -548,6 +550,8 @@ private fun ZenqStoreApp(
                                 isGenuineSyncing = genuineCatalogueState.isLoading,
                                 canLoadMoreGenuine = genuineCatalogueState.canLoadMore,
                                 onLoadMoreGenuine = vm::loadMoreGenuineApps,
+                                isRefreshingCatalogue = isRefreshingCatalogue,
+                                lastCatalogueRefreshAt = lastCatalogueRefreshAt,
                             )
                             AppTab.MODDED -> com.example.ui.screens.ModdedAppsScreen(
                                 state = moddedCatalogueState,

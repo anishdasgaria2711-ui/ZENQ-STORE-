@@ -10,6 +10,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "cached_apps")
@@ -191,6 +192,12 @@ interface CachedAppDao {
 
     @Query("DELETE FROM cached_apps WHERE sourceOrigin = :origin")
     suspend fun deleteByOrigin(origin: String)
+
+    @Transaction
+    suspend fun replaceByOrigin(origin: String, items: List<CachedAppEntity>) {
+        deleteByOrigin(origin)
+        upsertAll(items)
+    }
 
     @Query("DELETE FROM cached_apps")
     suspend fun clearAll()

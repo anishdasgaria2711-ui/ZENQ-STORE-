@@ -1,0 +1,1401 @@
+# PROJECT: ZENQ STORE
+# COMPLETE STORE CATALOGUE TRANSFORMATION, ORION-INSPIRED DISCOVERY ENGINE, DYNAMIC DAILY REFRESH, POPULAR APPS, MODDED RELEASE DISCOVERY AND FULL QUALITY ASSURANCE
+
+## ABSOLUTE IMPLEMENTATION INSTRUCTION
+
+You are working on my EXISTING ZENQ STORE Android application.
+
+This is a continuation and improvement of the existing project.
+
+DO NOT:
+- Create a new Android project.
+- Rebuild the application from scratch.
+- Replace the existing architecture unnecessarily.
+- Remove existing working features.
+- Change the application package name.
+- Delete tests to make the build pass.
+- Replace real catalogue data with static demonstration data.
+- Add fake applications, fake download counts or fake popularity rankings.
+- Create decorative UI controls that do not work.
+- Claim implementation or testing succeeded without actually verifying it.
+
+Existing application identity:
+
+- Application name: ZENQ STORE
+- Package name: com.zenq.store
+- Existing technology: Kotlin and Jetpack Compose.
+- Existing navigation, repository adapters, catalogue engines, DownloadEngine, installer, update system, caching and other working components must be preserved and improved.
+
+The objective is to transform the existing ZENQ STORE into a complete, professional, constantly refreshed multi-source application marketplace inspired by the official Orion Store's catalogue organisation and discovery experience.
+
+This is not just a visual redesign.
+
+The actual catalogue fetching, data classification, recommendation engine, carousel selection, category distribution, popularity ranking, release monitoring, navigation, downloading and installation must work together.
+
+==================================================
+PHASE 1 — COMPLETE EXISTING PROJECT AUDIT
+==================================================
+
+Before editing anything, inspect the entire existing project.
+
+Inspect at minimum:
+
+1. MainActivity and navigation architecture.
+2. HomeScreen and all Store screen components.
+3. MarketplaceCatalogueScreens.
+4. Modded screen and collection components.
+5. CatalogueApp, StoreApp and relevant application models.
+6. MarketplaceCatalogueRepository.
+7. Orion data connector.
+8. F-Droid adapter.
+9. IzzyOnDroid adapter.
+10. GitHub discovery connector.
+11. GitLab and Codeberg connectors.
+12. Other existing third-party repository adapters.
+13. UnifiedSearchEngine.
+14. TrendingDiscoveryEngine.
+15. CatalogueRefreshWorker.
+16. UpdateWorker and StoreUpdateWorker.
+17. Modded release monitoring.
+18. DownloadEngine.
+19. PackageInstaller implementation.
+20. Room database and cache.
+21. DataStore preferences.
+22. Existing UI tests and unit tests.
+23. Existing CI/CD and Gradle configuration.
+
+Identify the actual implementation, not just class names.
+
+Find:
+- Artificial catalogue limits.
+- Incorrect pagination.
+- Duplicate application records.
+- Cache overwriting.
+- Stale catalogue data.
+- Incorrect category mapping.
+- Missing category mappings.
+- Repetitive carousel selections.
+- Repetitive recommendations.
+- Incorrect newest-first sorting.
+- Incorrect release-date handling.
+- Incorrect version resolution.
+- Unnecessary sequential network calls.
+- Excessive network requests.
+- UI recomposition problems.
+- Incorrect navigation.
+- Broken filter controls.
+- Incorrect package verification.
+- Download links that do not work.
+- Missing error handling.
+- Tests that were removed or skipped.
+- Any mismatch between the reported implementation and actual source code.
+
+Create a written internal audit and fix the actual root causes.
+
+Do not perform blind replacements or introduce duplicate implementations of existing systems.
+
+==================================================
+PHASE 2 — COMPLETE MULTI-SOURCE CATALOGUE
+==================================================
+
+ZENQ must fetch applications from multiple independent sources.
+
+Do not make Orion the only source.
+
+A. ORION ECOSYSTEM
+
+Integrate and continuously consume supported public Orion data:
+
+- https://github.com/RookieEnough/Orion-Data
+- https://github.com/RookieEnough/Orion-Store
+- https://rookieenough.github.io/Orion-Docs/index.html
+
+Inspect the actual repository schemas and documentation before implementation.
+
+Use available:
+- App manifests.
+- App metadata.
+- Categories.
+- Icons.
+- Descriptions.
+- Release information.
+- Mirror configuration.
+- Changelogs.
+- Supported release repositories.
+- Source-specific download resolution.
+
+Never assume a field exists without checking its schema.
+
+Orion's catalogue structure should inform ZENQ's organisation, but do not simply copy its data into static local arrays.
+
+B. GENUINE APPLICATION SOURCES
+
+Maintain and improve existing integrations:
+
+- F-Droid.
+- IzzyOnDroid.
+- Guardian Project.
+- microG.
+- DivestOS.
+- Official developer repositories.
+- Supported GitHub repositories.
+- Supported GitLab repositories.
+- Supported Codeberg repositories.
+- Other legitimate open-source Android catalogues.
+
+C. ADDITIONAL THIRD-PARTY SOURCES
+
+Where technically and legally supported, integrate additional sources such as:
+
+- Official application developer websites.
+- APKMirror.
+- APKPure.
+- Uptodown.
+- Other legitimate Android application repositories.
+
+Important:
+- Do not pretend a blocked source is working.
+- Respect source terms and access restrictions.
+- Do not bypass authentication, anti-bot protections or security restrictions.
+- Do not fabricate direct APK URLs.
+- Use metadata-only entries where direct download is not supported.
+- Provide an external source handoff only when a genuine supported destination exists.
+- Clearly identify the original source.
+
+D. MODDED AND COMMUNITY SOURCES
+
+Use supported sources including:
+
+- Orion-Data entries explicitly classified as modified or patched.
+- ReVanced projects.
+- Morphe projects.
+- Supported GitHub releases.
+- Supported GitLab releases.
+- Supported Codeberg releases.
+- Existing community repositories.
+
+Keep the existing source adapters wherever they work correctly.
+
+E. SHARED CATALOGUE MODEL
+
+Create or improve a common application metadata model.
+
+It should support:
+
+- Stable application ID.
+- Display name.
+- Package name.
+- Description.
+- Full description where available.
+- Icon.
+- Banner or artwork.
+- Developer name.
+- Original source.
+- Source URL.
+- Category.
+- Additional categories.
+- Version.
+- Version code where available.
+- Release date.
+- Last updated date.
+- First discovered date.
+- Release notes.
+- Download URL.
+- Download type.
+- APK or split APK information.
+- Architecture requirements.
+- Minimum Android version.
+- File size.
+- Checksum.
+- Signature information where available.
+- Actual download statistics where available.
+- Stars or repository popularity where available.
+- Source trust information.
+- Genuine or modified classification.
+- Featured eligibility.
+- Popularity evidence.
+- Metadata completeness.
+
+Do not discard an application merely because optional metadata is unavailable.
+
+Do not invent missing information.
+
+==================================================
+PHASE 3 — REMOVE ARTIFICIAL CATALOGUE RESTRICTIONS
+==================================================
+
+The existing catalogue has previously shown approximately 2,686 applications.
+
+Inspect the actual reason for this limitation.
+
+Remove unnecessary artificial restrictions that prevent complete supported repository indexes from being consumed.
+
+Pay particular attention to:
+
+- MarketplaceCatalogueRepository.
+- FDroidGenuineAdapter.
+- FDroidCompatRepoAdapter.
+- IzzyOnDroidGenuineAdapter.
+- APKMirror RSS adapter.
+- Other repository adapters.
+
+Do not simply increase a fixed limit from 50 to 250 and call the problem solved.
+
+Implement proper pagination and complete-index ingestion.
+
+Requirements:
+
+1. Retrieve all available supported index pages.
+2. Respect actual pagination mechanisms.
+3. Support incremental updates.
+4. Avoid re-downloading unchanged indexes.
+5. Preserve previously fetched pages.
+6. Merge new pages instead of replacing the entire cache.
+7. Deduplicate records across sources.
+8. Preserve source-specific metadata.
+9. Support large indexes safely.
+10. Avoid loading enormous raw JSON documents into memory unnecessarily.
+11. Use bounded concurrent fetching.
+12. Persist successfully loaded pages.
+13. Recover safely after application restart.
+14. Resume incomplete pagination when possible.
+15. Display honest catalogue totals.
+
+Use ETag, Last-Modified or other source-supported conditional requests.
+
+Never use an arbitrary app-count limit that silently hides available records.
+
+For large catalogues, implement lazy loading, paging and incremental processing.
+
+The application should remain responsive on low-end Android devices.
+
+==================================================
+PHASE 4 — COMPLETE ORION-INSPIRED STORE HOMEPAGE
+==================================================
+
+Transform the existing Store homepage into a complete discovery experience.
+
+Preserve ZENQ's branding and existing visual identity.
+
+The homepage must be organised into attractive independent sections.
+
+REQUIRED HOMEPAGE ORDER:
+
+1. Store header and search.
+2. Featured Discoveries — top sliding carousel.
+3. Recommended For You.
+4. Popular Apps.
+5. Browse by Category.
+6. Top in Media.
+7. Top in Music.
+8. Top in Social.
+9. Top in Utility.
+10. Top in Customization.
+11. Top in Education.
+12. Top in Health.
+13. Top in Games.
+14. Top in Development.
+15. Top in Productivity.
+16. Top in Reading.
+17. Top in Browsers.
+18. Top in Privacy.
+19. Top in Anime.
+20. Curated Spotlight.
+21. Recommended App Bundles.
+22. Most Popular.
+23. Hidden Gems.
+24. New & Updated.
+25. Recently Discovered.
+26. More applications and additional supported categories.
+
+This is the desired homepage organisation.
+
+Do not show empty sections simply to preserve this exact list.
+
+A section should only appear when genuine eligible application data exists.
+
+If a category has no valid applications, hide that category temporarily or show a genuine empty state where appropriate.
+
+Never fill sections with unrelated applications just to make the homepage look full.
+
+A. FEATURED DISCOVERIES
+
+Create a premium top carousel.
+
+It must be visually prominent.
+
+Each card should include:
+
+- High-quality app icon or suitable artwork.
+- Application name.
+- Short description.
+- Category.
+- Developer or source information when available.
+- Clear visual hierarchy.
+- Smooth page indicator.
+- Appropriate click action.
+- App detail navigation.
+
+The cards should use the existing ZENQ visual language.
+
+B. CAROUSEL DYNAMIC SELECTION ENGINE
+
+This is one of the most important requirements.
+
+The carousel must not be a permanently fixed list.
+
+It must dynamically select different eligible applications from the latest available catalogue.
+
+Eligible candidates should include:
+
+- Newly released apps.
+- Recently updated apps.
+- Trending apps.
+- Popular apps.
+- Newly discovered apps.
+- High-quality applications from underrepresented categories.
+- Interesting hidden gems.
+- Curated applications from supported sources.
+
+Create a deterministic, reproducible selection system.
+
+Use:
+- Application eligibility.
+- Actual metadata.
+- Release freshness.
+- Category diversity.
+- Popularity evidence.
+- Source reliability.
+- Previous featured history.
+- Exposure balancing.
+
+Avoid showing the same application repeatedly.
+
+Do not show several cards from the same category when other eligible categories are available.
+
+Use a persisted daily selection seed or equivalent stable selection mechanism.
+
+The selection should remain reasonably stable during a browsing session rather than randomly changing on every recomposition.
+
+After a successful catalogue refresh:
+- Recalculate eligible featured candidates.
+- Refresh the carousel when new eligible data exists.
+- Preserve already visible content if the refresh fails.
+- Avoid unnecessarily changing the cards every few seconds.
+
+On a new local calendar day:
+- Generate a new daily selection.
+- Select different eligible applications where possible.
+- Give new releases priority.
+- Include popular and established applications for balance.
+- Avoid repeating the previous day's exact card sequence when enough candidates exist.
+
+On manual refresh:
+- Fetch updated data.
+- Recalculate the selection.
+- Update the visible cards when appropriate.
+
+On app restart:
+- Restore the saved valid selection or calculate the appropriate current selection.
+
+Do not promise a new catalogue every day if the upstream sources have not changed.
+
+Instead, refresh source data and dynamically recompute the selection. New catalogue content must be based on genuine upstream availability.
+
+C. FEATURED CARD QUALITY
+
+Do not show:
+- Missing icons.
+- Broken images.
+- Empty names.
+- Duplicate cards.
+- Unrelated banners.
+- Fake app screenshots.
+- Incorrect categories.
+- Unverified release labels.
+
+Use a graceful placeholder when optional artwork is unavailable.
+
+==================================================
+PHASE 5 — COMPLETE CATEGORY INTELLIGENCE
+==================================================
+
+All applications must be distributed into every category that genuinely applies.
+
+The Store must not place all newly discovered applications only inside New & Updated.
+
+Create or improve a central category classification engine.
+
+SUPPORTED CATEGORIES:
+
+1. Media.
+2. Music.
+3. Social.
+4. Utility.
+5. Customization.
+6. Education.
+7. Health.
+8. Games.
+9. Development.
+10. Productivity.
+11. Reading.
+12. Browsers.
+13. Privacy.
+14. Anime.
+15. Photography.
+16. Communication.
+17. Finance.
+18. Security.
+19. File Management.
+20. Navigation.
+21. Entertainment.
+22. Lifestyle.
+23. Other.
+
+Use actual source metadata first.
+
+Use reliable category mappings and validated metadata as fallback.
+
+Do not classify apps purely from their names.
+
+Allow multiple relevant categories for one application.
+
+Example:
+
+A genuine music streaming app can appear in:
+- Music.
+- Media.
+- Entertainment.
+
+A browser can appear in:
+- Browsers.
+- Privacy, if its metadata supports that classification.
+- Security, if appropriate.
+
+A newly discovered music app must become eligible for the Music shelf automatically.
+
+A newly discovered social app must become eligible for Social automatically.
+
+A newly discovered media app must become eligible for Media automatically.
+
+A new release must be distributed into all relevant shelves, not just New & Updated.
+
+Implement:
+- Stable category IDs.
+- Category aliases.
+- Category mapping rules.
+- Source-specific category mapping.
+- Multi-category support.
+- Duplicate prevention.
+- Category confidence.
+- Unknown category handling.
+
+Do not invent category membership.
+
+==================================================
+PHASE 6 — DEDICATED POPULAR APPS EXPERIENCE
+==================================================
+
+Create a dedicated, attractive section near the top of the Store homepage:
+
+POPULAR APPS
+
+This must be separate from New & Updated.
+
+It should feature familiar, widely used applications that people actually search for and download.
+
+Examples:
+
+- YouTube.
+- YouTube Music.
+- Netflix.
+- Spotify.
+- Instagram.
+- WhatsApp.
+- Telegram.
+- Discord.
+- Reddit.
+- Google Maps.
+- Other widely recognised applications.
+
+This section must not depend entirely on open-source repositories.
+
+Use verified legitimate metadata and available official or authorised sources.
+
+Support:
+- Official developer websites.
+- Official distribution sources.
+- Supported legitimate repositories.
+- Verified application package information.
+
+Do not distribute copyrighted or proprietary APKs from unauthorised sources.
+
+Do not invent download counts.
+
+POPULARITY ENGINE:
+
+Use actual evidence where available:
+
+1. Verified download statistics.
+2. Source-provided popularity rankings.
+3. Repository stars.
+4. Genuine community activity.
+5. Release activity.
+6. Verified popularity signals.
+
+Do not treat GitHub stars as download counts.
+
+Do not label an application Most Downloaded unless actual download statistics support that label.
+
+When global download statistics are unavailable, use honest labels such as:
+- Popular Apps.
+- Widely Used.
+- Community Popular.
+- Popular on [Source].
+- Trending in [Source].
+
+Create a dedicated Popular Apps detail or browse destination if appropriate.
+
+Use a visually attractive horizontal app shelf with:
+- App icon.
+- Name.
+- Category.
+- Developer.
+- Available source.
+- Clear detail action.
+
+Never fabricate download availability.
+
+If the app is only available from its official developer website, clearly identify the source and provide a legitimate handoff.
+
+==================================================
+PHASE 7 — NEWEST APPLICATIONS EVERYWHERE
+==================================================
+
+This is another critical requirement.
+
+New applications and releases must be incorporated into the entire catalogue intelligently.
+
+Implement these separate concepts:
+
+A. Newly Discovered
+
+Applications that have recently entered ZENQ's catalogue.
+
+B. Newly Released
+
+Applications with a genuinely recent first release.
+
+C. Recently Updated
+
+Existing applications with a newer upstream version or release.
+
+D. Trending Now
+
+Applications showing genuine recent popularity or activity.
+
+E. Featured Discoveries
+
+A balanced curated selection from the latest catalogue.
+
+F. Category-specific newest releases
+
+Newest eligible applications should appear in their appropriate category shelves.
+
+G. Popular Apps
+
+Established popular applications should remain available even if they are not new.
+
+Do not confuse:
+- Catalogue ingestion date.
+- Application first-release date.
+- Latest release date.
+- Last metadata update date.
+
+These are different fields.
+
+Use the correct timestamp for each section.
+
+A newly indexed old application must not be labelled a newly released application.
+
+An application with a newly published release should be eligible for Recently Updated and its relevant category.
+
+A newly discovered app should be eligible for Recently Discovered and its relevant category.
+
+==================================================
+PHASE 8 — MODDED NAVIGATION AND CATALOGUE
+==================================================
+
+Keep Modded as an independent main navigation destination.
+
+Do not merge Modded applications into the genuine Store.
+
+The Modded screen must receive continuous latest-release data from supported sources.
+
+Prioritise:
+- Orion-Data explicitly modified or patched apps.
+- ReVanced releases.
+- Morphe releases.
+- Supported community releases.
+- GitHub, GitLab and Codeberg releases.
+
+REQUIRED MODDED SECTIONS:
+
+1. Featured Modded Discoveries.
+2. Latest Mods.
+3. Recently Released.
+4. Recently Updated.
+5. ReVanced Builds.
+6. Morphe Builds.
+7. Patched Applications.
+8. Popular Mods — only with genuine evidence.
+9. Community Collections.
+10. More Modded Apps.
+
+Do not display empty sections.
+
+A. LATEST RELEASE MONITORING
+
+Monitor actual release sources.
+
+Use:
+- GitHub Releases API.
+- GitLab release APIs where supported.
+- Codeberg release endpoints where supported.
+- Orion-Data manifests.
+- Supported project release feeds.
+
+Fetch concurrently with bounded concurrency.
+
+Implement:
+- Timeouts.
+- Retry with backoff.
+- Rate-limit handling.
+- Conditional requests.
+- Cache persistence.
+- Failure isolation.
+- Duplicate detection.
+- Incremental updates.
+
+A failure in one repository must not block all other sources.
+
+B. NEWEST-FIRST SORTING
+
+Sort using the actual release timestamp.
+
+Use the release timestamp from the upstream release metadata.
+
+Do not sort using:
+- Local cache insertion time.
+- Catalogue indexing time.
+- App name.
+- An artificial fixed order.
+- A fabricated update date.
+
+Use semantic version comparison when appropriate.
+
+Do not assume that a larger version string always means a newer version.
+
+C. RELEASE DETAILS
+
+Each Modded listing should show when available:
+
+- Actual application name.
+- Actual version.
+- Actual release date.
+- Developer/project.
+- Source.
+- Patch information.
+- Package ID.
+- Architecture.
+- Android compatibility.
+- File size.
+- Changelog.
+- Download availability.
+
+Never display vLatest when the actual version is known.
+
+Never invent release timestamps.
+
+D. MODDED FILTERS
+
+Implement working filters:
+
+- Latest.
+- ReVanced.
+- Morphe.
+- Patched.
+- Recently Updated.
+- Popular, when supported.
+- Categories.
+- Sources.
+
+Preserve the existing Collection dropdown where appropriate.
+
+Use the same professional filter styling as the Store.
+
+==================================================
+PHASE 9 — PROFESSIONAL FILTER LAYOUT
+==================================================
+
+The Store and Modded filter UI must follow one consistent design system.
+
+Do not make the filter area look like a different application.
+
+STORE FILTERS:
+
+- All.
+- Trending.
+- Popular.
+- New.
+- Recently Updated.
+- Categories.
+- Sources.
+
+MODDED FILTERS:
+
+- Latest.
+- ReVanced.
+- Morphe.
+- Patched.
+- Recently Updated.
+- Categories.
+- Sources.
+
+Requirements:
+
+1. Compact horizontal chips.
+2. Consistent height and spacing.
+3. Consistent typography.
+4. Clear selected state.
+5. Smooth selection animation.
+6. Horizontal scrolling when required.
+7. No clipping.
+8. No overlapping controls.
+9. No unexpected off-screen dropdown.
+10. No unnecessary oversized buttons.
+11. Working selection logic.
+12. Search and filters must work together.
+13. Clear/reset filters must work.
+14. Preserve selection appropriately when navigating.
+15. Accessible touch targets.
+
+The Store and Modded filters should share reusable UI components.
+
+The screens can have different filter options but must look like the same ZENQ product.
+
+==================================================
+PHASE 10 — VISUAL DESIGN AND UX
+==================================================
+
+Use Orion's catalogue organisation as the reference, not a pixel-for-pixel copy of its branding.
+
+Keep ZENQ STORE's own identity.
+
+The interface should feel like a premium, professionally designed Android application marketplace.
+
+A. DESIGN PRINCIPLES
+
+- Strong visual hierarchy.
+- Attractive app artwork.
+- Balanced spacing.
+- Consistent margins.
+- Clear typography.
+- Proper section separation.
+- Smooth scrolling.
+- Modern card design.
+- Clean category presentation.
+- High-quality empty states.
+- Professional detail screens.
+
+B. CARDS
+
+Use premium cards with:
+- Correct corner radius.
+- Consistent internal padding.
+- Proper icon alignment.
+- Readable title.
+- Clear description.
+- Appropriate visual separation.
+
+Frosted glass/liquid glass effects should be restrained.
+
+Use subtle glass effects on appropriate cards, not everywhere.
+
+Do not sacrifice readability or performance for visual effects.
+
+C. DARK AND LIGHT THEMES
+
+Create two carefully balanced appearances.
+
+Dark mode:
+- Rich dark surfaces.
+- Comfortable contrast.
+- Clear text hierarchy.
+- Subtle depth.
+- Attractive accent colour.
+
+Light mode:
+- Clean, warm, professional surfaces.
+- Readable text.
+- Balanced borders.
+- Appropriate shadows.
+- Consistent accent colour.
+
+Do not simply invert the dark theme.
+
+D. ANIMATIONS
+
+Use smooth, restrained animations.
+
+Include:
+- Carousel transitions.
+- Card entrance.
+- Filter selection.
+- Loading states.
+- Refresh indication.
+- Expand/collapse interactions.
+
+Do not introduce unnecessary bouncing.
+
+Do not create animation loops that consume battery.
+
+E. RESPONSIVE DESIGN
+
+Support:
+- Normal phones.
+- Small phones.
+- Large phones.
+- Tablets.
+- Foldables.
+- Different screen densities.
+- Portrait and landscape.
+
+Use adaptive layouts.
+
+Prevent clipping, overflow and overlapping components.
+
+==================================================
+PHASE 11 — CATALOGUE REFRESH ENGINE
+==================================================
+
+Create one reliable coordinated catalogue refresh system.
+
+The system must refresh:
+
+- Orion catalogue.
+- F-Droid.
+- IzzyOnDroid.
+- Supported genuine repositories.
+- Official developer metadata where supported.
+- GitHub discovery.
+- GitLab discovery.
+- Codeberg discovery.
+- Modded release sources.
+- Popularity metadata where available.
+
+Use WorkManager for periodic background refresh.
+
+Requirements:
+
+1. Daily scheduled refresh.
+2. Manual refresh.
+3. Incremental refresh.
+4. Network constraints.
+5. Battery-aware operation.
+6. Unique WorkManager jobs.
+7. No duplicate workers.
+8. Source-specific timeouts.
+9. Bounded concurrency.
+10. Failure isolation.
+11. Cache persistence.
+12. Retry with backoff.
+13. ETag/Last-Modified where supported.
+14. Proper cancellation.
+15. No unbounded background requests.
+
+Do not claim Android will execute a background refresh at an exact minute. WorkManager is opportunistic and respects system constraints.
+
+Use the appropriate local date and time.
+
+A. REFRESH STATES
+
+Create clear states:
+
+- Idle.
+- Checking sources.
+- Fetching catalogue.
+- Updating application metadata.
+- Processing categories.
+- Updating featured cards.
+- Updating recommendations.
+- Completed.
+- No new data.
+- Partial source failure.
+- Failed with retry option.
+
+Only show progress that reflects actual work.
+
+Never show fake progress percentages.
+
+B. MANUAL REFRESH
+
+When the user refreshes:
+
+1. Trigger the real refresh operation.
+2. Prevent duplicate requests.
+3. Show animated progress.
+4. Keep the old catalogue visible.
+5. Fetch updated sources.
+6. Merge new records.
+7. Update categories.
+8. Recalculate carousel.
+9. Recalculate recommendations.
+10. Update popular rankings when data changes.
+11. Refresh Modded releases.
+12. Persist successful results.
+13. Update the UI.
+14. Show a genuine completion result.
+
+If some sources fail, preserve successful results and report partial failure.
+
+Do not clear a working catalogue because one source is unavailable.
+
+==================================================
+PHASE 12 — CACHING AND DATA CONSISTENCY
+==================================================
+
+Improve existing caching without unnecessary database migrations.
+
+Requirements:
+
+- Persistent local catalogue cache.
+- Source-specific cache.
+- Incremental page storage.
+- Release metadata cache.
+- Featured selection history.
+- Daily carousel selection.
+- Recommendation history.
+- Category index.
+- Refresh timestamps.
+- Source health information.
+
+Avoid stale data replacing newer data.
+
+When merging application records:
+
+- Use stable source IDs.
+- Match package IDs where trustworthy.
+- Preserve source-specific records.
+- Resolve duplicates carefully.
+- Never merge unrelated apps because their names look similar.
+- Keep genuine and modified identities separate.
+- Preserve multiple valid download sources.
+
+If a refresh fails:
+- Keep the previous successful cache.
+- Show the last successful refresh time.
+- Allow retry.
+
+==================================================
+PHASE 13 — APPLICATION DETAIL EXPERIENCE
+==================================================
+
+Every application should have a proper detail page.
+
+Display available information:
+
+- App icon.
+- Name.
+- Description.
+- Screenshots or supported artwork.
+- Developer.
+- Categories.
+- Version.
+- Release date.
+- Last updated.
+- Source.
+- File size.
+- Android compatibility.
+- Architecture.
+- Changelog.
+- Permissions where reliably available.
+- Checksum when available.
+- Download/install action.
+- Other supported versions when available.
+
+Show clear source identity.
+
+Do not invent ratings or review counts.
+
+For unavailable metadata, hide the field or show an honest unavailable state.
+
+Use stable application IDs for navigation.
+
+Do not break existing detail routes.
+
+==================================================
+PHASE 14 — DOWNLOAD AND INSTALLATION SAFETY
+==================================================
+
+Preserve the existing shared DownloadEngine and native Android installation flow.
+
+Do not create a second competing installer.
+
+Support:
+- Direct APK downloads.
+- Split APK downloads when supported.
+- Valid supported installation packages.
+- Progress.
+- Cancellation.
+- Retry.
+- Storage handling.
+- Checksum verification.
+- Package identity validation.
+- Version validation.
+- Signature verification where available.
+
+Use one authoritative Android PackageInstaller installation flow.
+
+Do not display two overlapping installer experiences.
+
+Never bypass Android installation confirmation.
+
+Never silently install applications.
+
+CRITICAL PACKAGE IDENTITY RULE:
+
+For modified APKs, a legitimate package ID may differ from the original application package ID.
+
+Only accept a different package ID when the trusted source metadata explicitly declares that exact modified package identity.
+
+Never weaken package verification.
+
+Never treat an unexpected package mismatch as a legitimate modification automatically.
+
+Never install an unknown APK simply because its app name matches.
+
+When metadata cannot establish the correct package identity, stop and explain the mismatch.
+
+Keep the Android system installer as the actual installation authority.
+
+==================================================
+PHASE 15 — PERFORMANCE AND RELIABILITY
+==================================================
+
+The expanded catalogue must not make the application slow.
+
+Implement:
+
+- LazyColumn/LazyRow.
+- Stable item keys.
+- Correct content types.
+- Pagination.
+- Debounced search.
+- Background parsing.
+- Bounded concurrency.
+- Image caching.
+- Metadata caching.
+- Memoized shelf generation.
+- Minimal unnecessary recomposition.
+- Cancellation of obsolete requests.
+- Proper lifecycle-aware state collection.
+- Efficient database access.
+- Safe handling of large indexes.
+
+Avoid:
+- Main-thread network operations.
+- Main-thread JSON parsing.
+- Hundreds of sequential API requests.
+- Duplicate image loading.
+- Unbounded in-memory lists.
+- Repeated full catalogue rebuilding.
+- Unnecessary database migrations.
+
+Scrolling must remain smooth while the catalogue refreshes.
+
+The UI must remain usable even if some repositories are slow.
+
+==================================================
+PHASE 16 — SEARCH AND DISCOVERY INTEGRATION
+==================================================
+
+Preserve unified search.
+
+Search should work across supported sources.
+
+Provide appropriate filters:
+
+- All.
+- Genuine.
+- Community.
+- Modded.
+- Source-specific filters where appropriate.
+
+Search must:
+- Search the actual indexed catalogue.
+- Support pagination.
+- Debounce input.
+- Avoid duplicate records.
+- Display source information.
+- Support category filtering.
+- Handle partial source failures.
+- Preserve results while refreshing.
+
+A newly discovered application must become searchable after successful indexing.
+
+==================================================
+PHASE 17 — USER PRIVACY
+==================================================
+
+Do not introduce invasive tracking.
+
+Do not collect sensitive user information to generate recommendations.
+
+Recommendations should be based on:
+- Available catalogue metadata.
+- Optional local browsing preferences.
+- Non-sensitive user-selected interests.
+- Transparent ranking signals.
+
+Do not upload private usage history to third-party services without explicit consent.
+
+Keep local preference storage where possible.
+
+==================================================
+PHASE 18 — TESTING AND VERIFICATION
+==================================================
+
+Testing is mandatory.
+
+Do not mark this task complete merely because the code compiles.
+
+A. CATALOGUE TESTS
+
+Test:
+
+- Full-index parsing.
+- Pagination.
+- Incremental fetching.
+- Cache merging.
+- Cache preservation.
+- Duplicate removal.
+- Source isolation.
+- Category mapping.
+- Multi-category membership.
+- New app discovery.
+- Release date handling.
+- Newest-first sorting.
+
+B. CAROUSEL TESTS
+
+Test:
+
+- Daily selection changes.
+- Selection remains stable within the same session/day.
+- New releases receive appropriate priority.
+- Duplicate featured apps are prevented.
+- Category diversity.
+- New data triggers recalculation.
+- Offline cache fallback.
+- Insufficient candidates are handled safely.
+
+C. POPULARITY TESTS
+
+Test:
+- Actual download statistics.
+- Missing statistics.
+- Source-specific rankings.
+- Honest popularity labels.
+- No fabricated counts.
+- No false Most Downloaded labels.
+
+D. MODDED TESTS
+
+Test:
+- Orion modified classification.
+- ReVanced releases.
+- Morphe releases.
+- GitHub release dates.
+- GitLab release dates.
+- Codeberg release dates.
+- Version comparison.
+- Newest-first ordering.
+- Missing metadata.
+- Partial source failures.
+- Package ID validation.
+
+E. UI TESTS
+
+Test:
+- Store navigation.
+- Modded navigation.
+- All filter selections.
+- Category browsing.
+- Popular Apps section.
+- Carousel interaction.
+- App detail navigation.
+- Search and filter combinations.
+- Refresh interaction.
+- Loading states.
+- Empty states.
+- Error states.
+- Dark mode.
+- Light mode.
+- Small-screen layout.
+
+F. PERFORMANCE TESTS
+
+Test:
+- Large catalogue rendering.
+- Pagination performance.
+- Recomposition.
+- Image loading.
+- Refresh while scrolling.
+- Low-memory behaviour.
+- Slow network behaviour.
+- Offline behaviour.
+
+G. BUILD VERIFICATION
+
+Run the relevant existing test suite.
+
+At minimum run:
+
+./gradlew :app:testDebugUnitTest --no-daemon
+
+./gradlew :app:assembleDebug --no-daemon
+
+./gradlew :app:compileReleaseKotlin --no-daemon
+
+Also run any existing relevant instrumentation tests where an emulator or physical device is available.
+
+Do not skip failing tests.
+
+Do not delete or weaken existing test assertions.
+
+If a test fails:
+1. Inspect the exact failure.
+2. Identify the root cause.
+3. Fix the implementation.
+4. Run the affected test.
+5. Run the complete relevant suite again.
+
+If a test cannot run because the environment lacks an emulator or network access, clearly report that limitation.
+
+==================================================
+PHASE 19 — FINAL ACCEPTANCE CRITERIA
+==================================================
+
+The work is complete only when the following conditions are met:
+
+[ ] Existing ZENQ project preserved.
+[ ] Package name unchanged.
+[ ] Orion public catalogue integration verified.
+[ ] F-Droid integration verified.
+[ ] IzzyOnDroid integration verified.
+[ ] Supported third-party sources verified.
+[ ] Complete supported indexes can be ingested.
+[ ] Pagination works correctly.
+[ ] Previously loaded pages are preserved.
+[ ] Catalogue cache survives restart.
+[ ] Duplicate applications are handled correctly.
+[ ] Every eligible application receives appropriate categories.
+[ ] New apps appear in their relevant categories.
+[ ] New apps are not restricted to New & Updated.
+[ ] Featured carousel uses dynamic real catalogue data.
+[ ] Featured cards refresh after successful data refresh.
+[ ] Daily featured selection is supported.
+[ ] Carousel does not repeat unnecessarily.
+[ ] Recommendations have better diversity.
+[ ] Dedicated Popular Apps section works.
+[ ] Popularity labels use real evidence.
+[ ] Store contains all supported category shelves.
+[ ] Empty sections are handled properly.
+[ ] Modded remains independent.
+[ ] Modded shows actual newest supported releases.
+[ ] Release timestamps are accurate.
+[ ] ReVanced and Morphe collections work.
+[ ] Package identity verification remains secure.
+[ ] Store and Modded filters are consistent.
+[ ] Search works across integrated sources.
+[ ] Manual refresh works.
+[ ] Background refresh is configured.
+[ ] Offline fallback works.
+[ ] DownloadEngine remains functional.
+[ ] Android installer remains the single installation authority.
+[ ] Dark mode looks professional.
+[ ] Light mode looks professional.
+[ ] Navigation remains functional.
+[ ] Scrolling remains smooth.
+[ ] No major UI overflow or clipping.
+[ ] Relevant unit tests pass.
+[ ] Debug build succeeds.
+[ ] Release Kotlin compilation succeeds.
+
+==================================================
+PHASE 20 — FINAL IMPLEMENTATION REPORT
+==================================================
+
+After completing all changes, provide a detailed implementation report.
+
+Include:
+
+1. Every source file modified.
+2. Every new file created.
+3. Every bug discovered.
+4. Root cause of each important bug.
+5. Exact fixes applied.
+6. Sources successfully integrated.
+7. Sources that remain unsupported and why.
+8. Actual catalogue counts by source.
+9. Actual total deduplicated catalogue count.
+10. Category counts.
+11. Featured carousel selection logic.
+12. Daily refresh behaviour.
+13. Popularity ranking evidence.
+14. Modded release monitoring behaviour.
+15. Package verification results.
+16. Cache and pagination verification.
+17. Test results.
+18. Build results.
+19. Any unverified device-level behaviour.
+20. Remaining limitations.
+
+Do not claim a source works unless an actual request and response have been verified.
+
+Do not claim the carousel changes every day unless its selection logic and persisted date handling have been tested.
+
+Do not claim popularity rankings are genuine without identifying the underlying evidence.
+
+Do not claim physical installation has been tested unless it has actually been performed.
+
+==================================================
+FINAL EXECUTION INSTRUCTION
+==================================================
+
+Implement this entire transformation directly in the existing ZENQ STORE project.
+
+Work systematically and autonomously.
+
+Do not stop after the audit or after creating a plan.
+
+Proceed through all implementation phases, testing and verification.
+
+Do not ask me to manually edit source code.
+
+Do not ask me to create another project.
+
+Do not replace real integrations with placeholders.
+
+Do not leave half-implemented screens.
+
+Preserve all existing working functionality.
+
+If a feature is blocked by an unavailable source, missing API capability or environmental limitation, implement the best honest fallback and document the limitation.
+
+Prioritise correctness, user experience, catalogue freshness, source reliability, security, performance and maintainability.
+
+The final result must feel like a complete, premium Android application marketplace inspired by Orion Store's rich discovery and category organisation, while retaining ZENQ STORE's independent identity, multi-source architecture and safe Android installation system.
+
+START BY AUDITING THE EXISTING PROJECT, THEN IMPLEMENT AND VERIFY EVERY PHASE.

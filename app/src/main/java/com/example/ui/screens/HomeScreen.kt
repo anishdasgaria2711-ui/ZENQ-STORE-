@@ -44,6 +44,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Build
@@ -58,14 +61,12 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -73,7 +74,6 @@ import androidx.compose.material.icons.rounded.FilterListOff
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.Work
@@ -197,6 +197,8 @@ fun HomeScreen(
     isGenuineSyncing: Boolean = false,
     canLoadMoreGenuine: Boolean = false,
     onLoadMoreGenuine: () -> Unit = {},
+    isRefreshingCatalogue: Boolean = false,
+    lastCatalogueRefreshAt: Long = 0L,
 ) {
     var showSortFilterDialog by remember { mutableStateOf(false) }
     var showPlatformMenu by remember { mutableStateOf(false) }
@@ -427,20 +429,52 @@ fun HomeScreen(
                             )
                         }
                         Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = when (storeState) {
-                                is LoadState.Success -> {
-                                    val mode = if (storeState.isFromCache) "cached" else "live"
-                                    val displayCount = if (totalStoreCount > 0) totalStoreCount else storeState.data.size
-                                    "$displayCount apps • $mode"
-                                }
-                                is LoadState.Loading -> "Syncing…"
-                                is LoadState.Error -> "Offline"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            if (isRefreshingCatalogue || isGenuineSyncing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(11.dp),
+                                    strokeWidth = 1.6.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Text(
+                                text = when (storeState) {
+                                    is LoadState.Success -> {
+                                        val displayCount = if (totalStoreCount > 0) totalStoreCount else storeState.data.size
+                                        val suffix = when {
+                                            isRefreshingCatalogue || isGenuineSyncing -> "syncing…"
+                                            storeState.isFromCache -> "cached"
+                                            else -> "live"
+                                        }
+                                        "$displayCount apps • $suffix"
+                                    }
+                                    is LoadState.Loading -> "Syncing…"
+                                    is LoadState.Error -> "Offline"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (lastCatalogueRefreshAt > 0L && storeState is LoadState.Success && !isRefreshingCatalogue) {
+                        val rel = remember(lastCatalogueRefreshAt) {
+                            formatRelativeRefresh(lastCatalogueRefreshAt)
+                        }
+                        if (rel.isNotEmpty()) {
+                            Text(
+                                text = "Updated $rel",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                modifier = Modifier
+                                    .padding(horizontal = 4.dp)
+                                    .align(Alignment.End),
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
@@ -537,7 +571,7 @@ fun HomeScreen(
                                 onSelectStoreFilterMode(if (isTrending) StoreFilterMode.ALL else StoreFilterMode.TRENDING)
                                 coroutineScope.launch { listState.scrollToItem(0) }
                             },
-                            leadingIcon = Icons.Rounded.TrendingUp,
+                            leadingIcon = Icons.AutoMirrored.Rounded.TrendingUp,
                             modifier = Modifier.testTag("store_filter_chip_trending"),
                         )
                     }
@@ -1045,7 +1079,7 @@ fun HomeScreen(
                         label = "Sort & Filter",
                         selected = selectedForge != null || sortOption != SortOption.RELEVANCE,
                         onClick = { showSortFilterDialog = true },
-                        leadingIcon = Icons.Rounded.Sort,
+                        leadingIcon = Icons.AutoMirrored.Rounded.Sort,
                         modifier = Modifier.testTag("sort_filter_button"),
                     )
                     Spacer(Modifier.width(8.dp))
@@ -1757,7 +1791,7 @@ private fun BrowseCategoryCard(
         "Customization" -> Color(0xFFEC407A) to Icons.Rounded.Palette
         "Browsers" -> Color(0xFF29B6F6) to Icons.Rounded.Language
         "Social" -> Color(0xFFFF7043) to Icons.Rounded.Forum
-        "Reading" -> Color(0xFF8D6E63) to Icons.Rounded.MenuBook
+        "Reading" -> Color(0xFF8D6E63) to Icons.AutoMirrored.Rounded.MenuBook
         "Development" -> Color(0xFF78909C) to Icons.Rounded.Code
         "Games" -> Color(0xFF66BB6A) to Icons.Rounded.SportsEsports
         "Anime" -> Color(0xFFFFCA28) to Icons.Rounded.LiveTv
@@ -1917,5 +1951,19 @@ private fun CuratedBundleCollageCard(
                 )
             }
         }
+    }
+}
+
+private fun formatRelativeRefresh(timestampMs: Long): String {
+    if (timestampMs <= 0L) return ""
+    val diffMs = (System.currentTimeMillis() - timestampMs).coerceAtLeast(0L)
+    val minutes = diffMs / 60_000L
+    val hours = minutes / 60L
+    val days = hours / 24L
+    return when {
+        minutes < 1L -> "just now"
+        minutes < 60L -> "${minutes}m ago"
+        hours < 24L -> "${hours}h ago"
+        else -> "${days}d ago"
     }
 }

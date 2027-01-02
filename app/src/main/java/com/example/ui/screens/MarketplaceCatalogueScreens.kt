@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -35,7 +36,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FilterList
@@ -405,7 +405,7 @@ private fun CatalogueMarketplaceScreen(
                             onClick = {
                                 onSelectSort(if (isTrending) CatalogueSortMode.DISCOVERY else CatalogueSortMode.POPULAR)
                             },
-                            leadingIcon = Icons.Rounded.TrendingUp,
+                            leadingIcon = Icons.AutoMirrored.Rounded.TrendingUp,
                             modifier = Modifier.testTag("${screenTag}_chip_trending"),
                         )
                     }
