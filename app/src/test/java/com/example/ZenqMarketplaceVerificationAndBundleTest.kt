@@ -279,7 +279,8 @@ class ZenqMarketplaceVerificationAndBundleTest {
         assertEquals(0, composeRule.onAllNodesWithTag("detail_download_button").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("inline_install_button").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("detail_sticky_action_button").assertIsDisplayed()
-        composeRule.onNodeWithText("Open App").assertIsDisplayed()
+        composeRule.onNodeWithText("Open").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_app_info_button").assertIsDisplayed()
         composeRule.onNodeWithTag("detail_uninstall_button").assertIsDisplayed()
     }
 

@@ -1121,8 +1121,8 @@ fun HomeScreen(
                 if (morpheEntries.isNotEmpty() || homeSections.resolvedBundles.isNotEmpty()) {
                     item(key = "sec_bundles_hdr") {
                         ZenqGlassSectionHeader(
-                            title = "Recommended App Bundles",
-                            subtitle = "Curated starter packs from Orion-Data",
+                            title = "Recommended app bundles",
+                            subtitle = "Collections of curated apps for your workflow",
                         )
                     }
                     item(key = "sec_bundles_row") {

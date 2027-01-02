@@ -242,11 +242,15 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                 Intent.ACTION_PACKAGE_FULLY_REMOVED -> {
                     val isReplacing = intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
                     if (!isReplacing) {
+                        val removedName = _installedApps.value.firstOrNull { it.packageName == pkg }?.appName
+                            ?.takeIf { it.isNotBlank() }
+                            ?: allApps.value.firstOrNull { it.packageName == pkg }?.name?.takeIf { it.isNotBlank() }
+                            ?: pkg
                         _installedApps.value = _installedApps.value.filterNot { it.packageName == pkg }
                         lastInstalledRefreshAtMs = System.currentTimeMillis()
                         if (pendingUninstallPackage == pkg) {
                             pendingUninstallPackage = null
-                            showBanner("Uninstalled $pkg")
+                            showBanner("$removedName uninstalled")
                         }
                         viewModelScope.launch {
                             container.updateRepository.syncTrackedWithDevice(_installedApps.value)
@@ -835,6 +839,21 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
                             verifiedInstalled = verified,
                             catalogApps = allApps.value,
                         )
+                    }
+                    // Auto-clean completed APK for this package once Android confirms install succeeded
+                    val matchingCompleted = downloads.value.filter {
+                        it.status == DownloadStatus.COMPLETED &&
+                            state.packageName.isNotBlank() &&
+                            it.packageName.equals(state.packageName, ignoreCase = true)
+                    }
+                    if (matchingCompleted.isNotEmpty()) {
+                        matchingCompleted.forEach { task ->
+                            autoInstallTaskIds.remove(task.id)
+                            container.downloadEngine.remove(task.id)
+                        }
+                        showBanner("Installed. APK deleted")
+                    } else if (state.appName.isNotBlank()) {
+                        showBanner("${state.appName} installed")
                     }
                 } else if (state is InstallState.Cancelled) {
                     if (state.packageName.equals(BrandConfig.APPLICATION_ID, ignoreCase = true)) {
@@ -2122,9 +2141,11 @@ class ZenqViewModel(application: Application) : AndroidViewModel(application) {
             val pendingPkg = pendingUninstallPackage
             if (pendingPkg != null) {
                 val stillInstalled = fresh.any { it.packageName == pendingPkg }
+                val friendlyName = allApps.value.firstOrNull { it.packageName == pendingPkg }?.name
+                    ?.takeIf { it.isNotBlank() } ?: pendingPkg
                 pendingUninstallPackage = null
                 if (!stillInstalled) {
-                    showBanner("Uninstalled $pendingPkg")
+                    showBanner("$friendlyName uninstalled")
                 } else {
                     showBanner("Uninstall cancelled — app is still installed")
                 }

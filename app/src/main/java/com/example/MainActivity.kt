@@ -815,6 +815,7 @@ private fun ZenqStoreApp(
                                         }
                                     },
                                     onUninstallInstalled = vm::uninstallApp,
+                                    onOpenAppInfo = vm::openAppInfo,
                                     installState = installState,
                                 )
                             } else {
@@ -1006,7 +1007,11 @@ private fun ZenqStoreApp(
                 val myAppsBadgeCount = activeDownloadCount + availableUpdates.size
                 Scaffold(
                     contentWindowInsets = WindowInsets.safeDrawing,
-                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                    snackbarHost = {
+                        SnackbarHost(snackbarHostState) { data ->
+                            com.example.ui.components.ExpressiveSnackbarPill(snackbarData = data)
+                        }
+                    },
                     bottomBar = {
                         if (!useRail && currentRoute == ZenqRoute.Main) {
                             ZenqFloatingNavDock(
@@ -1269,43 +1274,9 @@ private fun ZenqStoreApp(
                     }
                 }
                 is InstallState.Success -> {
-                    AlertDialog(
-                        onDismissRequest = vm::dismissInstallState,
-                        icon = {
-                            ZenqLottieOrFallback(
-                                rawRes = R.raw.lottie_success_check,
-                                size = 56.dp,
-                                loop = false,
-                                allowInReduced = true,
-                                fallback = {
-                                    Icon(
-                                        Icons.Rounded.CheckCircle,
-                                        contentDescription = null,
-                                        tint = StatusSafe,
-                                        modifier = Modifier.size(40.dp),
-                                    )
-                                },
-                            )
-                        },
-                        title = { Text("Installed Successfully") },
-                        text = { Text("${state.appName} has been installed via Android PackageInstaller.") },
-                        confirmButton = {
-                            Button(
-                                onClick = vm::dismissInstallState,
-                                modifier = Modifier.testTag("install_done_button"),
-                            ) { Text("Done") }
-                        },
-                        dismissButton = if (state.packageName.isNotBlank()) {
-                            {
-                                TextButton(onClick = {
-                                    vm.dismissInstallState()
-                                    vm.launchInstalledApp(state.packageName)
-                                }) {
-                                    Text("Open App")
-                                }
-                            }
-                        } else null,
-                    )
+                    LaunchedEffect(state.packageName, state.appName) {
+                        vm.dismissInstallState()
+                    }
                 }
                 is InstallState.Failed -> {
                     val needsPermission = state.reason.contains("unknown apps", ignoreCase = true)
