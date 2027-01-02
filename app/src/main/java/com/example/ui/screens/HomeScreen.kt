@@ -218,7 +218,51 @@ fun HomeScreen(
     var showCollectionsMenu by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var selectedBundleForSheet by remember { mutableStateOf<Pair<CuratedBundle, List<StoreApp>>?>(null) }
+    var showMorpheBundleSheet by remember { mutableStateOf(false) }
     var activeDrillSection by remember { mutableStateOf<HomeDrillSection?>(null) }
+    val bundleCatalogPool = remember(allAppsForBundle, storeState) {
+        if (allAppsForBundle.isNotEmpty()) allAppsForBundle
+        else (storeState as? LoadState.Success)?.data.orEmpty()
+    }
+    val morpheEntries = remember(bundleCatalogPool, installedByPackage, morpheBundleAddedIds) {
+        if (bundleCatalogPool.isEmpty()) emptyList()
+        else MorpheEssentialsDefaults.resolveEntries(
+            allApps = bundleCatalogPool,
+            installedByPackage = installedByPackage,
+            customAddedIds = morpheBundleAddedIds,
+        )
+    }
+    val morpheCollageBundle = remember(morpheEntries) {
+        CuratedBundle(
+            id = "morphe_essentials",
+            title = "Morphe Essentials",
+            description = "Essential media and social apps, morphed for power.",
+            badge = "Hot",
+            appIds = morpheEntries.mapNotNull { it.app?.id },
+        )
+    }
+    val morpheCollagePreviewApps = remember(morpheEntries) {
+        morpheEntries.take(4).map { entry ->
+            entry.app ?: StoreApp(
+                id = entry.id,
+                name = entry.displayTitle,
+                description = "",
+                iconUrl = "",
+                repoUrl = "",
+                githubRepo = "",
+                gitlabRepo = "",
+                gitlabDomain = "",
+                codebergRepo = "",
+                releaseKeyword = "",
+                packageName = "",
+                category = entry.category,
+                author = "",
+                downloadUrl = "",
+                screenshots = emptyList(),
+                platform = "Android",
+            )
+        }
+    }
 
     val collectionChips = remember {
         StoreCollectionFilter.entries.filter { it != StoreCollectionFilter.ALL }
@@ -278,7 +322,7 @@ fun HomeScreen(
         coroutineScope.launch { listState.scrollToItem(0) }
     }
 
-    BackHandler(enabled = isDrillDown && selectedBundleForSheet == null && !showSortFilterDialog) {
+    BackHandler(enabled = isDrillDown && selectedBundleForSheet == null && !showMorpheBundleSheet && !showSortFilterDialog) {
         exitDrillDown()
     }
 
@@ -1073,35 +1117,8 @@ fun HomeScreen(
                     }
                 }
 
-                // 3j-bis. Featured Recommended Bundle — Morphe Essentials (matches reference recording)
-                item(key = "sec_morphe_essentials_bundle") {
-                    val bundleCatalogPool = remember(allAppsForBundle, storeState) {
-                        if (allAppsForBundle.isNotEmpty()) allAppsForBundle
-                        else (storeState as? LoadState.Success)?.data.orEmpty()
-                    }
-                    if (bundleCatalogPool.isNotEmpty()) {
-                        val morpheEntries = remember(bundleCatalogPool, installedByPackage, morpheBundleAddedIds) {
-                            MorpheEssentialsDefaults.resolveEntries(
-                                allApps = bundleCatalogPool,
-                                installedByPackage = installedByPackage,
-                                customAddedIds = morpheBundleAddedIds,
-                            )
-                        }
-                        MorpheEssentialsBundleCard(
-                            entries = morpheEntries,
-                            allApps = bundleCatalogPool,
-                            onDownloadBundle = onDownloadMorpheBundle,
-                            onOpenApp = onOpenApp,
-                            onAddCustomApp = onAddAppToMorpheBundle,
-                            onRemoveCustomApp = onRemoveAppFromMorpheBundle,
-                            onResetBundle = onResetMorpheBundle,
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                        )
-                    }
-                }
-
-                // 3k. Curated Recommended App Bundles
-                if (homeSections.resolvedBundles.isNotEmpty()) {
+                // 3k. Curated Recommended App Bundles (including Morphe Essentials side-by-side)
+                if (morpheEntries.isNotEmpty() || homeSections.resolvedBundles.isNotEmpty()) {
                     item(key = "sec_bundles_hdr") {
                         ZenqGlassSectionHeader(
                             title = "Recommended App Bundles",
@@ -1112,7 +1129,19 @@ fun HomeScreen(
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.testTag("home_bundles_row"),
                         ) {
+                            if (morpheEntries.isNotEmpty()) {
+                                item(key = "bun_morphe_essentials") {
+                                    CuratedBundleCollageCard(
+                                        bundle = morpheCollageBundle,
+                                        apps = morpheCollagePreviewApps,
+                                        countOverride = morpheEntries.size,
+                                        modifier = Modifier.testTag("home_morphe_bundle_card"),
+                                        onClick = { showMorpheBundleSheet = true },
+                                    )
+                                }
+                            }
                             items(homeSections.resolvedBundles, key = { "bun_${it.first.id}" }) { pair ->
                                 CuratedBundleCollageCard(
                                     bundle = pair.first,
@@ -1420,6 +1449,62 @@ fun HomeScreen(
                             },
                         )
                     }
+                }
+            }
+        }
+    }
+
+    if (showMorpheBundleSheet && morpheEntries.isNotEmpty()) {
+        val morpheSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showMorpheBundleSheet = false },
+            sheetState = morpheSheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ZenqGlassCircleButton(
+                        onClick = { showMorpheBundleSheet = false },
+                        contentDescription = "Back",
+                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                        visualSize = 38.dp,
+                        modifier = Modifier.testTag("morphe_bundle_sheet_back_button"),
+                    )
+                    Text(
+                        text = "Morphe Essentials",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 560.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    MorpheEssentialsBundleCard(
+                        entries = morpheEntries,
+                        allApps = bundleCatalogPool,
+                        onDownloadBundle = onDownloadMorpheBundle,
+                        onOpenApp = { app ->
+                            showMorpheBundleSheet = false
+                            onOpenApp(app)
+                        },
+                        onAddCustomApp = onAddAppToMorpheBundle,
+                        onRemoveCustomApp = onRemoveAppFromMorpheBundle,
+                        onResetBundle = onResetMorpheBundle,
+                    )
                 }
             }
         }
@@ -1941,10 +2026,12 @@ private fun CuratedBundleCollageCard(
     bundle: CuratedBundle,
     apps: List<StoreApp>,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    countOverride: Int? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     Box(
-        modifier = Modifier
+        modifier = modifier
             .width(168.dp)
             .zenqPressScale(interactionSource, pressedScale = 0.96f)
             .zenqLiquidGlass(shape = RoundedCornerShape(22.dp))
@@ -2030,8 +2117,9 @@ private fun CuratedBundleCollageCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val displayCount = countOverride ?: apps.size
                 Text(
-                    text = "${apps.size} apps",
+                    text = "$displayCount app${if (displayCount == 1) "" else "s"}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
