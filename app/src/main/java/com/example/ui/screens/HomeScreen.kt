@@ -226,6 +226,20 @@ fun HomeScreen(
             .distinctBy { it.id }
             .take(10)
     }
+    val effectiveRecommended = remember(homeSections.recommendedApps, recommendedApps) {
+        homeSections.recommendedApps.ifEmpty { recommendedApps }
+    }
+    val catShelves = remember(homeSections) {
+        listOf(
+            "Productivity" to homeSections.productivity,
+            "Entertainment" to homeSections.entertainment,
+            "Communication" to homeSections.communication,
+            "Photography" to homeSections.photography,
+            "Tools & Utilities" to homeSections.toolsAndUtilities,
+            "Security & Privacy" to homeSections.securityAndPrivacy,
+            "Customization" to homeSections.customization,
+        )
+    }
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     val showScrollToTop by remember {
@@ -446,7 +460,6 @@ fun HomeScreen(
                 }
             }
 
-            // 2. Single Compact Sliding Liquid Glass Filter Strip (Platform + Collections + Sort + Categories)
             // 2. Single Compact Sliding Liquid Glass Filter Strip
             item(key = "home_compact_filter_strip") {
                 LazyRow(
@@ -455,7 +468,46 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.testTag("platform_tabs"),
                 ) {
-                    // 1. All chip
+                    // 1. Primary Filter / Sources Dropdown Pill (always immediately visible)
+                    item(key = "home_pill_store_filter") {
+                        Box {
+                            ZenqGlassFilterPill(
+                                label = when (storeFilterMode) {
+                                    StoreFilterMode.ALL -> "Sources"
+                                    else -> storeFilterMode.label
+                                },
+                                selected = storeFilterMode != StoreFilterMode.ALL,
+                                onClick = { showStoreFilterMenu = true },
+                                leadingIcon = Icons.Rounded.FilterList,
+                                trailingIcon = Icons.Rounded.ArrowDropDown,
+                                modifier = Modifier.testTag("store_filter_mode_dropdown"),
+                            )
+                            DropdownMenu(
+                                expanded = showStoreFilterMenu,
+                                onDismissRequest = { showStoreFilterMenu = false },
+                            ) {
+                                StoreFilterMode.entries.forEach { modeOption ->
+                                    DropdownMenuItem(
+                                        text = { Text(modeOption.label) },
+                                        leadingIcon = {
+                                            if (storeFilterMode == modeOption) {
+                                                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            }
+                                        },
+                                        onClick = {
+                                            activeDrillSection = null
+                                            onSelectStoreFilterMode(modeOption)
+                                            showStoreFilterMenu = false
+                                            coroutineScope.launch { listState.scrollToItem(0) }
+                                        },
+                                        modifier = Modifier.testTag("store_filter_option_${modeOption.name.lowercase()}"),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 2. All chip
                     item(key = "home_chip_all") {
                         val isAllSelected = storeFilterMode == StoreFilterMode.ALL &&
                             selectedCategory == "All" &&
@@ -590,44 +642,7 @@ fun HomeScreen(
                         )
                     }
 
-                    // 8. Sources Dropdown chip (preserves store_filter_mode_dropdown testTag for backwards compatibility!)
-                    item(key = "home_pill_store_filter") {
-                        val isSourceFilter = storeFilterMode == StoreFilterMode.GENUINE || storeFilterMode == StoreFilterMode.COMMUNITY
-                        Box {
-                            ZenqGlassFilterPill(
-                                label = if (storeFilterMode == StoreFilterMode.GENUINE) "Genuine" else if (storeFilterMode == StoreFilterMode.COMMUNITY) "Community" else "Sources",
-                                selected = isSourceFilter,
-                                onClick = { showStoreFilterMenu = true },
-                                leadingIcon = Icons.Rounded.FilterList,
-                                trailingIcon = Icons.Rounded.ArrowDropDown,
-                                modifier = Modifier.testTag("store_filter_mode_dropdown"),
-                            )
-                            DropdownMenu(
-                                expanded = showStoreFilterMenu,
-                                onDismissRequest = { showStoreFilterMenu = false },
-                            ) {
-                                StoreFilterMode.entries.forEach { modeOption ->
-                                    DropdownMenuItem(
-                                        text = { Text(modeOption.label) },
-                                        leadingIcon = {
-                                            if (storeFilterMode == modeOption) {
-                                                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            }
-                                        },
-                                        onClick = {
-                                            activeDrillSection = null
-                                            onSelectStoreFilterMode(modeOption)
-                                            showStoreFilterMenu = false
-                                            coroutineScope.launch { listState.scrollToItem(0) }
-                                        },
-                                        modifier = Modifier.testTag("store_filter_option_${modeOption.name.lowercase()}"),
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // 9. Collections Dropdown Pill
+                    // 8. Collections Dropdown Pill
                     item(key = "home_pill_collections") {
                         Box(modifier = Modifier.testTag("home_collections_row")) {
                             ZenqGlassFilterPill(
@@ -848,12 +863,11 @@ fun HomeScreen(
                     }
                 }
 
-                // 3g. Recommended Applications (7)
-                val effectiveRecommended = homeSections.recommendedApps.ifEmpty { recommendedApps }
+                // 3g. Recommended For You (7)
                 if (effectiveRecommended.isNotEmpty()) {
                     item(key = "sec_recommended_hdr") {
                         ZenqGlassSectionHeader(
-                            title = "Recommended Applications",
+                            title = "Recommended For You",
                             subtitle = "Well-maintained essentials with verified direct downloads",
                             actionIcon = Icons.AutoMirrored.Rounded.ArrowForward,
                             onActionClick = {
@@ -882,16 +896,7 @@ fun HomeScreen(
                     }
                 }
 
-                // 3h. Category Shelves (8-14): Productivity, Entertainment, Communication, Photography, Tools & Utilities, Security & Privacy, Customization
-                val catShelves = listOf(
-                    "Productivity" to homeSections.productivity,
-                    "Entertainment" to homeSections.entertainment,
-                    "Communication" to homeSections.communication,
-                    "Photography" to homeSections.photography,
-                    "Tools & Utilities" to homeSections.toolsAndUtilities,
-                    "Security & Privacy" to homeSections.securityAndPrivacy,
-                    "Customization" to homeSections.customization,
-                )
+                // 3h. Category Shelves (8-14)
                 catShelves.forEach { (title, list) ->
                     if (list.isNotEmpty()) {
                         item(key = "sec_shelf_${title}") {

@@ -43,7 +43,7 @@ class FDroidGenuineAdapter(
 
     suspend fun fetchBrowseCatalogue(
         topics: List<String> = DEFAULT_BROWSE_TOPICS,
-        limit: Int = 55,
+        limit: Int = 250,
     ): Result<List<CatalogueApp>> = withContext(Dispatchers.IO) {
         val collected = mutableListOf<CatalogueApp>()
         var lastError: Exception? = null
@@ -138,7 +138,12 @@ class FDroidGenuineAdapter(
         const val DEFAULT_PACKAGE_API_URL = "https://f-droid.org/api/v1/packages"
         const val DEFAULT_REPO_BASE_URL = "https://f-droid.org/repo"
 
-        val DEFAULT_BROWSE_TOPICS = listOf("browser", "privacy", "music", "notes", "messaging", "security", "gallery", "reader")
+        val DEFAULT_BROWSE_TOPICS = listOf(
+            "browser", "privacy", "music", "notes", "messaging",
+            "security", "gallery", "reader", "video", "camera",
+            "launcher", "email", "calendar", "files", "navigation",
+            "keyboard", "weather", "calculator", "podcast", "vpn",
+        )
 
         fun parseSearchResponse(rawJson: String, categoryHint: String = ""): List<CatalogueApp> {
             val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return emptyList()

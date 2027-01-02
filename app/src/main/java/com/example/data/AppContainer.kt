@@ -161,6 +161,7 @@ class AppContainer(context: Context) {
             sourceRegistry = sourceRegistry,
             compatRepoAdapters = compatRepoAdapters,
             officialDevAdapter = officialDeveloperReleaseAdapter,
+            izzyPageSize = 500,
         )
     }
 

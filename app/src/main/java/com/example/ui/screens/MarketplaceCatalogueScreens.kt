@@ -228,14 +228,10 @@ private fun CatalogueMarketplaceScreen(
     var sourceMenuExpanded by remember { mutableStateOf(false) }
     var collectionMenuExpanded by remember { mutableStateOf(false) }
     var categoryMenuExpanded by remember { mutableStateOf(false) }
-    var sortMenuExpanded by remember { mutableStateOf(false) }
-    var filterMenuExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.query) {
-        if (state.query.isEmpty() && localQuery.isNotEmpty() && !state.isSearching) {
-            if (state.lastRefreshedMs > 0L && state.apps.isNotEmpty()) {
-                // Keep user's typed text while typing
-            }
+        if (state.query.isEmpty() && localQuery.isNotEmpty() && !state.isSearching && state.activeFilterCount == 0) {
+            localQuery = ""
         }
     }
 
@@ -245,6 +241,7 @@ private fun CatalogueMarketplaceScreen(
 
     val filtered = remember(
         state.apps,
+        state.query,
         state.selectedSourceId,
         state.selectedCategory,
         state.sortMode,
@@ -350,20 +347,39 @@ private fun CatalogueMarketplaceScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.testTag("${screenTag}_filters_row"),
                 ) {
-                    // 1. All
-                    item(key = "mod_chip_all") {
-                        val isAllSelected = state.selectedModCollection == ModCollectionFilter.ALL &&
-                            state.sortMode == CatalogueSortMode.DISCOVERY &&
-                            state.selectedCategory == "All" &&
-                            state.selectedSourceId == null &&
-                            !state.onlyDirectDownload
-                        ZenqGlassFilterPill(
-                            label = "All",
-                            selected = isAllSelected,
-                            onClick = onResetFilters,
-                            leadingIcon = Icons.Rounded.Apps,
-                            modifier = Modifier.testTag("${screenTag}_chip_all"),
-                        )
+                    // 1. Collection Dropdown (Modded only: ReVanced / Morphe / Patched)
+                    if (modCollections.isNotEmpty()) {
+                        item(key = "collection_dropdown") {
+                            val isCollectionSelected = state.selectedModCollection != ModCollectionFilter.ALL
+                            Box {
+                                ZenqGlassFilterPill(
+                                    label = if (isCollectionSelected) state.selectedModCollection.label else "Collection",
+                                    selected = isCollectionSelected,
+                                    onClick = { collectionMenuExpanded = true },
+                                    trailingIcon = Icons.Rounded.ArrowDropDown,
+                                    modifier = Modifier.testTag("${screenTag}_collection_dropdown"),
+                                )
+                                DropdownMenu(
+                                    expanded = collectionMenuExpanded,
+                                    onDismissRequest = { collectionMenuExpanded = false },
+                                ) {
+                                    modCollections.forEach { col ->
+                                        val isSelected = state.selectedModCollection == col
+                                        DropdownMenuItem(
+                                            text = { Text(col.label) },
+                                            leadingIcon = if (isSelected) {
+                                                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                            } else null,
+                                            onClick = {
+                                                collectionMenuExpanded = false
+                                                onSelectModCollection(if (isSelected) ModCollectionFilter.ALL else col)
+                                            },
+                                            modifier = Modifier.testTag("${screenTag}_collection_${col.name.lowercase()}"),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     // 2. Latest (newest releases first)
@@ -394,52 +410,7 @@ private fun CatalogueMarketplaceScreen(
                         )
                     }
 
-                    // 4. ReVanced
-                    if (modCollections.any { it == ModCollectionFilter.REVANCED }) {
-                        item(key = "mod_chip_revanced") {
-                            val isRevanced = state.selectedModCollection == ModCollectionFilter.REVANCED
-                            ZenqGlassFilterPill(
-                                label = "ReVanced",
-                                selected = isRevanced,
-                                onClick = {
-                                    onSelectModCollection(if (isRevanced) ModCollectionFilter.ALL else ModCollectionFilter.REVANCED)
-                                },
-                                modifier = Modifier.testTag("${screenTag}_chip_revanced"),
-                            )
-                        }
-                    }
-
-                    // 5. Morphe
-                    if (modCollections.any { it == ModCollectionFilter.MORPHE }) {
-                        item(key = "mod_chip_morphe") {
-                            val isMorphe = state.selectedModCollection == ModCollectionFilter.MORPHE
-                            ZenqGlassFilterPill(
-                                label = "Morphe",
-                                selected = isMorphe,
-                                onClick = {
-                                    onSelectModCollection(if (isMorphe) ModCollectionFilter.ALL else ModCollectionFilter.MORPHE)
-                                },
-                                modifier = Modifier.testTag("${screenTag}_chip_morphe"),
-                            )
-                        }
-                    }
-
-                    // 6. Patched
-                    if (modCollections.any { it == ModCollectionFilter.PATCHED }) {
-                        item(key = "mod_chip_patched") {
-                            val isPatched = state.selectedModCollection == ModCollectionFilter.PATCHED
-                            ZenqGlassFilterPill(
-                                label = "Patched",
-                                selected = isPatched,
-                                onClick = {
-                                    onSelectModCollection(if (isPatched) ModCollectionFilter.ALL else ModCollectionFilter.PATCHED)
-                                },
-                                modifier = Modifier.testTag("${screenTag}_chip_patched"),
-                            )
-                        }
-                    }
-
-                    // 7. Recently Updated
+                    // 4. Recently Updated
                     item(key = "mod_chip_recent") {
                         val isRecent = state.sortMode == CatalogueSortMode.RECENTLY_UPDATED
                         ZenqGlassFilterPill(

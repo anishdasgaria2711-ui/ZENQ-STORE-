@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -35,6 +37,7 @@ class MarketplaceCatalogueRepository(
     private val sourceRegistry: SourceRegistry? = null,
     val compatRepoAdapters: List<FDroidCompatRepoAdapter> = emptyList(),
     val officialDevAdapter: OfficialDeveloperReleaseAdapter? = null,
+    private val izzyPageSize: Int = IZZY_PAGE_SIZE,
 ) {
     private val cacheDir: File by lazy {
         File(context.cacheDir, "zenq_marketplace_cache").apply { mkdirs() }
@@ -110,7 +113,7 @@ class MarketplaceCatalogueRepository(
                                 externalFallbackUrl = "https://f-droid.org/",
                                 capabilitySummary = "Official FOSS API • Direct APK downloads",
                             ) {
-                                fdroidAdapter.fetchBrowseCatalogue(limit = 50)
+                                fdroidAdapter.fetchBrowseCatalogue(limit = 250)
                             }
                         }
                     )
@@ -125,7 +128,8 @@ class MarketplaceCatalogueRepository(
                                 externalFallbackUrl = "https://apt.izzysoft.de/fdroid/",
                                 capabilitySummary = "Developer-signed index • Direct APK downloads",
                             ) {
-                                izzyAdapter.fetchPage(offset = 0, limit = IZZY_PAGE_SIZE, force = force).also { res ->
+                                val targetLimit = maxOf(izzyPageSize, izzyLoadedOffset)
+                                izzyAdapter.fetchPage(offset = 0, limit = targetLimit, force = force).also { res ->
                                     if (res.isSuccess) izzyLoadedOffset = res.getOrDefault(emptyList()).size
                                 }
                             }
@@ -143,7 +147,7 @@ class MarketplaceCatalogueRepository(
                                     externalFallbackUrl = compat.webBaseUrl,
                                     capabilitySummary = "${compat.sourceName} index • Verified SHA-256 & signer",
                                 ) {
-                                    compat.fetchCatalogue(force = force, limit = 35)
+                                    compat.fetchCatalogue(force = force, limit = 150)
                                 }
                             }
                         )
@@ -176,7 +180,7 @@ class MarketplaceCatalogueRepository(
                                 capabilitySummary = "Latest releases RSS metadata only • Browser download",
                                 successStatus = SourceStatus.WEB_HANDOFF,
                             ) {
-                                apkMirrorRssAdapter.fetchRecentReleases(limit = 20)
+                                apkMirrorRssAdapter.fetchRecentReleases(limit = 40)
                             }
                         }
                     )
@@ -243,7 +247,7 @@ class MarketplaceCatalogueRepository(
         if (current.isLoading || current.query.isNotBlank() || !isSourceEnabled(AppClassificationPolicy.SOURCE_IZZYONDROID)) {
             return@withContext current
         }
-        val nextPage = izzyAdapter.fetchPage(offset = izzyLoadedOffset, limit = IZZY_PAGE_SIZE, force = false)
+        val nextPage = izzyAdapter.fetchPage(offset = izzyLoadedOffset, limit = izzyPageSize, force = false)
             .getOrDefault(emptyList())
         if (nextPage.isEmpty()) {
             val done = current.copy(canLoadMore = false)
@@ -252,6 +256,7 @@ class MarketplaceCatalogueRepository(
         }
         izzyLoadedOffset += nextPage.size
         val merged = CatalogueNormalizer.normalizeList(current.apps + nextPage)
+        writeGenuineCache(merged, current.sources, clockMs())
         val updated = current.copy(
             apps = merged,
             canLoadMore = izzyLoadedOffset < izzyAdapter.totalIndexedCount(),
@@ -389,21 +394,21 @@ class MarketplaceCatalogueRepository(
                 supportsDirectDownload = true,
                 externalFallbackUrl = "https://f-droid.org/",
                 capabilitySummary = "Official FOSS API • Direct APK downloads",
-            ) { fdroidAdapter.fetchBrowseCatalogue(limit = 50) }
+            ) { fdroidAdapter.fetchBrowseCatalogue(limit = 250) }
             sourceId == AppClassificationPolicy.SOURCE_IZZYONDROID -> fetchWithIsolation(
                 sourceId = sourceId,
                 sourceName = "IzzyOnDroid",
                 supportsDirectDownload = true,
                 externalFallbackUrl = "https://apt.izzysoft.de/fdroid/",
                 capabilitySummary = "Developer-signed index • Direct APK downloads",
-            ) { izzyAdapter.fetchPage(offset = 0, limit = IZZY_PAGE_SIZE, force = true) }
+            ) { izzyAdapter.fetchPage(offset = 0, limit = maxOf(izzyPageSize, izzyLoadedOffset), force = true) }
             compat != null -> fetchWithIsolation(
                 sourceId = compat.sourceId,
                 sourceName = compat.sourceName,
                 supportsDirectDownload = true,
                 externalFallbackUrl = compat.webBaseUrl,
                 capabilitySummary = "${compat.sourceName} index • Verified APK downloads",
-            ) { compat.fetchCatalogue(force = true, limit = 50) }
+            ) { compat.fetchCatalogue(force = true, limit = 150) }
             sourceId == StoreSourceIds.OFFICIAL_DEV_RELEASES && officialDevAdapter != null -> fetchWithIsolation(
                 sourceId = sourceId,
                 sourceName = "Official Dev Releases",
@@ -418,7 +423,7 @@ class MarketplaceCatalogueRepository(
                 externalFallbackUrl = "https://www.apkmirror.com/",
                 capabilitySummary = "Latest releases RSS metadata only • Browser download",
                 successStatus = SourceStatus.WEB_HANDOFF,
-            ) { apkMirrorRssAdapter.fetchRecentReleases(limit = 20) }
+            ) { apkMirrorRssAdapter.fetchRecentReleases(limit = 40) }
             sourceId == AppClassificationPolicy.SOURCE_REVANCED_MORPHE -> {
                 refreshModdedFromCommunity(lastCommunitySnapshot)
                 val count = _moddedState.value.apps.size
@@ -603,39 +608,60 @@ class MarketplaceCatalogueRepository(
     suspend fun monitorModdedReleases(
         forgeResolver: ForgeReleaseResolver,
         force: Boolean = false,
+        maxConcurrent: Int = 4,
+        maxAppsPerCycle: Int = 20,
     ): List<CatalogueApp> = withContext(Dispatchers.IO) {
         val currentMods = _moddedState.value.apps
         if (currentMods.isEmpty()) return@withContext emptyList()
-        val updatedMods = mutableListOf<CatalogueApp>()
-        for (modApp in currentMods) {
-            val backing = modApp.backingStoreApp
-            if (backing != null && backing.availableForges.isNotEmpty()) {
-                val relRes = forgeResolver.resolveLatestRelease(
-                    app = backing,
-                    preferLiveUpstream = force,
-                    bypassCache = force,
-                )
-                relRes.onSuccess { rel ->
-                    val topAsset = rel.assets.firstOrNull { VersionUtils.isInstallableAsset(it.name) && it.isCompatible }
-                        ?: rel.assets.firstOrNull()
-                    val relTs = runCatching {
-                        java.time.Instant.parse(rel.publishedAt).toEpochMilli()
-                    }.getOrDefault(modApp.lastUpdatedMs)
-                    val updatedApp = modApp.copy(
-                        versionName = rel.version.ifBlank { modApp.versionName },
-                        directDownloadUrl = topAsset?.downloadUrl ?: modApp.directDownloadUrl,
-                        changelog = rel.changelog.ifBlank { modApp.changelog },
-                        lastUpdatedMs = if (relTs > 0L) relTs else modApp.lastUpdatedMs,
-                        lastUpdatedLabel = rel.publishedAt.ifBlank { modApp.lastUpdatedLabel },
-                        sizeBytes = topAsset?.sizeBytes ?: modApp.sizeBytes,
-                    )
-                    updatedMods.add(updatedApp)
-                }.onFailure {
-                    updatedMods.add(modApp)
+        val targetIds = currentMods
+            .filter { it.backingStoreApp?.availableForges?.isNotEmpty() == true }
+            .sortedWith(compareByDescending<CatalogueApp> { it.stars ?: 0 }.thenByDescending { it.lastUpdatedMs })
+            .take(maxAppsPerCycle)
+            .mapTo(HashSet()) { it.stableId }
+        val semaphore = Semaphore(maxConcurrent.coerceAtLeast(1))
+        val updatedMods = supervisorScope {
+            currentMods.map { modApp ->
+                val backing = modApp.backingStoreApp
+                if (modApp.stableId in targetIds && backing != null) {
+                    async {
+                        semaphore.withPermit {
+                            try {
+                                val relRes = withTimeoutOrNull(5_000L) {
+                                    forgeResolver.resolveLatestRelease(
+                                        app = backing,
+                                        preferLiveUpstream = force,
+                                        bypassCache = force,
+                                    )
+                                } ?: return@withPermit modApp
+                                relRes.fold(
+                                    onSuccess = { rel ->
+                                        val topAsset = rel.assets.firstOrNull { VersionUtils.isInstallableAsset(it.name) && it.isCompatible }
+                                            ?: rel.assets.firstOrNull()
+                                        val relTs = runCatching {
+                                            java.time.Instant.parse(rel.publishedAt).toEpochMilli()
+                                        }.getOrDefault(modApp.lastUpdatedMs)
+                                        modApp.copy(
+                                            versionName = rel.version.ifBlank { modApp.versionName },
+                                            directDownloadUrl = topAsset?.downloadUrl ?: modApp.directDownloadUrl,
+                                            changelog = rel.changelog.ifBlank { modApp.changelog },
+                                            lastUpdatedMs = if (relTs > 0L) relTs else modApp.lastUpdatedMs,
+                                            lastUpdatedLabel = rel.publishedAt.ifBlank { modApp.lastUpdatedLabel },
+                                            sizeBytes = topAsset?.sizeBytes ?: modApp.sizeBytes,
+                                        )
+                                    },
+                                    onFailure = { modApp },
+                                )
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (_: Exception) {
+                                modApp
+                            }
+                        }
+                    }
+                } else {
+                    async { modApp }
                 }
-            } else {
-                updatedMods.add(modApp)
-            }
+            }.awaitAll()
         }
         val deduped = CatalogueNormalizer.normalizeList(updatedMods)
         val now = clockMs()
